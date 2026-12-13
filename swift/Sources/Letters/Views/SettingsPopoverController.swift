@@ -67,7 +67,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private let customFontHint = NSTextField(labelWithString: "")
     private let spellcheckSwitch = NSSwitch()
 
-    private var isSyncingControls = false
     private var customFontCommit: Task<Void, Never>?
 
     init(settings: Settings) {
@@ -248,18 +247,10 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     func update(settings: Settings) {
         self.settings = settings
         guard isViewLoaded else { return }
-        syncControls(from: settings, updateCustomTextField: !isEditingCustomFontField())
-    }
-
-    private func isEditingCustomFontField() -> Bool {
-        guard let editor = customFontField.currentEditor() else { return false }
-        return view.window?.firstResponder === editor
+        syncControls(from: settings, updateCustomTextField: !customFontField.isBeingEdited)
     }
 
     private func syncControls(from s: Settings, updateCustomTextField: Bool) {
-        isSyncingControls = true
-        defer { isSyncingControls = false }
-
         if let themeIdx = ThemePref.allCases.firstIndex(of: s.theme) {
             themeSegment.selectedSegment = themeIdx
         }
@@ -273,15 +264,14 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         if updateCustomTextField {
             customFontField.stringValue = s.customFont
         }
-        let trimmedCustom = s.customFont.trimmingCharacters(in: .whitespacesAndNewlines)
-        clearCustomButton.isHidden = trimmedCustom.isEmpty
+        clearCustomButton.isHidden = s.customFont.isEmpty
 
         // The hint only reports whether a typed font was found.
-        customFontHint.isHidden = trimmedCustom.isEmpty
-        if !trimmedCustom.isEmpty {
+        customFontHint.isHidden = s.customFont.isEmpty
+        if !s.customFont.isEmpty {
             let resolved = FontResolver.resolve(settings: s)
             if resolved.matchedCustomFamily {
-                let family = resolved.font.familyName ?? resolved.font.displayName ?? trimmedCustom
+                let family = resolved.font.familyName ?? resolved.font.displayName ?? s.customFont
                 customFontHint.stringValue = "Using \(family)"
                 customFontHint.textColor = .controlAccentColor
             } else {
@@ -296,57 +286,42 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     // MARK: Actions
+    // Each action reports the change; the delegate pushes the result back through `update(settings:)`.
 
     @objc private func themeChanged() {
-        guard !isSyncingControls else { return }
         let idx = themeSegment.selectedSegment
         guard idx >= 0, idx < ThemePref.allCases.count else { return }
         settings.theme = ThemePref.allCases[idx]
         delegate?.settingsDidChange(settings)
     }
 
-    @objc private func decreaseFontSize() {
-        adjustFontSize(delta: -1)
-    }
+    @objc private func decreaseFontSize() { setFontSize(settings.fontSize - 1) }
+    @objc private func increaseFontSize() { setFontSize(settings.fontSize + 1) }
+    @objc private func resetFontSize() { setFontSize(LettersDefaults.fontSize) }
 
-    @objc private func increaseFontSize() {
-        adjustFontSize(delta: 1)
-    }
-
-    private func adjustFontSize(delta: Int) {
-        let next = Settings.clampFontSize(settings.fontSize + delta)
-        guard next != settings.fontSize else { return }
-        settings.fontSize = next
-        syncControls(from: settings, updateCustomTextField: false)
-        delegate?.settingsDidChange(settings)
-    }
-
-    @objc private func resetFontSize() {
-        guard settings.fontSize != LettersDefaults.fontSize else { return }
-        settings.fontSize = LettersDefaults.fontSize
-        syncControls(from: settings, updateCustomTextField: false)
+    private func setFontSize(_ size: Int) {
+        var next = settings
+        next.fontSize = size
+        guard next != settings else { return }
+        settings = next
         delegate?.settingsDidChange(settings)
     }
 
     @objc private func fontPresetChanged() {
-        guard !isSyncingControls else { return }
         let idx = fontSegment.selectedSegment
         guard idx >= 0, idx < FontPreset.allCases.count else { return }
         settings.fontPreset = FontPreset.allCases[idx]
-        syncControls(from: settings, updateCustomTextField: false)
         delegate?.settingsDidChange(settings)
     }
 
     @objc private func clearCustomFont() {
         customFontCommit?.cancel()
-        settings.customFont = ""
         customFontField.stringValue = ""
-        syncControls(from: settings, updateCustomTextField: true)
+        settings.customFont = ""
         delegate?.settingsDidChange(settings)
     }
 
     @objc private func spellcheckToggled() {
-        guard !isSyncingControls else { return }
         settings.spellcheck = (spellcheckSwitch.state == .on)
         delegate?.settingsDidChange(settings)
     }
@@ -355,7 +330,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
 
     /// Font resolution is expensive, so typing is committed after a short pause (or when editing ends).
     func controlTextDidChange(_ obj: Notification) {
-        guard !isSyncingControls else { return }
         clearCustomButton.isHidden = customFontField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         customFontCommit?.cancel()
         customFontCommit = Task { [weak self] in
@@ -375,7 +349,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let value = customFontField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value != settings.customFont else { return }
         settings.customFont = value
-        syncControls(from: settings, updateCustomTextField: false)
         delegate?.settingsDidChange(settings)
     }
 
@@ -404,11 +377,15 @@ final class SettingsPopoverController {
         popover.animates = true
     }
 
-    func toggle(relativeTo anchor: NSView, appearance: NSAppearance?) {
+    var appearance: NSAppearance? {
+        get { popover.appearance }
+        set { popover.appearance = newValue }
+    }
+
+    func toggle(relativeTo anchor: NSView) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            popover.appearance = appearance
             // Open upwards from the bottom-right gear (buttons use flipped coordinates).
             popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .minY : .maxY)
         }
@@ -420,8 +397,7 @@ final class SettingsPopoverController {
         }
     }
 
-    func update(settings: Settings, appearance: NSAppearance?) {
-        popover.appearance = appearance
+    func update(settings: Settings) {
         contentVC.update(settings: settings)
     }
 }

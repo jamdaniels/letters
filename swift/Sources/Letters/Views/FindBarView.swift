@@ -96,10 +96,7 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         searchField.currentEditor()?.selectAll(nil)
     }
 
-    var isFieldFocused: Bool {
-        guard let editor = searchField.currentEditor() else { return false }
-        return window?.firstResponder === editor
-    }
+    var isFieldFocused: Bool { searchField.isBeingEdited }
 
     func update(result: FindResult) {
         counterLabel.stringValue = result.counterLabel

@@ -22,22 +22,20 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 // MARK: - Text statistics
 
 @Test func textStatsEmptyAndWhitespace() {
-    #expect(TextStats.compute(for: "") == TextStats(words: 0, characters: 0))
-    #expect(TextStats.compute(for: "   \t\n\r\n  ") == TextStats(words: 0, characters: 8))
+    #expect(TextStats.compute(for: "") == TextStats(words: 0))
+    #expect(TextStats.compute(for: "   \t\n\r\n  ") == TextStats(words: 0))
 }
 
 @Test func textStatsASCIIAndMultiline() {
     let s = "Hello, world!\nSecond\tline   here."
     let stats = TextStats.compute(for: s)
     #expect(stats.words == 5)
-    #expect(stats.characters == s.count)
 }
 
 @Test func textStatsUnicodeAccentsCJKAndEmoji() {
-    // Precomposed + decomposed accents, CJK, NBSP and a compound emoji: 5 words, 20 grapheme clusters.
+    // Precomposed + decomposed accents, CJK, NBSP and a compound emoji: 5 words.
     let stats = TextStats.compute(for: "café\u{00A0}naïve こんにちは 👋🏽 e\u{0301}")
     #expect(stats.words == 5)
-    #expect(stats.characters == 20)
 }
 
 // MARK: - Find
@@ -502,17 +500,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
 // MARK: - Closing tabs
 
-@Test func closeDispositionFollowsThePolicy() {
-    let url = URL(fileURLWithPath: "/tmp/letters-close.txt")
-    #expect(TabRecord().closeDisposition == .closeImmediately)
-    #expect(TabRecord(content: "idea").closeDisposition == .keepInHistory)
-
-    var file = TabRecord(url: url, document: loadedDocument("disk"))
-    #expect(file.closeDisposition == .closeImmediately)
-    file.updateContent("edited")
-    #expect(file.closeDisposition == .confirmSave)
-}
-
 @Test func closedTabHistoryIsBoundedAndReopens() throws {
     var history = ClosedTabHistory()
     history.push(TabRecord(), index: 0)
@@ -569,6 +556,18 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(manager.activeTab.isUntouchedUntitled)
 }
 
+@Test func movingTabsKeepsTheActiveTab() {
+    let tabs = (0..<4).map { TabRecord(content: "\($0)") }
+    let manager = TabManager(tabs: tabs, activeIndex: 1)
+    #expect(manager.moveTab(id: tabs[0].id, to: 3))
+    #expect(manager.tabs.map(\.content) == ["1", "2", "3", "0"])
+    #expect(manager.activeTab.content == "1")
+    #expect(manager.moveTab(id: tabs[1].id, to: 99))
+    #expect(manager.tabs.map(\.content) == ["2", "3", "0", "1"])
+    #expect(manager.activeIndex == 3)
+    #expect(!manager.moveTab(id: tabs[1].id, to: 3))
+}
+
 @Test func tabManagerLifecycleOpenRenameClose() {
     let mgr = TabManager()
     #expect(mgr.tabs.count == 1)
@@ -622,7 +621,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(!tab.dirty)
     tab.markDiskFileMissing()
     #expect(tab.dirty && tab.content == "only copy")
-    #expect(tab.closeDisposition == .confirmSave)
 }
 
 @Test func fileReturningChangedAfterBeingMissingIsAConflict() throws {

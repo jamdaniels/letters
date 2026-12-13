@@ -1,13 +1,16 @@
 import Cocoa
 import LettersCore
 
-// MARK: - Per-Tab Editor Pane (ScrollView + TextView + own undo stack)
+// MARK: - Per-Tab Editor Pane (TextView + own undo stack + scroll position)
 
+/// The window has a single editor scroll view; each tab's text view is swapped in as its document view.
+/// One scroll view keeps the titlebar's scroll edge effect (and its hover state) stable across tab switches.
 @MainActor
 final class EditorPane: NSObject, NSTextViewDelegate {
     let tabID: UUID
-    let scrollView = NSScrollView()
     let textView = LettersTextView()
+    /// The editor's scroll offset while this pane is not shown; nil until it has been shown once.
+    var savedScrollOrigin: NSPoint?
     /// Each tab keeps its own undo history (otherwise all text views share the window's UndoManager).
     private let undoManager = UndoManager()
 
@@ -17,16 +20,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     init(tab: TabRecord, font: NSFont, spellcheck: Bool) {
         self.tabID = tab.id
         super.init()
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
-        scrollView.automaticallyAdjustsContentInsets = true
-        scrollView.documentView = textView
 
         textView.delegate = self
         textView.onFileURLsDropped = { [weak self] urls in

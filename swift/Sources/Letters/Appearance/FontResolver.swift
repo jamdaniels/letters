@@ -19,11 +19,7 @@ enum FontResolver {
     private static var lastResolved: (key: CacheKey, value: ResolvedFont)?
 
     static func resolve(settings: Settings) -> ResolvedFont {
-        let key = CacheKey(
-            size: Settings.clampFontSize(settings.fontSize),
-            preset: settings.fontPreset,
-            custom: settings.customFont.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
+        let key = CacheKey(size: settings.fontSize, preset: settings.fontPreset, custom: settings.customFont)
         if let lastResolved, lastResolved.key == key {
             return lastResolved.value
         }

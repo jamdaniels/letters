@@ -38,7 +38,7 @@ final class MainWindowController: NSWindowController,
     private let tabBarView = TabBarView()
     private let findBarView = FindBarView()
     private let findAccessory = NSTitlebarAccessoryViewController()
-    private let editorHostView = NSView()
+    private let editorScrollView = NSScrollView()
     private let statusBarView = StatusBarView()
     private let settingsPopover: SettingsPopoverController
 
@@ -50,8 +50,8 @@ final class MainWindowController: NSWindowController,
     private var editorPanes: [UUID: EditorPane] = [:]
     private var mountedPaneID: UUID?
 
-    /// Per tab: content revision, bumped on every text change, and the latest statistics with the revision they count.
-    private var stats: [UUID: (revision: Int, counted: (revision: Int, stats: TextStats)?)] = [:]
+    /// Per tab: the latest statistics and the content revision they count.
+    private var stats: [UUID: (revision: Int, stats: TextStats)] = [:]
     private var statsTask: Task<Void, Never>?
 
     init(sessionURL: URL = SessionStore.defaultSessionURL(), legacySessionURL: URL? = SessionStore.legacySessionURL()) {
@@ -176,18 +176,25 @@ final class MainWindowController: NSWindowController,
         window.contentView = rootView
 
         tabBarView.delegate = self
-        editorHostView.translatesAutoresizingMaskIntoConstraints = false
-        statusBarView.onSettingsToggle = { [weak self] anchor in self?.toggleSettings(relativeTo: anchor) }
+        editorScrollView.translatesAutoresizingMaskIntoConstraints = false
+        editorScrollView.drawsBackground = false
+        editorScrollView.borderType = .noBorder
+        editorScrollView.hasVerticalScroller = true
+        editorScrollView.hasHorizontalScroller = false
+        editorScrollView.autohidesScrollers = true
+        editorScrollView.scrollerStyle = .overlay
+        editorScrollView.automaticallyAdjustsContentInsets = true
+        statusBarView.onSettingsToggle = { [weak self] in self?.toggleSettings() }
 
-        rootView.addSubview(editorHostView)
+        rootView.addSubview(editorScrollView)
         rootView.addSubview(statusBarView)
 
         // The editor extends under the (glass) toolbar; its scroll view insets itself automatically.
         NSLayoutConstraint.activate([
-            editorHostView.topAnchor.constraint(equalTo: rootView.topAnchor),
-            editorHostView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            editorHostView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            editorHostView.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
+            editorScrollView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            editorScrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            editorScrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            editorScrollView.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
 
             statusBarView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             statusBarView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
@@ -211,12 +218,7 @@ final class MainWindowController: NSWindowController,
 
     private func makeAutosaver() -> SessionAutosaver {
         let autosaver = SessionAutosaver(url: sessionURL, isEnabled: loadResult.isSafeToSave) { [unowned self] in
-            SessionData.fromState(
-                tabs: tabManager.tabs,
-                activeIndex: tabManager.activeIndex,
-                settings: settings,
-                recentlyClosed: documents.closedTabs
-            )
+            currentSession()
         }
         autosaver.onFailure = { [weak self] error in self?.presentSessionSaveFailure(error) }
         return autosaver
@@ -239,7 +241,7 @@ final class MainWindowController: NSWindowController,
     }
 
     private func discardPane(id: UUID) {
-        editorPanes.removeValue(forKey: id)?.scrollView.removeFromSuperview()
+        editorPanes.removeValue(forKey: id)
         if mountedPaneID == id { mountedPaneID = nil }
         stats[id] = nil
     }
@@ -254,17 +256,16 @@ final class MainWindowController: NSWindowController,
 
         var focus = focus
         if mountedPaneID != active.id {
+            let clipView = editorScrollView.contentView
             if let oldID = mountedPaneID, let oldPane = editorPanes[oldID] {
                 oldPane.textView.clearFindHighlights()
-                oldPane.scrollView.removeFromSuperview()
+                oldPane.savedScrollOrigin = clipView.bounds.origin
             }
-            editorHostView.addSubview(pane.scrollView)
-            NSLayoutConstraint.activate([
-                pane.scrollView.topAnchor.constraint(equalTo: editorHostView.topAnchor),
-                pane.scrollView.leadingAnchor.constraint(equalTo: editorHostView.leadingAnchor),
-                pane.scrollView.trailingAnchor.constraint(equalTo: editorHostView.trailingAnchor),
-                pane.scrollView.bottomAnchor.constraint(equalTo: editorHostView.bottomAnchor),
-            ])
+            // The text view may have missed window resizes while it was not shown.
+            pane.textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: pane.textView.frame.height))
+            editorScrollView.documentView = pane.textView
+            clipView.scroll(to: pane.savedScrollOrigin ?? NSPoint(x: 0, y: -editorScrollView.contentInsets.top))
+            editorScrollView.reflectScrolledClipView(clipView)
             mountedPaneID = active.id
             focus = true
         }
@@ -304,24 +305,24 @@ final class MainWindowController: NSWindowController,
     private func syncStatusBar() {
         let tab = tabManager.activeTab
         let id = tab.id
-        let state = stats[id] ?? (0, nil)
+        let revision = tab.revision
         statsTask?.cancel()
-        if let counted = state.counted, counted.revision == state.revision {
-            return statusBarView.update(stats: counted.stats, editedAt: tab.editedAt)
+        if let cached = stats[id], cached.revision == revision {
+            return statusBarView.update(stats: cached.stats, editedAt: tab.editedAt)
         }
         let text = tab.content
         guard text.utf16.count > Self.liveStatsLimit else {
             let counted = TextStats.compute(for: text)
-            stats[id, default: (0, nil)].counted = (state.revision, counted)
+            stats[id] = (revision, counted)
             return statusBarView.update(stats: counted, editedAt: tab.editedAt)
         }
-        statusBarView.update(stats: state.counted?.stats, editedAt: tab.editedAt)
+        statusBarView.update(stats: stats[id]?.stats, editedAt: tab.editedAt)
         statsTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             let counted = await Task.detached(priority: .utility) { TextStats.compute(for: text) }.value
-            guard let self, tabManager.index(of: id) != nil, stats[id]?.counted?.revision ?? -1 < state.revision else { return }
-            stats[id, default: (0, nil)].counted = (state.revision, counted)
+            guard let self, tabManager.index(of: id) != nil, stats[id]?.revision ?? -1 < revision else { return }
+            stats[id] = (revision, counted)
             if tabManager.activeTabID == id {
                 statusBarView.update(stats: counted, editedAt: tabManager.activeTab.editedAt)
             }
@@ -329,14 +330,12 @@ final class MainWindowController: NSWindowController,
     }
 
     private func editorTextDidChange(tabID: UUID) {
-        guard let pane = editorPanes[tabID], let index = tabManager.index(of: tabID) else { return }
-        let wasDirty = tabManager.tabs[index].dirty
+        guard let pane = editorPanes[tabID], let wasDirty = tabManager.tab(id: tabID)?.dirty else { return }
         tabManager.updateContent(id: tabID, content: pane.text)
-        stats[tabID, default: (0, nil)].revision += 1
-        let tab = tabManager.tabs[index]
+        guard let tab = tabManager.tab(id: tabID) else { return }
 
         if tab.dirty != wasDirty {
-            tabBarView.update(tab: TabPresentation(tab), activeID: tabManager.activeTabID)
+            tabBarView.update(tab: TabPresentation(tab))
         }
         if tabID == tabManager.activeTabID {
             syncWindowDocumentState()
@@ -353,9 +352,10 @@ final class MainWindowController: NSWindowController,
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>) {
         removed.forEach(discardPane(id:))
         for id in replaced {
-            stats[id, default: (0, nil)].revision += 1
-            if let pane = editorPanes[id], let index = tabManager.index(of: id) {
-                pane.textView.setPlainText(tabManager.tabs[index].content, font: editorFont)
+            // A replaced record (e.g. a reused Untitled tab) restarts its revision count.
+            stats[id] = nil
+            if let pane = editorPanes[id], let tab = tabManager.tab(id: id) {
+                pane.textView.setPlainText(tab.content, font: editorFont)
             }
         }
         tabsDidChange()
@@ -460,7 +460,7 @@ final class MainWindowController: NSWindowController,
     }
 
     private func revealInFinder(id: UUID) {
-        guard let index = tabManager.index(of: id), let url = tabManager.tabs[index].fileURL else { return }
+        guard let url = tabManager.tab(id: id)?.fileURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
@@ -542,25 +542,21 @@ final class MainWindowController: NSWindowController,
     private func applyTheme() {
         let appearance = Palette.appearance(for: settings.theme)
         NSApp.appearance = appearance
-        settingsPopover.update(settings: settings, appearance: appearance)
+        settingsPopover.appearance = appearance
     }
 
-    func toggleSettings(relativeTo anchor: NSView? = nil) {
-        settingsPopover.toggle(
-            relativeTo: anchor ?? statusBarView.settingsAnchorView,
-            appearance: Palette.appearance(for: settings.theme)
-        )
+    func toggleSettings() {
+        settingsPopover.toggle(relativeTo: statusBarView.settingsAnchorView)
     }
 
     private func updateFontSize(_ newSize: Int) {
         var next = settings
-        next.fontSize = Settings.clampFontSize(newSize)
-        guard next != settings else { return }
+        next.fontSize = newSize
         settingsDidChange(next)
-        settingsPopover.update(settings: settings, appearance: Palette.appearance(for: settings.theme))
     }
 
-    /// Updates only what changed; other editors pick up typography when they are shown.
+    /// Updates only what changed; other editors pick up typography when they are shown. The settings popover
+    /// always gets the result, whichever side made the change.
     func settingsDidChange(_ newSettings: Settings) {
         guard newSettings != settings else { return }
         let old = settings
@@ -576,9 +572,7 @@ final class MainWindowController: NSWindowController,
         if settings.spellcheck != old.spellcheck {
             mountedPaneID.flatMap { editorPanes[$0] }?.textView.apply(spellcheck: settings.spellcheck)
         }
-        if settings.fontSize != old.fontSize {
-            syncStatusBar()
-        }
+        settingsPopover.update(settings: settings)
         autosaver.schedule()
     }
 
@@ -586,6 +580,15 @@ final class MainWindowController: NSWindowController,
 
     func flushSession() throws {
         try autosaver.flush()
+    }
+
+    private func currentSession() -> SessionData {
+        SessionData.fromState(
+            tabs: tabManager.tabs,
+            activeIndex: tabManager.activeIndex,
+            settings: settings,
+            recentlyClosed: documents.closedTabs
+        )
     }
 
     private func presentSessionLoadProblem() {
@@ -640,12 +643,7 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = "Letters Session.json"
         let response = if let window, window.isVisible { await panel.beginSheetModal(for: window) } else { panel.runModal() }
         guard response == .OK, let url = panel.url else { return false }
-        let session = SessionData.fromState(
-            tabs: tabManager.tabs,
-            activeIndex: tabManager.activeIndex,
-            settings: settings,
-            recentlyClosed: documents.closedTabs
-        )
+        let session = currentSession()
         do {
             try await Task.detached { try SessionStore.save(session, to: url) }.value
             return true
@@ -688,6 +686,11 @@ final class MainWindowController: NSWindowController,
 
     func tabBarDidRequestRevealInFinder(id: UUID) {
         revealInFinder(id: id)
+    }
+
+    func tabBarDidMoveTab(id: UUID, toIndex index: Int) {
+        guard tabManager.moveTab(id: id, to: index) else { return }
+        tabsDidChange()
     }
 
     // MARK: - FindBarViewDelegate

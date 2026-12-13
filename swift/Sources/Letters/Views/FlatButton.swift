@@ -1,12 +1,14 @@
 import Cocoa
 
 /// A flat button filled like the tab track (new tab, settings, find bar), darker on hover: a circle for an icon,
-/// a capsule for a title.
+/// a capsule for a title. A ghost button has no fill until hovered.
 final class FlatButton: NSButton {
     private static let titlePadding: CGFloat = 12
 
     private var isHovered = false
-    private var trackingArea: NSTrackingArea?
+    var isGhost = false {
+        didSet { needsDisplay = true }
+    }
 
     /// Round icon button.
     init(symbolName: String, pointSize: CGFloat, tooltip: String, diameter: CGFloat, target: AnyObject?, action: Selector?) {
@@ -37,6 +39,8 @@ final class FlatButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = height / 2
         heightAnchor.constraint(equalToConstant: height).isActive = true
+        // `.inVisibleRect` keeps the area in sync with the view, so it never needs replacing.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     override var intrinsicContentSize: NSSize {
@@ -55,16 +59,13 @@ final class FlatButton: NSButton {
 
     override func updateLayer() {
         super.updateLayer()
-        let fill = isHovered || isHighlighted ? Palette.tabTrackHover : Palette.tabTrack
+        let active = isHovered || isHighlighted
+        if isGhost && !active {
+            layer?.backgroundColor = nil
+            return
+        }
+        let fill = active ? Palette.tabTrackHover : Palette.tabTrack
         layer?.backgroundColor = Palette.cgColor(fill, for: effectiveAppearance)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
     }
 
     override func mouseEntered(with event: NSEvent) {

@@ -2,11 +2,9 @@ import Foundation
 
 public struct TextStats: Equatable, Sendable {
     public let words: Int
-    public let characters: Int
 
-    public init(words: Int, characters: Int) {
+    public init(words: Int) {
         self.words = words
-        self.characters = characters
     }
 
     public static func compute(for text: String) -> TextStats {
@@ -20,6 +18,6 @@ public struct TextStats: Equatable, Sendable {
                 inWord = true
             }
         }
-        return TextStats(words: words, characters: text.count)
+        return TextStats(words: words)
     }
 }

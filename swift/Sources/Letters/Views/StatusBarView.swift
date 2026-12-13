@@ -4,21 +4,25 @@ import LettersCore
 final class StatusBarView: NSView {
     static let barHeight: CGFloat = 38
 
-    var onSettingsToggle: ((NSView) -> Void)?
+    var onSettingsToggle: (() -> Void)?
 
     private let statsLabel = NSTextField(labelWithString: "")
     /// Separate from the stats so only the time shows the full date on hover.
     private let editedLabel = NSTextField(labelWithString: "")
     private var editedAt: Date?
     private var dayObserver: (any NSObjectProtocol)?
-    private lazy var settingsButton = FlatButton(
-        symbolName: "gearshape",
-        pointSize: 13,
-        tooltip: "Settings (⌘,)",
-        diameter: 28,
-        target: self,
-        action: #selector(settingsButtonClicked)
-    )
+    private lazy var settingsButton: FlatButton = {
+        let button = FlatButton(
+            symbolName: "gearshape",
+            pointSize: 13,
+            tooltip: "Settings (⌘,)",
+            diameter: 28,
+            target: self,
+            action: #selector(settingsButtonClicked)
+        )
+        button.isGhost = true
+        return button
+    }()
 
     var settingsAnchorView: NSView { settingsButton }
 
@@ -67,7 +71,7 @@ final class StatusBarView: NSView {
     }
 
     @objc private func settingsButtonClicked() {
-        onSettingsToggle?(settingsButton)
+        onSettingsToggle?()
     }
 
     private static func formatter(_ template: String) -> DateFormatter {

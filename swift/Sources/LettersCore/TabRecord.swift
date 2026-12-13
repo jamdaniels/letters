@@ -21,15 +21,6 @@ public enum FileIdentity {
     }
 }
 
-public enum CloseDisposition: Sendable {
-    /// Empty scratchpad or unchanged disk file.
-    case closeImmediately
-    /// Disk file with unsaved changes: ask Save / Don't Save / Cancel.
-    case confirmSave
-    /// Scratchpad with content: close and keep it in the recently closed history.
-    case keepInHistory
-}
-
 public struct TabRecord: Equatable, Identifiable, Sendable {
     public let id: UUID
     public var title: String
@@ -43,6 +34,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public private(set) var encoding: TextEncoding
     /// When the content last changed (an edit in the app, or the file's modification date when loaded from disk).
     public private(set) var editedAt: Date?
+    /// Bumped whenever `content` changes, so derived values (e.g. statistics) can be cached per revision.
+    public private(set) var revision = 0
 
     public init(
         id: UUID = UUID(),
@@ -101,11 +94,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         fileURL.map { FileIdentity.isSame($0, url) } ?? false
     }
 
-    public var closeDisposition: CloseDisposition {
-        if filePath != nil { return dirty ? .confirmSave : .closeImmediately }
-        return content.isEmpty ? .closeImmediately : .keepInHistory
-    }
-
     public var suggestedSaveFilename: String {
         if let last = fileURL?.lastPathComponent, !last.isEmpty { return last }
         return title.contains(".") ? title : "\(title).txt"
@@ -114,6 +102,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func updateContent(_ newContent: String) {
         content = newContent
         editedAt = Date()
+        revision += 1
         recomputeDirty()
     }
 
@@ -133,6 +122,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
         editedAt = document.version?.modificationDate ?? editedAt
+        revision += 1
         updateDiskBaseline(from: document)
     }
 
@@ -160,7 +150,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             dirty = true
             return
         }
-        // Byte-exact comparison; the length check keeps typing O(1) in the common case.
-        dirty = content.utf8.count != diskSnapshot.utf8.count || !content.utf8.elementsEqual(diskSnapshot.utf8)
+        // Byte-exact comparison; the UTF-16 length check (O(1) for bridged and breadcrumbed strings) keeps typing
+        // cheap in the common case.
+        dirty = content.utf16.count != diskSnapshot.utf16.count || !content.utf8.elementsEqual(diskSnapshot.utf8)
     }
 }

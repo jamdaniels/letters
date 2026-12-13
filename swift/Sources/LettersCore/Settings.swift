@@ -59,9 +59,15 @@ public enum FontPreset: String, CaseIterable, Codable, Sendable {
 
 public struct Settings: Equatable, Sendable {
     public var theme: ThemePref
-    public var fontSize: Int
+    /// Always within `minFontSize...maxFontSize`.
+    public var fontSize: Int {
+        didSet { fontSize = Settings.clampFontSize(fontSize) }
+    }
     public var fontPreset: FontPreset
-    public var customFont: String
+    /// Always trimmed.
+    public var customFont: String {
+        didSet { customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
     public var spellcheck: Bool
 
     public init(

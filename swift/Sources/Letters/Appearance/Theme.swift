@@ -23,12 +23,6 @@ enum Palette {
 
     static let bg = dynamic(light: srgb(0xFAF9F7), dark: srgb(0x1E1F22))
 
-    static let tabActive = dynamic(
-        light: NSColor(white: 0, alpha: 0.075),
-        dark: NSColor(white: 1, alpha: 0.11),
-        highContrastLight: NSColor(white: 0, alpha: 0.14),
-        highContrastDark: NSColor(white: 1, alpha: 0.2)
-    )
     /// Flat track the tabs sit in (Safari-style); the active tab is raised on it.
     static let tabTrack = dynamic(
         light: NSColor(white: 0, alpha: 0.06),
@@ -142,5 +136,13 @@ extension NSButton {
         button.image = .symbol(symbolName, pointSize: pointSize, weight: weight, label: tooltip)
         button.contentTintColor = Palette.textSecondary
         return button
+    }
+}
+
+extension NSTextField {
+    /// Whether the field's editor is the window's first responder, i.e. the user is typing in it.
+    var isBeingEdited: Bool {
+        guard let editor = currentEditor() else { return false }
+        return window?.firstResponder === editor
     }
 }

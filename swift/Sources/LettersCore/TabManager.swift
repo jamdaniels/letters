@@ -25,6 +25,15 @@ public final class TabManager {
         tabs.firstIndex { $0.id == id }
     }
 
+    public func tab(id: UUID) -> TabRecord? {
+        index(of: id).map { tabs[$0] }
+    }
+
+    private func mutateTab(id: UUID, _ body: (inout TabRecord) -> Void) {
+        guard let idx = index(of: id) else { return }
+        body(&tabs[idx])
+    }
+
     public func indexOfTab(linkedTo url: URL, excluding excludedID: UUID? = nil) -> Int? {
         tabs.firstIndex { $0.id != excludedID && $0.isLinked(to: url) }
     }
@@ -42,6 +51,18 @@ public final class TabManager {
         let target = min(max(0, index), tabs.count)
         tabs.insert(tab, at: target)
         activeIndex = target
+    }
+
+    /// Moves the tab with `id` to `index` (clamped). The same tab stays active.
+    @discardableResult
+    public func moveTab(id: UUID, to index: Int) -> Bool {
+        guard let from = self.index(of: id) else { return false }
+        let target = min(max(0, index), tabs.count - 1)
+        guard target != from else { return false }
+        let activeID = activeTabID
+        tabs.insert(tabs.remove(at: from), at: target)
+        activeIndex = self.index(of: activeID) ?? 0
+        return true
     }
 
     @discardableResult
@@ -99,8 +120,7 @@ public final class TabManager {
     }
 
     public func updateContent(id: UUID, content: String) {
-        guard let idx = index(of: id) else { return }
-        tabs[idx].updateContent(content)
+        mutateTab(id: id) { $0.updateContent(content) }
     }
 
     /// Opens a document read from `url`: activates a tab already linked to it (without changing it), reuses the
@@ -122,22 +142,18 @@ public final class TabManager {
     }
 
     public func reloadTab(id: UUID, from document: LoadedDocument) {
-        guard let idx = index(of: id) else { return }
-        tabs[idx].reload(from: document)
+        mutateTab(id: id) { $0.reload(from: document) }
     }
 
     public func updateDiskBaseline(id: UUID, from document: LoadedDocument) {
-        guard let idx = index(of: id) else { return }
-        tabs[idx].updateDiskBaseline(from: document)
+        mutateTab(id: id) { $0.updateDiskBaseline(from: document) }
     }
 
     public func markDiskFileMissing(id: UUID) {
-        guard let idx = index(of: id) else { return }
-        tabs[idx].markDiskFileMissing()
+        mutateTab(id: id) { $0.markDiskFileMissing() }
     }
 
     public func markTabSaved(id: UUID, url: URL, version: FileVersion?, encoding: TextEncoding, content: String? = nil) {
-        guard let idx = index(of: id) else { return }
-        tabs[idx].markSaved(to: url, version: version, encoding: encoding, content: content)
+        mutateTab(id: id) { $0.markSaved(to: url, version: version, encoding: encoding, content: content) }
     }
 }

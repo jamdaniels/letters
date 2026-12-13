@@ -22,10 +22,6 @@ final class DocumentController {
         self.closedTabs = closedTabs
     }
 
-    private func tab(_ id: UUID) -> TabRecord? {
-        tabs.index(of: id).map { tabs.tabs[$0] }
-    }
-
     private func notify(replaced: Set<UUID> = [], removed: Set<UUID> = []) {
         delegate?.documentsDidChange(replaced: replaced, removed: removed)
     }
@@ -65,21 +61,21 @@ final class DocumentController {
 
     /// A file that is already open was opened again: pick up disk changes without silently discarding edits.
     private func reconcile(_ id: UUID, with document: LoadedDocument) async {
-        guard let tab = tab(id), document.version != tab.diskVersion else { return }
+        guard let tab = tabs.tab(id: id), document.version != tab.diskVersion else { return }
         if tab.dirty {
             let alert = NSAlert()
             alert.messageText = "“\(tab.title)” changed on disk"
             alert.informativeText = "Keep your edits or reload the file?"
             alert.addButton(withTitle: "Keep Edits")
             alert.addButton(withTitle: "Reload").hasDestructiveAction = true
-            guard await alert.present(for: delegate?.window) == .alertSecondButtonReturn, self.tab(id) != nil else { return }
+            guard await alert.present(for: delegate?.window) == .alertSecondButtonReturn, tabs.tab(id: id) != nil else { return }
         }
         apply(document, to: id)
     }
 
     /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
     private func apply(_ document: LoadedDocument, to id: UUID) {
-        if tab(id)?.content.utf8.elementsEqual(document.text.utf8) == true {
+        if tabs.tab(id: id)?.content.utf8.elementsEqual(document.text.utf8) == true {
             tabs.updateDiskBaseline(id: id, from: document)
             notify()
         } else {
@@ -93,8 +89,12 @@ final class DocumentController {
     func refreshRestoredTabs() async {
         let restored = tabs.tabs.compactMap { tab in tab.fileURL.map { (tab.id, $0, tab.diskVersion, tab.dirty) } }
         for (id, url, version, wasDirty) in restored {
-            let result = await Task.detached(priority: .utility) { Result { try DiskFileIO.readDocument(at: url) } }.value
-            guard let tab = tab(id), tab.diskVersion == version else { continue }
+            let result = await Task.detached(priority: .utility) { () -> Result<LoadedDocument, any Error>? in
+                // A clean tab whose file is unchanged needs no read.
+                if !wasDirty, version != nil, DiskFileIO.currentVersion(of: url) == version { return nil }
+                return Result { try DiskFileIO.readDocument(at: url) }
+            }.value
+            guard let result, let tab = tabs.tab(id: id), tab.diskVersion == version else { continue }
             switch result {
             case .success(let document) where wasDirty:
                 // A file changed since the draft was made keeps its old version, so Save reports the conflict.
@@ -117,26 +117,15 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
-        guard let tab = tab(id) else { return false }
+        guard let tab = tabs.tab(id: id) else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
 
         var overwrite = false
-        while let tab = self.tab(id) {
-            let text = tab.content
-            let encoding = tab.encoding
-            let outcome: WriteOutcome
-            do {
-                outcome = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite)
-            } catch {
-                await presentError(error, title: "Couldn’t save “\(url.lastPathComponent)”")
-                return false
-            }
-            if case .written(let version) = outcome {
-                tabs.markTabSaved(id: id, url: url, version: version, encoding: encoding, content: text)
-                notify()
-                return true
+        while let tab = tabs.tab(id: id) {
+            if let saved = await write(tab, to: url, expecting: tab.diskVersion, overwrite: overwrite) {
+                return saved
             }
             switch await askAboutConflict(title: tab.title) {
             case .alertFirstButtonReturn:
@@ -156,7 +145,7 @@ final class DocumentController {
 
     @discardableResult
     func saveAs(_ id: UUID) async -> Bool {
-        guard let window = delegate?.window, let tab = tab(id) else { return false }
+        guard let window = delegate?.window, let tab = tabs.tab(id: id) else { return false }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = true
@@ -174,13 +163,18 @@ final class DocumentController {
             guard await alert.present(for: window) == .alertFirstButtonReturn, await close([otherID]) else { return false }
         }
 
-        guard let tab = self.tab(id), savingTabIDs.insert(id).inserted else { return false }
+        guard let tab = tabs.tab(id: id), savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
+        return await write(tab, to: url, expecting: nil, overwrite: true) ?? false
+    }
+
+    /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
+    private func write(_ tab: TabRecord, to url: URL, expecting expected: FileVersion?, overwrite: Bool) async -> Bool? {
         let text = tab.content
         let encoding = tab.encoding
         do {
-            guard case .written(let version) = try await Self.write(text, encoding: encoding, to: url, expecting: nil, overwrite: true) else { return false }
-            tabs.markTabSaved(id: id, url: url, version: version, encoding: encoding, content: text)
+            guard case .written(let version) = try await Self.write(text, encoding: encoding, to: url, expecting: expected, overwrite: overwrite) else { return nil }
+            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
             notify()
             return true
         } catch {
@@ -205,10 +199,10 @@ final class DocumentController {
     }
 
     private func reloadFromDisk(_ id: UUID) async {
-        guard let url = tab(id)?.fileURL else { return }
+        guard let url = tabs.tab(id: id)?.fileURL else { return }
         do {
             let document = try await Self.read(url)
-            guard tab(id) != nil else { return }
+            guard tabs.tab(id: id) != nil else { return }
             apply(document, to: id)
         } catch {
             await presentError(error, title: "Couldn’t reload “\(url.lastPathComponent)”")
@@ -223,7 +217,7 @@ final class DocumentController {
     func close(_ ids: [UUID]) async -> Bool {
         var discarded: Set<UUID> = []
         for id in ids {
-            guard let tab = tab(id), tab.closeDisposition == .confirmSave else { continue }
+            guard let tab = tabs.tab(id: id), tab.dirty else { continue }
             if tabs.selectTab(id: id) { notify() }
             switch await askToSave(title: tab.title) {
             case .alertFirstButtonReturn:
@@ -235,7 +229,7 @@ final class DocumentController {
             }
         }
         // Edits made while a save or prompt was pending must not be dropped.
-        guard !ids.contains(where: { !discarded.contains($0) && tab($0)?.closeDisposition == .confirmSave }) else { return false }
+        guard !ids.contains(where: { !discarded.contains($0) && tabs.tab(id: $0)?.dirty == true }) else { return false }
 
         let closing = Set(ids)
         for (index, tab) in tabs.tabs.enumerated() where closing.contains(tab.id) {
