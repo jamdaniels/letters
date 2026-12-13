@@ -14,26 +14,35 @@ use rune::{
     WindowPlacement,
 };
 
-use crate::model::{Tab, ThemePref};
+use crate::model::{Tab, ThemePref, system_time_to_unix_secs};
 use crate::state::LettersState;
 
 const WINDOW_SIZE: (f32, f32) = (900.0, 640.0);
 const WINDOW_MIN_SIZE: (f32, f32) = (520.0, 380.0);
 
 fn seed_demo_tabs(s: &mut LettersState) {
+    let now_secs = system_time_to_unix_secs(rune::time::system_now());
     let body = "Here's to the crazy ones. The misfits. The rebels. The troublemakers. The round pegs in the square holes. The ones who see things differently.\n\n\
 They're not fond of rules. And they have no respect for the status quo. You can quote them, disagree with them, glorify or vilify them. About the only thing you can't do is ignore them.\n\n\
 Because they change things. They push the human race forward. And while some may see them as the crazy ones, we see genius.\n\n\
 Because the people who are crazy enough to think they can change the world, are the ones who do.";
 
     s.tabs = vec![
-        Tab::from_content(1, "Think different".into(), body.into(), None, false),
+        Tab::from_content(
+            1,
+            "Think different".into(),
+            body.into(),
+            None,
+            false,
+            Some(now_secs - 12 * 60),
+        ),
         Tab::from_content(
             2,
             "AI prompts".into(),
             "Draft prompt ideas for daily writing workflows.".into(),
             None,
             false,
+            Some(now_secs - 86_400),
         ),
         Tab::from_content(
             3,
@@ -41,6 +50,7 @@ Because the people who are crazy enough to think they can change the world, are 
             "Unsaved draft edits on a disk-backed file.".into(),
             Some("/tmp/Thoughts.md".into()),
             true,
+            Some(now_secs - 4 * 86_400),
         ),
     ];
     s.active = 0;
@@ -276,5 +286,181 @@ mod tests {
             x_with_inset - x_no_inset
         );
         assert!(x_with_inset > inset + 14.0);
+    }
+
+    #[test]
+    fn status_bar_shows_edited_time_and_full_date_tooltip_on_hover() {
+        let state = LettersState::default_ephemeral();
+        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        // Fix wall clock to 2026-12-13T14:01:00Z for deterministic behavior.
+        let fixed_secs: u64 = 1_797_170_460;
+        let wall_now = rune::time::UNIX_EPOCH + std::time::Duration::from_secs(fixed_secs);
+        rt.set_wall_time(wall_now);
+        rt.frame(0.0);
+
+        // Fresh untouched tab has word count, no last-edited indicator yet.
+        assert!(rt.find("status-words").is_some());
+        assert!(rt.find("status-edited").is_none());
+
+        // Writing in the tab sets last_edited and reveals the status-bar time indicator.
+        rt.update(|s, tx| {
+            s.active_tab_mut().edit.replace_text("Hello Letters");
+            s.on_editor_changed(tx);
+        });
+        rt.frame(0.1);
+        assert_eq!(rt.state.active_tab().last_edited, Some(fixed_secs as i64));
+        let (ex, ey) = rt.find("status-edited").expect("status edited indicator");
+
+        // Hovering over the time indicator opens the full date + time tooltip.
+        rt.pointer_move(ex, ey);
+        rt.frame(0.1);
+        rt.frame(0.5);
+        let (tip_text, _) = rt
+            .help_tooltip()
+            .expect("hovering edited time should show full date tooltip");
+        let expected_full = crate::model::format_edited_full(rune::time::LocalTime::at(
+            (fixed_secs as i64) * 1000,
+        ));
+        assert_eq!(tip_text, expected_full);
+    }
+
+    #[test]
+    fn add_button_hugs_last_tab_when_unfilled_and_pins_with_right_drag_margin_on_overflow() {
+        let mut state = LettersState::default_ephemeral();
+        seed_demo_tabs(&mut state);
+        let mut rt = Runtime::new(state, view::view, (900.0, 640.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        let rect_of = |rt: &Runtime<LettersState>, key: &str| -> [f32; 4] {
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing element {key}"))
+        };
+
+        // Few tabs on wide window: '+' sits right beside the last tab (4pt gap).
+        let last_tab = rect_of(&rt, "tab-3");
+        let add_few = rect_of(&rt, "tab-add");
+        assert!(
+            ((add_few[0] - (last_tab[0] + last_tab[2])) - 4.0).abs() < 1.0,
+            "expected '+' right after last tab, got last={last_tab:?}, add={add_few:?}"
+        );
+        assert!(add_few[0] + add_few[2] < 600.0);
+
+        // Add many tabs so they overflow the window width.
+        for _ in 0..12 {
+            rt.update(|s, tx| s.new_tab(tx));
+        }
+        rt.frame(0.0);
+        rt.rest();
+        rt.frame(1.0);
+
+        let add_overflow = rect_of(&rt, "tab-add");
+        let scroll_box = rect_of(&rt, "tab-strip-scroll");
+        let add_right = add_overflow[0] + add_overflow[2];
+        // '+' stays pinned cleanly inside the window with 36pt right-side drag margin.
+        assert!(
+            (add_right - (900.0 - 36.0)).abs() < 1.0,
+            "expected '+' right edge at 864.0, got {add_overflow:?}"
+        );
+        assert!(
+            scroll_box[0] + scroll_box[2] <= add_overflow[0] + 0.5,
+            "scroll strip must not overlap '+' button: scroll={scroll_box:?}, add={add_overflow:?}"
+        );
+
+        // Resizing the window narrower keeps '+' pinned with the same 36pt right drag margin.
+        rt.set_viewport((560.0, 640.0), 2.0);
+        rt.frame(1.0);
+        let add_narrow = rect_of(&rt, "tab-add");
+        let add_narrow_right = add_narrow[0] + add_narrow[2];
+        assert!(
+            (add_narrow_right - (560.0 - 36.0)).abs() < 1.0,
+            "expected '+' right edge at 524.0 after resize, got {add_narrow:?}"
+        );
+    }
+
+    #[test]
+    fn dragging_tabs_reorders_them_while_click_and_close_keep_working() {
+        let mut state = LettersState::default_ephemeral();
+        seed_demo_tabs(&mut state);
+        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        let ids = |rt: &Runtime<LettersState>| -> Vec<u64> {
+            rt.state.tabs.iter().map(|t| t.id).collect()
+        };
+        assert_eq!(ids(&rt), vec![1, 2, 3]);
+
+        // Drag tab-1 right past tab-2 and tab-3 -> order becomes [2, 3, 1].
+        let (x1, y1) = rt.find("tab-1").expect("tab-1");
+        let (x3, _) = rt.find("tab-3").expect("tab-3");
+        rt.pointer_down(x1, y1);
+        rt.frame(0.016);
+        rt.pointer_move(x1 + 10.0, y1);
+        rt.frame(0.032);
+        rt.pointer_move(x3 + 40.0, y1);
+        rt.frame(0.048);
+        assert!(rt.state.tab_drag.as_ref().is_some_and(|d| d.active && d.to == 2));
+        rt.pointer_up(x3 + 40.0, y1);
+        rt.frame(0.064);
+
+        assert_eq!(ids(&rt), vec![2, 3, 1]);
+        assert_eq!(rt.state.active_tab().id, 1);
+
+        // Drag tab-1 back left to the front -> order becomes [1, 2, 3].
+        rt.rest();
+        rt.frame(1.0);
+        let (x1_now, y1_now) = rt.find("tab-1").expect("tab-1 after move");
+        let (x2_now, _) = rt.find("tab-2").expect("tab-2 after move");
+        rt.pointer_down(x1_now, y1_now);
+        rt.frame(1.016);
+        rt.pointer_move(x2_now - 20.0, y1_now);
+        rt.frame(1.032);
+        rt.pointer_up(x2_now - 20.0, y1_now);
+        rt.frame(1.048);
+        assert_eq!(ids(&rt), vec![1, 2, 3]);
+        assert_eq!(rt.state.active_tab().id, 1);
+
+        // Clicking tab-2 without dragging still selects it.
+        rt.rest();
+        rt.frame(2.0);
+        let (cx, cy) = rt.find("tab-2").expect("tab-2 click");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(2.016);
+        assert_eq!(rt.state.active_tab().id, 2);
+
+        // Clicking tab-3's close button closes it without starting a drag.
+        let (close_x, close_y) = rt.find("tab-close-3").expect("tab-close-3");
+        rt.pointer_down(close_x, close_y);
+        rt.pointer_up(close_x, close_y);
+        rt.frame(2.032);
+        assert_eq!(ids(&rt), vec![1, 2]);
+    }
+
+    #[test]
+    fn switching_tabs_swaps_editor_content_immediately_without_fade() {
+        let mut state = LettersState::default_ephemeral();
+        seed_demo_tabs(&mut state);
+        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        let (x2, y2) = rt.find("tab-2").expect("tab-2");
+        rt.pointer_down(x2, y2);
+        rt.pointer_up(x2, y2);
+        rt.frame(0.016);
+
+        // New editor is immediately at full opacity on the very first frame; old editor is not fading on screen.
+        let (_, new_opacity) = rt.presented("editor-2").expect("editor-2 presented");
+        assert!(
+            (new_opacity - 1.0).abs() < 1e-4,
+            "expected immediate full opacity on tab switch, got {new_opacity}"
+        );
+        let old_opacity = rt.presented("editor-1").map(|(_, op)| op).unwrap_or(0.0);
+        assert!(
+            old_opacity <= 1e-4,
+            "expected previous tab editor to disappear immediately, got opacity {old_opacity}"
+        );
     }
 }

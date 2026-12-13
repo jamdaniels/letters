@@ -3,16 +3,18 @@
 
 use rune::tok::motion;
 use rune::{
-    Align, Color, Cx, El, Family, InputMode, Key, KeyEvent, PointerPress, PopupItem, PopupMenu,
-    ScrollSpec, Side, TextHighlight, TextStyle, Transition, Tx, col, edit_access, edit_access_opt,
-    el, icon, row, text, text_input,
+    Align, Anim, Color, Cx, Drag, DragAutoScroll, El, Family, HelpLook, InputMode, Key, KeyEvent,
+    PointerPress, PopupItem, PopupMenu, ScrollFade, ScrollSpec, Shadow, Side, Spring,
+    TextHighlight, TextStyle, Transition, Tx, col, edit_access, edit_access_opt, el, icon, row,
+    text, text_input,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::model::{
-    DEFAULT_FONT_SIZE, FontPreset, MAX_FONT_SIZE, MIN_FONT_SIZE, ThemePref, format_status_line,
+    DEFAULT_FONT_SIZE, FontPreset, MAX_FONT_SIZE, MIN_FONT_SIZE, ThemePref,
+    format_edited_indicator, format_word_count, next_local_midnight_unix_ms,
 };
-use crate::state::LettersState;
+use crate::state::{LettersState, TAB_GAP};
 use crate::theme::{
     ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_MINUS, ICON_PLUS, ICON_SEARCH,
     ICON_SETTINGS, Palette,
@@ -37,6 +39,37 @@ pub fn view(s: &LettersState, cx: &mut Cx<LettersState>) -> El {
     let insets = cx.chrome_insets();
     let titlebar_inset = cx.titlebar_inset();
 
+    cx.help_look(
+        HelpLook::system(dark)
+            .fill(p.surface)
+            .ink(p.text)
+            .ring(1.0, p.border)
+            .radius(6.0)
+            .padding(8.0, 5.0)
+            .font(ui_font(11.5, 400.0))
+            .side(Side::Top)
+            .gap(6.0)
+            .margin(8.0)
+            .delay(0.22)
+            .fade(0.12, 0.08, 0.97)
+            .shadows([
+                Shadow {
+                    x: 0.0,
+                    y: 4.0,
+                    blur: 12.0,
+                    color: p.shadow_lg,
+                    ..Shadow::default()
+                },
+                Shadow {
+                    x: 0.0,
+                    y: 1.0,
+                    blur: 2.0,
+                    color: p.shadow_sm,
+                    ..Shadow::default()
+                },
+            ]),
+    );
+
     let mut root = col()
         .key("root")
         .w_full()
@@ -59,7 +92,7 @@ pub fn view(s: &LettersState, cx: &mut Cx<LettersState>) -> El {
         root = root.child(find_bar(s, p));
     }
 
-    root = root.child(editor_pane(s, p)).child(status_bar(s, p));
+    root = root.child(editor_pane(s, p)).child(status_bar(s, cx, p));
 
     if s.settings_open {
         root = root
@@ -79,8 +112,7 @@ fn tab_bar(
     let mut strip = row()
         .key("tab-strip-inner")
         .center_y()
-        .gap(4.0)
-        .pr(8.0);
+        .gap(TAB_GAP);
 
     for (idx, tab) in s.tabs.iter().enumerate() {
         let is_active = idx == s.active;
@@ -119,6 +151,7 @@ fn tab_bar(
 
             let pill = row()
                 .key(format!("tab-{tab_id}"))
+                .shrink_by(0.0)
                 .h(28.0)
                 .px(10.0)
                 .center_y()
@@ -130,6 +163,12 @@ fn tab_bar(
             continue;
         }
 
+        let is_dragging_this = s
+            .tab_drag
+            .as_ref()
+            .is_some_and(|d| d.active && d.tab_id == tab_id);
+        let shift_x = s.tab_drag.as_ref().map_or(0.0, |d| d.visual_shift(idx));
+
         let tab_path = tab.file_path.clone();
         let tab_dirty = tab.dirty;
         let can_close_others = s.tabs.len() > 1;
@@ -138,20 +177,40 @@ fn tab_bar(
             .role("tab")
             .label(tab.title.clone())
             .checked(is_active)
+            .shrink_by(0.0)
             .h(28.0)
             .pl(11.0)
             .center_y()
             .radius(7.0)
             .clip_rounded(7.0)
-            .fill(if is_active {
+            .fill(if is_active || is_dragging_this {
                 p.tab_active
             } else {
                 Color::TRANSPARENT
             })
-            .hover(if is_active { p.tab_active } else { p.tab_hover })
+            .hover(if is_active || is_dragging_this {
+                p.tab_active
+            } else {
+                p.tab_hover
+            })
             .press(p.tab_press)
             .motion(motion::SNAPPY)
-            .on_press(move |s: &mut LettersState, tx: &mut Tx| s.select_tab(idx, tx))
+            .offset(shift_x, 0.0)
+            .offset_motion(if is_dragging_this {
+                Anim::INSTANT
+            } else {
+                motion::SNAPPY.into()
+            })
+            .on_drag(move |s: &mut LettersState, d: &mut Drag, tx: &mut Tx| {
+                s.handle_tab_drag(tab_id, d, tx);
+            })
+            .on_press(move |s: &mut LettersState, tx: &mut Tx| {
+                if s.swallow_tab_click_id == Some(tab_id) {
+                    s.swallow_tab_click_id = None;
+                    return;
+                }
+                s.select_tab(idx, tx);
+            })
             .on_double_press(move |s: &mut LettersState, tx: &mut Tx| s.start_rename(tab_id, tx))
             .on_middle_press(move |s: &mut LettersState, tx: &mut Tx| s.close_tab(idx, tx))
             .on_secondary_press(move |_s: &mut LettersState, press: PointerPress, tx: &mut Tx| {
@@ -186,6 +245,10 @@ fn tab_bar(
                     }
                 });
             });
+
+        if is_dragging_this {
+            tab_el = tab_el.paint_order(10).shadow(2.0, 8.0, p.shadow_sm);
+        }
 
         let mut title_group = row().center_y().gap(6.0).pr(6.0);
         if tab.dirty {
@@ -231,11 +294,27 @@ fn tab_bar(
         strip = strip.child(tab_el);
     }
 
+    let scroll_strip = row()
+        .key("tab-strip-scroll")
+        .shrink()
+        .min_w(0.0)
+        .h(44.0)
+        .center_y()
+        .window_drag()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_fade(ScrollFade::strength(16.0).linear().full_at(0.1))
+        .scroll_margin(16.0)
+        .scroll_drag_auto_scroll(DragAutoScroll::new(40.0, 420.0).on_pointer_drag(true))
+        .child(strip);
+
     let add_btn = el()
         .key("tab-add")
         .role("button")
         .label("New tab")
         .size(28.0, 28.0)
+        .shrink_by(0.0)
+        .ml(4.0)
         .radius(7.0)
         .center()
         .hover(p.button_hover)
@@ -243,24 +322,20 @@ fn tab_bar(
         .on_press(|s: &mut LettersState, tx: &mut Tx| s.new_tab(tx))
         .child(icon(&ICON_PLUS, 13.5).color(p.text_secondary));
 
-    strip = strip.child(add_btn);
-
-    let scroll_strip = row()
-        .key("tab-strip-scroll")
+    let drag_spacer = el()
+        .key("tab-bar-drag-spacer")
         .grow(1.0)
         .min_w(0.0)
-        .h(44.0)
-        .center_y()
+        .h_full()
         .window_drag()
-        .scroll_x()
-        .child(strip);
+        .a11y_hidden();
 
     let leading = insets.leading.max(titlebar_inset);
     let left_pad = if leading > 0.0 { leading + 14.0 } else { 20.0 };
     let right_pad = if insets.trailing > 0.0 {
-        insets.trailing + 14.0
+        (insets.trailing + 14.0).max(36.0)
     } else {
-        20.0
+        36.0
     };
 
     row()
@@ -273,6 +348,8 @@ fn tab_bar(
         .center_y()
         .window_drag()
         .child(scroll_strip)
+        .child(add_btn)
+        .child(drag_spacer)
 }
 
 fn find_bar(s: &LettersState, p: Palette) -> El {
@@ -420,6 +497,8 @@ fn editor_pane(s: &LettersState, p: Palette) -> El {
         .label("Note editor")
         .w_full()
         .min_h(360.0)
+        .motion(Spring::NONE)
+        .transition(Transition::none())
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
         .spellcheck(s.settings.spellcheck)
@@ -464,6 +543,8 @@ fn editor_pane(s: &LettersState, p: Palette) -> El {
         .px(18.0)
         .pt(12.0)
         .pb(28.0)
+        .motion(Spring::NONE)
+        .transition(Transition::none())
         .on_background_press(|s: &mut LettersState, tx: &mut Tx| {
             s.focus_active_editor(tx);
         })
@@ -483,20 +564,55 @@ fn editor_pane(s: &LettersState, p: Palette) -> El {
         .scroll_bar_styled(scroll_style)
 }
 
-fn status_bar(s: &LettersState, p: Palette) -> El {
+fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette) -> El {
     let tab = s.active_tab();
-    let stats_str = format_status_line(&tab.edit.text, s.settings.font_size);
+    let words_str = format_word_count(&tab.edit.text);
 
-    let mut left = row()
-        .key("status-left")
-        .center_y()
-        .gap(12.0)
-        .child(
-            text(stats_str)
-                .key("status-stats")
-                .font(mono_status_font(12.0))
-                .color(p.text_muted),
-        );
+    let mut meta = row().key("status-meta").center_y().child(
+        text(words_str)
+            .key("status-words")
+            .font(mono_status_font(12.0))
+            .color(p.text_muted),
+    );
+
+    if let Some(edited_secs) = tab.last_edited {
+        // Subscribe to OS timezone/clock changes and schedule a zero-polling rollover wake at
+        // local midnight so "14:32" -> "Yesterday, 14:32" -> "Sat, 14:32" -> "6 Dec 2026" updates live.
+        let _ = cx.clock_generation();
+        let now_ms = cx.unix_ms();
+        cx.wake_at_unix(next_local_midnight_unix_ms(now_ms));
+
+        let (short_time, full_tooltip) = format_edited_indicator(edited_secs, now_ms);
+        meta = meta
+            .child(
+                text("·")
+                    .font(mono_status_font(12.0))
+                    .color(p.text_muted.alpha(0.65))
+                    .pl(7.0)
+                    .pr(2.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                el().key("status-edited")
+                    .label(full_tooltip.clone())
+                    .px(5.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .hover(p.button_hover)
+                    .motion(motion::SNAPPY)
+                    .help(full_tooltip)
+                    .help_above()
+                    .child(
+                        text(short_time)
+                            .key("status-edited-text")
+                            .font(mono_status_font(12.0))
+                            .color(p.text_muted)
+                            .a11y_hidden(),
+                    ),
+            );
+    }
+
+    let mut left = row().key("status-left").center_y().gap(12.0).child(meta);
 
     if let Some((msg, is_error, _)) = &s.notice {
         left = left.child(

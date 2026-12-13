@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use rune::tok::motion;
 use rune::{
-    AppHandle, Chord, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, WindowPlacement,
+    AppHandle, Chord, Drag, FileDialogOptions, Key, KeyEvent, Phase, TextEdit, Tx, WakeKey,
+    WindowPlacement,
 };
 
 use crate::model::{
@@ -13,8 +14,8 @@ use crate::model::{
     Settings, Tab, ThemePref,
 };
 use crate::session::{
-    SessionData, default_session_path, load_session_from, read_disk_file, save_session_to,
-    write_disk_file,
+    SessionData, default_session_path, file_modified_secs, load_session_from, read_disk_file,
+    save_session_to, write_disk_file,
 };
 
 pub const AUTOSAVE_WAKE: WakeKey = WakeKey::new(1);
@@ -22,10 +23,100 @@ pub const NOTICE_WAKE: WakeKey = WakeKey::new(2);
 const AUTOSAVE_DEBOUNCE_SECS: f64 = 0.45;
 const NOTICE_DURATION_SECS: f64 = 3.5;
 
+pub const TAB_GAP: f32 = 4.0;
+const TAB_DRAG_SLOP: f32 = 4.0;
+
 #[derive(Clone, Debug)]
 pub struct RenameState {
     pub tab_id: u64,
     pub edit: TextEdit,
+}
+
+#[derive(Clone, Debug)]
+pub struct TabDragState {
+    pub tab_id: u64,
+    pub from: usize,
+    pub to: usize,
+    /// Visual horizontal shift of the dragged tab from its starting slot (in points).
+    pub delta_x: f32,
+    /// True once pointer travel exceeds `TAB_DRAG_SLOP`.
+    pub active: bool,
+    pub start_window_x: f32,
+    pub last_window_x: f32,
+    /// Laid-out window X of `tab-strip-inner` when the press started (tracks edge auto-scroll).
+    pub start_strip_x: Option<f32>,
+    /// Most recently measured window X of `tab-strip-inner`.
+    pub cur_strip_x: Option<f32>,
+    /// Measured tab widths (in points) for each tab index captured at press time.
+    pub widths: Vec<f32>,
+}
+
+impl TabDragState {
+    /// Horizontal visual offset (in points) for tab at `index` during an active reorder drag.
+    pub fn visual_shift(&self, index: usize) -> f32 {
+        if !self.active {
+            return 0.0;
+        }
+        if index == self.from {
+            return self.delta_x;
+        }
+        let pitch = self.widths.get(self.from).copied().unwrap_or(0.0) + TAB_GAP;
+        if self.from < index && index <= self.to {
+            -pitch
+        } else if self.to <= index && index < self.from {
+            pitch
+        } else {
+            0.0
+        }
+    }
+
+    pub fn recompute(&mut self) {
+        if self.widths.is_empty() || self.from >= self.widths.len() {
+            self.delta_x = 0.0;
+            self.to = self.from;
+            return;
+        }
+        let scroll_delta = match (self.start_strip_x, self.cur_strip_x) {
+            (Some(start), Some(cur)) => start - cur,
+            _ => 0.0,
+        };
+        let raw_dx = (self.last_window_x - self.start_window_x) + scroll_delta;
+        if !self.active {
+            if raw_dx.abs() < TAB_DRAG_SLOP {
+                return;
+            }
+            self.active = true;
+        }
+
+        let start_left: f32 = self.widths[..self.from]
+            .iter()
+            .map(|&w| w + TAB_GAP)
+            .sum();
+        let dragged_w = self.widths[self.from];
+        let total_w: f32 = self.widths.iter().sum::<f32>()
+            + TAB_GAP * (self.widths.len().saturating_sub(1) as f32);
+        let max_left = (total_w - dragged_w).max(0.0);
+        let dragged_left = (start_left + raw_dx).clamp(0.0, max_left);
+        self.delta_x = dragged_left - start_left;
+
+        let mut slot_left = 0.0f32;
+        let mut best_slot = 0usize;
+        let mut best_dist = (dragged_left - slot_left).abs();
+        let mut slot = 0usize;
+        for (i, &w) in self.widths.iter().enumerate() {
+            if i == self.from {
+                continue;
+            }
+            slot += 1;
+            slot_left += w + TAB_GAP;
+            let dist = (dragged_left - slot_left).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_slot = slot;
+            }
+        }
+        self.to = best_slot;
+    }
 }
 
 pub struct LettersState {
@@ -37,6 +128,8 @@ pub struct LettersState {
     pub settings_open: bool,
     pub custom_font_edit: TextEdit,
     pub renaming: Option<RenameState>,
+    pub tab_drag: Option<TabDragState>,
+    pub swallow_tab_click_id: Option<u64>,
     pub session_path: Option<PathBuf>,
     pub session_dirty: bool,
     pub autosave_due: Option<f64>,
@@ -80,6 +173,8 @@ impl LettersState {
             settings_open: false,
             custom_font_edit,
             renaming: None,
+            tab_drag: None,
+            swallow_tab_click_id: None,
             session_path,
             session_dirty: false,
             autosave_due: None,
@@ -190,6 +285,7 @@ impl LettersState {
 
     pub fn new_tab(&mut self, tx: &mut Tx) {
         self.commit_rename(tx);
+        self.tab_drag = None;
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         self.tabs.push(Tab::new_untitled(id));
@@ -197,6 +293,7 @@ impl LettersState {
         self.refresh_find_after_tab_switch();
         self.sync_window_title(tx);
         self.focus_active_editor(tx);
+        tx.scroll_into_view(format!("tab-{id}"));
         self.schedule_autosave(tx);
     }
 
@@ -204,6 +301,7 @@ impl LettersState {
         if index >= self.tabs.len() {
             return;
         }
+        self.tab_drag = None;
         if let Some(renaming) = &self.renaming {
             if self.tabs[index].id == renaming.tab_id {
                 self.renaming = None;
@@ -226,6 +324,7 @@ impl LettersState {
         self.refresh_find_after_tab_switch();
         self.sync_window_title(tx);
         self.focus_active_editor(tx);
+        tx.scroll_into_view(format!("tab-{}", self.active_tab().id));
         self.schedule_autosave(tx);
     }
 
@@ -237,6 +336,7 @@ impl LettersState {
         if keep_index >= self.tabs.len() || self.tabs.len() <= 1 {
             return;
         }
+        self.tab_drag = None;
         let kept = self.tabs.remove(keep_index);
         if let Some(renaming) = &self.renaming {
             if renaming.tab_id != kept.id {
@@ -272,7 +372,118 @@ impl LettersState {
         self.refresh_find_after_tab_switch();
         self.sync_window_title(tx);
         self.focus_active_editor(tx);
+        tx.scroll_into_view(format!("tab-{}", self.active_tab().id));
         self.schedule_autosave(tx);
+    }
+
+    pub fn reorder_tab(&mut self, from: usize, to: usize, tx: &mut Tx) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let active_id = self.active_tab().id;
+        let moved = self.tabs.remove(from);
+        let moved_id = moved.id;
+        self.tabs.insert(to, moved);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .unwrap_or(0);
+        tx.scroll_into_view(format!("tab-{moved_id}"));
+        self.schedule_autosave(tx);
+    }
+
+    pub fn handle_tab_drag(&mut self, tab_id: u64, d: &mut Drag, tx: &mut Tx) {
+        match d.phase {
+            Phase::Down => {
+                self.swallow_tab_click_id = None;
+                let Some(from) = self.tabs.iter().position(|t| t.id == tab_id) else {
+                    self.tab_drag = None;
+                    return;
+                };
+                if self.renaming.as_ref().is_some_and(|r| r.tab_id == tab_id) {
+                    return;
+                }
+                let wx = d.window_point()[0];
+                let count = self.tabs.len();
+                let tab_ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+                self.tab_drag = Some(TabDragState {
+                    tab_id,
+                    from,
+                    to: from,
+                    delta_x: 0.0,
+                    active: false,
+                    start_window_x: wx,
+                    last_window_x: wx,
+                    start_strip_x: None,
+                    cur_strip_x: None,
+                    widths: vec![d.w.max(48.0); count],
+                });
+                tx.read_layout("tab-strip-inner", move |s: &mut LettersState, rect, _| {
+                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
+                        if drag.tab_id == tab_id {
+                            drag.start_strip_x = Some(rect[0]);
+                            drag.cur_strip_x = Some(rect[0]);
+                        }
+                    }
+                });
+                for (i, id) in tab_ids.into_iter().enumerate() {
+                    tx.read_layout(format!("tab-{id}"), move |s: &mut LettersState, rect, _| {
+                        if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
+                            if drag.tab_id == tab_id && i < drag.widths.len() {
+                                drag.widths[i] = rect[2];
+                            }
+                        }
+                    });
+                }
+            }
+            Phase::Move => {
+                let was_active = self.tab_drag.as_ref().is_some_and(|st| st.active);
+                let Some(drag) = self.tab_drag.as_mut() else {
+                    return;
+                };
+                if drag.tab_id != tab_id {
+                    return;
+                }
+                drag.last_window_x = d.window_point()[0];
+                drag.recompute();
+                let became_active = !was_active && drag.active;
+                let drag_from = drag.from;
+                if became_active {
+                    self.commit_rename(tx);
+                    if self.active != drag_from && drag_from < self.tabs.len() {
+                        self.active = drag_from;
+                        self.refresh_find_after_tab_switch();
+                        self.sync_window_title(tx);
+                    }
+                }
+                tx.read_layout("tab-strip-inner", move |s: &mut LettersState, rect, _| {
+                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
+                        if drag.tab_id == tab_id {
+                            if drag.start_strip_x.is_none() {
+                                drag.start_strip_x = Some(rect[0]);
+                            }
+                            if drag.cur_strip_x != Some(rect[0]) {
+                                drag.cur_strip_x = Some(rect[0]);
+                                drag.recompute();
+                            }
+                        }
+                    }
+                });
+            }
+            Phase::Up => {
+                let Some(drag) = self.tab_drag.take() else {
+                    return;
+                };
+                if drag.tab_id != tab_id || !drag.active {
+                    return;
+                }
+                self.swallow_tab_click_id = Some(tab_id);
+                if !d.cancelled() && drag.from != drag.to {
+                    self.reorder_tab(drag.from, drag.to, tx);
+                }
+            }
+        }
     }
 
     pub fn cycle_tab(&mut self, forward: bool, tx: &mut Tx) {
@@ -327,7 +538,12 @@ impl LettersState {
 
     pub fn on_editor_changed(&mut self, tx: &mut Tx) {
         let was_dirty = self.active_tab().dirty;
-        self.active_tab_mut().sync_dirty_after_edit();
+        let now_secs = tx.unix_ms().div_euclid(1000);
+        {
+            let tab = self.active_tab_mut();
+            tab.last_edited = Some(now_secs);
+            tab.sync_dirty_after_edit();
+        }
         if self.active_tab().dirty != was_dirty {
             self.sync_window_title(tx);
         }
@@ -546,6 +762,7 @@ impl LettersState {
                 return;
             }
         };
+        let last_edited = file_modified_secs(&path);
         let title = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -555,17 +772,26 @@ impl LettersState {
 
         if self.active_tab().is_untouched_untitled() {
             let id = self.active_tab().id;
-            self.tabs[self.active] = Tab::from_content(id, title, content, Some(path), false);
+            self.tabs[self.active] =
+                Tab::from_content(id, title, content, Some(path), false, last_edited);
         } else {
             let id = self.next_tab_id;
             self.next_tab_id += 1;
-            self.tabs
-                .push(Tab::from_content(id, title, content, Some(path), false));
+            self.tabs.push(Tab::from_content(
+                id,
+                title,
+                content,
+                Some(path),
+                false,
+                last_edited,
+            ));
             self.active = self.tabs.len() - 1;
         }
+        self.tab_drag = None;
         self.refresh_find_after_tab_switch();
         self.sync_window_title(tx);
         self.focus_active_editor(tx);
+        tx.scroll_into_view(format!("tab-{}", self.active_tab().id));
         self.schedule_autosave(tx);
     }
 
@@ -574,7 +800,9 @@ impl LettersState {
             let content = self.active_tab().edit.text.clone();
             match write_disk_file(&path, &content) {
                 Ok(()) => {
-                    self.active_tab_mut().mark_saved_to(path);
+                    let saved_at =
+                        file_modified_secs(&path).or_else(|| Some(tx.unix_ms().div_euclid(1000)));
+                    self.active_tab_mut().mark_saved_to(path, saved_at);
                     self.sync_window_title(tx);
                     self.schedule_autosave(tx);
                 }
@@ -617,7 +845,9 @@ impl LettersState {
         let content = self.tabs[pos].edit.text.clone();
         match write_disk_file(&path, &content) {
             Ok(()) => {
-                self.tabs[pos].mark_saved_to(path);
+                let saved_at =
+                    file_modified_secs(&path).or_else(|| Some(tx.unix_ms().div_euclid(1000)));
+                self.tabs[pos].mark_saved_to(path, saved_at);
                 self.sync_window_title(tx);
                 self.schedule_autosave(tx);
             }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rune::WindowPlacement;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Settings, Tab};
+use crate::model::{Settings, Tab, system_time_to_unix_secs};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const APP_DIR_NAME: &str = "Letters";
@@ -27,6 +27,8 @@ pub struct PersistedTab {
     pub file_path: Option<PathBuf>,
     #[serde(default)]
     pub dirty: bool,
+    #[serde(default)]
+    pub last_edited: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,6 +109,7 @@ impl SessionData {
                 content: t.edit.text.clone(),
                 file_path: t.file_path.clone(),
                 dirty: t.file_path.is_some() && t.dirty,
+                last_edited: t.last_edited,
             })
             .collect();
         let clamped_active = if tabs.is_empty() {
@@ -133,12 +136,18 @@ impl SessionData {
             .into_iter()
             .enumerate()
             .map(|(i, pt)| {
+                let last_edited = pt.last_edited.or_else(|| {
+                    pt.file_path
+                        .as_deref()
+                        .and_then(file_modified_secs)
+                });
                 let mut tab = Tab::from_content(
                     (i as u64) + 1,
                     pt.title,
                     pt.content,
                     pt.file_path,
                     pt.dirty,
+                    last_edited,
                 );
                 // If this tab is linked to a disk file and was marked dirty, load the disk
                 // snapshot if readable so undoing back to disk contents clears the dirty dot.
@@ -190,6 +199,12 @@ pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String>
     })
 }
 
+/// Reads a disk file's modification timestamp as Unix seconds, if available.
+pub fn file_modified_secs(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    Some(system_time_to_unix_secs(modified))
+}
+
 /// Explicit disk file read (invoked only on Open).
 pub fn read_disk_file(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))
@@ -228,7 +243,14 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let session_file = dir.join("session.json");
 
-        let mut tab1 = Tab::from_content(1, "Notes".into(), "First tab body".into(), None, false);
+        let mut tab1 = Tab::from_content(
+            1,
+            "Notes".into(),
+            "First tab body".into(),
+            None,
+            false,
+            Some(1_797_170_400),
+        );
         tab1.edit.replace_text("Updated first tab body");
         let tab2 = Tab::from_content(
             2,
@@ -236,6 +258,7 @@ mod tests {
             "Draft body".into(),
             Some(dir.join("draft.md")),
             true,
+            Some(1_797_080_000),
         );
         let settings = Settings {
             theme: ThemePref::Light,
@@ -257,10 +280,18 @@ mod tests {
         assert_eq!(tabs[0].title, "Notes");
         assert_eq!(tabs[0].edit.text, "Updated first tab body");
         assert!(!tabs[0].dirty);
+        assert_eq!(tabs[0].last_edited, Some(1_797_170_400));
         assert_eq!(tabs[1].title, "draft.md");
         assert_eq!(tabs[1].edit.text, "Draft body");
         assert!(tabs[1].dirty);
+        assert_eq!(tabs[1].last_edited, Some(1_797_080_000));
         assert_eq!(restored_settings, settings);
+
+        // Legacy session JSON without `last_edited` deserializes cleanly.
+        let legacy_json = r#"{"tabs":[{"title":"Old","content":"hello"}],"active_tab":0}"#;
+        let legacy: SessionData = serde_json::from_str(legacy_json).unwrap();
+        let (legacy_tabs, _, _) = legacy.into_tabs_and_settings();
+        assert_eq!(legacy_tabs[0].last_edited, None);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -271,6 +302,8 @@ mod tests {
         let session_file = dir.join("session.json");
         let disk_file = dir.join("important.txt");
         write_disk_file(&disk_file, "original disk content").unwrap();
+        let disk_mtime = file_modified_secs(&disk_file);
+        assert!(disk_mtime.is_some());
 
         let mut tab = Tab::from_content(
             1,
@@ -278,6 +311,7 @@ mod tests {
             read_disk_file(&disk_file).unwrap(),
             Some(disk_file.clone()),
             false,
+            disk_mtime,
         );
         assert!(!tab.dirty);
 
@@ -301,11 +335,14 @@ mod tests {
             .into_tabs_and_settings();
         assert_eq!(restored[0].edit.text, "unsaved edits in memory");
         assert!(restored[0].dirty);
+        assert_eq!(restored[0].last_edited, disk_mtime);
 
         // Explicit Save writes to disk and clears dirty.
         write_disk_file(&disk_file, &tab.edit.text).unwrap();
-        tab.mark_saved_to(disk_file.clone());
+        let saved_mtime = file_modified_secs(&disk_file);
+        tab.mark_saved_to(disk_file.clone(), saved_mtime);
         assert!(!tab.dirty);
+        assert_eq!(tab.last_edited, saved_mtime);
         assert_eq!(
             fs::read_to_string(&disk_file).unwrap(),
             "unsaved edits in memory"
