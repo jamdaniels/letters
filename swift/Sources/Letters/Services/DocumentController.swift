@@ -1,0 +1,329 @@
+import Cocoa
+import LettersCore
+
+@MainActor
+protocol DocumentControllerDelegate: AnyObject {
+    var window: NSWindow? { get }
+    /// Called after tabs changed. `replaced`: tabs whose text changed outside their editor; `removed`: closed tabs.
+    func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>)
+}
+
+/// Opening, saving, reloading and closing documents: file identity, external-change detection and close confirmation.
+/// Disk I/O runs off the main actor; completions re-check that their tab still exists.
+@MainActor
+final class DocumentController {
+    let tabs: TabManager
+    private(set) var closedTabs: ClosedTabHistory
+    weak var delegate: DocumentControllerDelegate?
+    private var savingTabIDs: Set<UUID> = []
+
+    init(tabs: TabManager, closedTabs: ClosedTabHistory) {
+        self.tabs = tabs
+        self.closedTabs = closedTabs
+    }
+
+    private func tab(_ id: UUID) -> TabRecord? {
+        tabs.index(of: id).map { tabs.tabs[$0] }
+    }
+
+    private func notify(replaced: Set<UUID> = [], removed: Set<UUID> = []) {
+        delegate?.documentsDidChange(replaced: replaced, removed: removed)
+    }
+
+    // MARK: - Open
+
+    func runOpenPanel() async {
+        guard let window = delegate?.window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard await panel.beginSheetModal(for: window) == .OK else { return }
+        await open(panel.urls)
+    }
+
+    func open(_ urls: [URL]) async {
+        for url in urls {
+            let document: LoadedDocument
+            do {
+                document = try await Self.read(url)
+            } catch {
+                await presentError(error, title: "Couldn’t open “\(url.lastPathComponent)”")
+                continue
+            }
+            switch tabs.openLoadedFile(url: url, document: document) {
+            case .alreadyOpen(let index):
+                notify()
+                await reconcile(tabs.tabs[index].id, with: document)
+            case .reusedUntouched(let oldID):
+                notify(replaced: [oldID])
+            case .appended:
+                notify()
+            }
+        }
+    }
+
+    /// A file that is already open was opened again: pick up disk changes without silently discarding edits.
+    private func reconcile(_ id: UUID, with document: LoadedDocument) async {
+        guard let tab = tab(id), document.version != tab.diskVersion else { return }
+        if tab.dirty {
+            let alert = NSAlert()
+            alert.messageText = "“\(tab.title)” changed on disk"
+            alert.informativeText = "Keep your edits or reload the file?"
+            alert.addButton(withTitle: "Keep Edits")
+            alert.addButton(withTitle: "Reload").hasDestructiveAction = true
+            guard await alert.present(for: delegate?.window) == .alertSecondButtonReturn, self.tab(id) != nil else { return }
+        }
+        apply(document, to: id)
+    }
+
+    /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
+    private func apply(_ document: LoadedDocument, to id: UUID) {
+        if tab(id)?.content.utf8.elementsEqual(document.text.utf8) == true {
+            tabs.updateDiskBaseline(id: id, from: document)
+            notify()
+        } else {
+            tabs.reloadTab(id: id, from: document)
+            notify(replaced: [id])
+        }
+    }
+
+    /// After restoring a session: reload clean tabs whose file changed, record the disk state of unsaved tabs and
+    /// keep the session copy of files that are gone.
+    func refreshRestoredTabs() async {
+        let restored = tabs.tabs.compactMap { tab in tab.fileURL.map { (tab.id, $0, tab.diskVersion, tab.dirty) } }
+        for (id, url, version, wasDirty) in restored {
+            let result = await Task.detached(priority: .utility) { Result { try DiskFileIO.readDocument(at: url) } }.value
+            guard let tab = tab(id), tab.diskVersion == version else { continue }
+            switch result {
+            case .success(let document) where wasDirty:
+                // A file changed since the draft was made keeps its old version, so Save reports the conflict.
+                guard version == nil || document.version == version else { continue }
+                tabs.updateDiskBaseline(id: id, from: document)
+                notify()
+            case .success(let document):
+                guard !tab.dirty, document.version != version else { continue }
+                apply(document, to: id)
+            case .failure(let error):
+                guard (error as? CocoaError)?.code == .fileReadNoSuchFile else { continue }
+                tabs.markDiskFileMissing(id: id)
+                notify()
+            }
+        }
+    }
+
+    // MARK: - Save
+
+    /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
+    @discardableResult
+    func save(_ id: UUID) async -> Bool {
+        guard let tab = tab(id) else { return false }
+        guard let url = tab.fileURL else { return await saveAs(id) }
+        guard savingTabIDs.insert(id).inserted else { return false }
+        defer { savingTabIDs.remove(id) }
+
+        var overwrite = false
+        while let tab = self.tab(id) {
+            let text = tab.content
+            let encoding = tab.encoding
+            let outcome: WriteOutcome
+            do {
+                outcome = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite)
+            } catch {
+                await presentError(error, title: "Couldn’t save “\(url.lastPathComponent)”")
+                return false
+            }
+            if case .written(let version) = outcome {
+                tabs.markTabSaved(id: id, url: url, version: version, encoding: encoding, content: text)
+                notify()
+                return true
+            }
+            switch await askAboutConflict(title: tab.title) {
+            case .alertFirstButtonReturn:
+                savingTabIDs.remove(id)
+                return await saveAs(id)
+            case .alertSecondButtonReturn:
+                await reloadFromDisk(id)
+                return false
+            case .alertThirdButtonReturn:
+                overwrite = true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    @discardableResult
+    func saveAs(_ id: UUID) async -> Bool {
+        guard let window = delegate?.window, let tab = tab(id) else { return false }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.allowsOtherFileTypes = true
+        panel.nameFieldStringValue = tab.suggestedSaveFilename
+        panel.directoryURL = tab.fileURL?.deletingLastPathComponent()
+        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return false }
+
+        if let index = tabs.indexOfTab(linkedTo: url, excluding: id) {
+            let otherID = tabs.tabs[index].id
+            let alert = NSAlert()
+            alert.messageText = "“\(url.lastPathComponent)” is open in another tab"
+            alert.informativeText = "Replacing it closes that tab."
+            alert.addButton(withTitle: "Replace")
+            alert.addButton(withTitle: "Cancel")
+            guard await alert.present(for: window) == .alertFirstButtonReturn, await close([otherID]) else { return false }
+        }
+
+        guard let tab = self.tab(id), savingTabIDs.insert(id).inserted else { return false }
+        defer { savingTabIDs.remove(id) }
+        let text = tab.content
+        let encoding = tab.encoding
+        do {
+            guard case .written(let version) = try await Self.write(text, encoding: encoding, to: url, expecting: nil, overwrite: true) else { return false }
+            tabs.markTabSaved(id: id, url: url, version: version, encoding: encoding, content: text)
+            notify()
+            return true
+        } catch {
+            await presentError(error, title: "Couldn’t save “\(url.lastPathComponent)”")
+            return false
+        }
+    }
+
+    func isSaving(_ id: UUID) -> Bool {
+        savingTabIDs.contains(id)
+    }
+
+    private func askAboutConflict(title: String) async -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.messageText = "“\(title)” changed on disk"
+        alert.informativeText = "It was changed by another app since you opened it."
+        alert.addButton(withTitle: "Save As…")
+        alert.addButton(withTitle: "Reload")
+        alert.addButton(withTitle: "Overwrite").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return await alert.present(for: delegate?.window)
+    }
+
+    private func reloadFromDisk(_ id: UUID) async {
+        guard let url = tab(id)?.fileURL else { return }
+        do {
+            let document = try await Self.read(url)
+            guard tab(id) != nil else { return }
+            apply(document, to: id)
+        } catch {
+            await presentError(error, title: "Couldn’t reload “\(url.lastPathComponent)”")
+        }
+    }
+
+    // MARK: - Close
+
+    /// Closes tabs per the close policy: unsaved files ask to save first, scratchpads with text go to the
+    /// recently closed history. Cancelling or a failed save keeps every tab open.
+    @discardableResult
+    func close(_ ids: [UUID]) async -> Bool {
+        var discarded: Set<UUID> = []
+        for id in ids {
+            guard let tab = tab(id), tab.closeDisposition == .confirmSave else { continue }
+            if tabs.selectTab(id: id) { notify() }
+            switch await askToSave(title: tab.title) {
+            case .alertFirstButtonReturn:
+                guard await save(id) else { return false }
+            case .alertThirdButtonReturn:
+                discarded.insert(id)
+            default:
+                return false
+            }
+        }
+        // Edits made while a save or prompt was pending must not be dropped.
+        guard !ids.contains(where: { !discarded.contains($0) && tab($0)?.closeDisposition == .confirmSave }) else { return false }
+
+        let closing = Set(ids)
+        for (index, tab) in tabs.tabs.enumerated() where closing.contains(tab.id) {
+            closedTabs.push(tab, index: index)
+        }
+        let removed = tabs.closeTabs(ids: closing)
+        notify(removed: Set(removed.map(\.id)))
+        return true
+    }
+
+    private func askToSave(title: String) async -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.messageText = "Save changes to “\(title)”?"
+        alert.informativeText = "Your changes will be lost if you don’t save them."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+        return await alert.present(for: delegate?.window)
+    }
+
+    func reopenClosedTab() async {
+        guard let entry = closedTabs.popLast() else { return }
+        guard let path = entry.tab.filePath else {
+            var persisted = entry.tab
+            if tabs.index(of: persisted.id) != nil { persisted.id = UUID() }
+            tabs.insert(persisted.toTabRecord(), at: entry.index)
+            return notify()
+        }
+        let url = URL(fileURLWithPath: path)
+        if let index = tabs.indexOfTab(linkedTo: url) {
+            tabs.selectTab(at: index)
+            return notify()
+        }
+        do {
+            let document = try await Self.read(url)
+            if let index = tabs.indexOfTab(linkedTo: url) {
+                tabs.selectTab(at: index)
+            } else {
+                tabs.insert(TabRecord(url: url, document: document), at: entry.index)
+            }
+            notify()
+        } catch {
+            await presentError(error, title: "Couldn’t reopen “\(url.lastPathComponent)”")
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func presentError(_ error: any Error, title: String) async {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        _ = await alert.present(for: delegate?.window)
+    }
+
+    private enum WriteOutcome: Sendable {
+        case written(FileVersion)
+        case conflict
+    }
+
+    private static func read(_ url: URL) async throws -> LoadedDocument {
+        try await Task.detached(priority: .userInitiated) { try DiskFileIO.readDocument(at: url) }.value
+    }
+
+    /// Unless overwriting, an existing file whose version isn't `expected` is a conflict. A missing file is recreated.
+    private static func write(
+        _ text: String,
+        encoding: TextEncoding,
+        to url: URL,
+        expecting expected: FileVersion?,
+        overwrite: Bool
+    ) async throws -> WriteOutcome {
+        try await Task.detached(priority: .userInitiated) {
+            if !overwrite, let current = DiskFileIO.currentVersion(of: url), current != expected {
+                return .conflict
+            }
+            return .written(try DiskFileIO.writeDocument(text, encoding: encoding, to: url))
+        }.value
+    }
+}
+
+extension NSAlert {
+    /// As a sheet on a visible window, otherwise app-modal.
+    func present(for window: NSWindow?) async -> NSApplication.ModalResponse {
+        if let window, window.isVisible {
+            return await beginSheetModal(for: window)
+        }
+        return runModal()
+    }
+}

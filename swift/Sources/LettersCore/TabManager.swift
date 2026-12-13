@@ -1,0 +1,143 @@
+import Foundation
+
+public enum OpenFileOutcome: Equatable, Sendable {
+    /// A tab is already linked to the file. It was only activated; the caller decides whether to reload.
+    case alreadyOpen(index: Int)
+    /// The active untouched `Untitled` tab (same ID) now holds the file.
+    case reusedUntouched(oldID: UUID)
+    /// A new tab was appended and activated.
+    case appended
+}
+
+public final class TabManager {
+    public private(set) var tabs: [TabRecord]
+    public private(set) var activeIndex: Int
+
+    public init(tabs: [TabRecord] = [], activeIndex: Int = 0) {
+        self.tabs = tabs.isEmpty ? [TabRecord()] : tabs
+        self.activeIndex = min(max(0, activeIndex), self.tabs.count - 1)
+    }
+
+    public var activeTab: TabRecord { tabs[activeIndex] }
+    public var activeTabID: UUID { tabs[activeIndex].id }
+
+    public func index(of id: UUID) -> Int? {
+        tabs.firstIndex { $0.id == id }
+    }
+
+    public func indexOfTab(linkedTo url: URL, excluding excludedID: UUID? = nil) -> Int? {
+        tabs.firstIndex { $0.id != excludedID && $0.isLinked(to: url) }
+    }
+
+    @discardableResult
+    public func addNewTab() -> TabRecord {
+        let tab = TabRecord()
+        tabs.append(tab)
+        activeIndex = tabs.count - 1
+        return tab
+    }
+
+    /// Inserts `tab` at `index` (clamped) and activates it, e.g. to reopen a closed tab.
+    public func insert(_ tab: TabRecord, at index: Int) {
+        let target = min(max(0, index), tabs.count)
+        tabs.insert(tab, at: target)
+        activeIndex = target
+    }
+
+    @discardableResult
+    public func selectTab(at index: Int) -> Bool {
+        guard tabs.indices.contains(index), index != activeIndex else { return false }
+        activeIndex = index
+        return true
+    }
+
+    @discardableResult
+    public func selectTab(id: UUID) -> Bool {
+        guard let idx = index(of: id) else { return false }
+        return selectTab(at: idx)
+    }
+
+    /// Cmd+1…9 semantics: Cmd+9 jumps to the last tab.
+    @discardableResult
+    public func selectTabShortcut(number: Int) -> Bool {
+        guard (1...9).contains(number) else { return false }
+        return selectTab(at: number == 9 ? tabs.count - 1 : number - 1)
+    }
+
+    public func selectNextTab() {
+        guard tabs.count > 1 else { return }
+        activeIndex = (activeIndex + 1) % tabs.count
+    }
+
+    public func selectPreviousTab() {
+        guard tabs.count > 1 else { return }
+        activeIndex = (activeIndex - 1 + tabs.count) % tabs.count
+    }
+
+    /// Removes the tabs with the given IDs and returns them in tab order. Keeps the active tab if it survives;
+    /// otherwise activates the next surviving tab. Removing every tab leaves a fresh `Untitled` tab.
+    @discardableResult
+    public func closeTabs(ids: Set<UUID>) -> [TabRecord] {
+        let removed = tabs.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return [] }
+        let survivorsBeforeActive = tabs[..<activeIndex].count { !ids.contains($0.id) }
+        tabs.removeAll { ids.contains($0.id) }
+        if tabs.isEmpty {
+            tabs = [TabRecord()]
+        }
+        activeIndex = min(survivorsBeforeActive, tabs.count - 1)
+        return removed
+    }
+
+    @discardableResult
+    public func renameTab(id: UUID, to rawTitle: String) -> Bool {
+        guard let idx = index(of: id) else { return false }
+        let sanitized = TabRecord.sanitizeTitle(rawTitle)
+        guard tabs[idx].title != sanitized else { return false }
+        tabs[idx].title = sanitized
+        return true
+    }
+
+    public func updateContent(id: UUID, content: String) {
+        guard let idx = index(of: id) else { return }
+        tabs[idx].updateContent(content)
+    }
+
+    /// Opens a document read from `url`: activates a tab already linked to it (without changing it), reuses the
+    /// active untouched `Untitled` tab, or appends a new tab.
+    @discardableResult
+    public func openLoadedFile(url: URL, document: LoadedDocument) -> OpenFileOutcome {
+        if let existing = indexOfTab(linkedTo: url) {
+            activeIndex = existing
+            return .alreadyOpen(index: existing)
+        }
+        if activeTab.isUntouchedUntitled {
+            let oldID = activeTabID
+            tabs[activeIndex] = TabRecord(url: url, document: document, id: oldID)
+            return .reusedUntouched(oldID: oldID)
+        }
+        tabs.append(TabRecord(url: url, document: document))
+        activeIndex = tabs.count - 1
+        return .appended
+    }
+
+    public func reloadTab(id: UUID, from document: LoadedDocument) {
+        guard let idx = index(of: id) else { return }
+        tabs[idx].reload(from: document)
+    }
+
+    public func updateDiskBaseline(id: UUID, from document: LoadedDocument) {
+        guard let idx = index(of: id) else { return }
+        tabs[idx].updateDiskBaseline(from: document)
+    }
+
+    public func markDiskFileMissing(id: UUID) {
+        guard let idx = index(of: id) else { return }
+        tabs[idx].markDiskFileMissing()
+    }
+
+    public func markTabSaved(id: UUID, url: URL, version: FileVersion?, encoding: TextEncoding, content: String? = nil) {
+        guard let idx = index(of: id) else { return }
+        tabs[idx].markSaved(to: url, version: version, encoding: encoding, content: content)
+    }
+}

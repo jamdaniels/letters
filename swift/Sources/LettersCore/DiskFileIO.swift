@@ -1,0 +1,114 @@
+import Foundation
+
+public enum TextEncoding: String, Codable, Sendable {
+    case utf8
+    case utf8BOM
+    case utf16LE
+    case utf16BE
+
+    fileprivate static let utf8BOMBytes: [UInt8] = [0xEF, 0xBB, 0xBF]
+    fileprivate static let utf16LEBOMBytes: [UInt8] = [0xFF, 0xFE]
+    fileprivate static let utf16BEBOMBytes: [UInt8] = [0xFE, 0xFF]
+}
+
+public enum DocumentError: LocalizedError, Equatable, Sendable {
+    case unsupportedEncoding
+    case binaryContent
+    case folderMissing
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedEncoding: "Letters can only open UTF-8 or UTF-16 plain-text files."
+        case .binaryContent: "This file isn’t plain text."
+        case .folderMissing: "The folder containing this file no longer exists."
+        }
+    }
+}
+
+/// Identifies a file's on-disk state so external changes can be detected before overwriting it.
+public struct FileVersion: Codable, Equatable, Sendable {
+    public var modificationDate: Date
+    public var size: Int64
+
+    public init(modificationDate: Date, size: Int64) {
+        self.modificationDate = modificationDate
+        self.size = size
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case modificationDate = "modification_date"
+        case size
+    }
+}
+
+public struct LoadedDocument: Equatable, Sendable {
+    public let text: String
+    public let encoding: TextEncoding
+    public let version: FileVersion?
+
+    public init(text: String, encoding: TextEncoding = .utf8, version: FileVersion? = nil) {
+        self.text = text
+        self.encoding = encoding
+        self.version = version
+    }
+}
+
+/// Explicit document I/O, used only for user-initiated open, reload and save. Safe to call off the main thread.
+public enum DiskFileIO {
+    public static func readDocument(at url: URL) throws -> LoadedDocument {
+        // Stat before reading: a change in between then shows up as a conflict instead of going unnoticed.
+        let version = currentVersion(of: url)
+        let (text, encoding) = try decode(Data(contentsOf: url))
+        return LoadedDocument(text: text, encoding: encoding, version: version)
+    }
+
+    /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.
+    @discardableResult
+    public static func writeDocument(_ text: String, encoding: TextEncoding, to url: URL) throws -> FileVersion {
+        let target = url.resolvingSymlinksInPath()
+        guard FileManager.default.fileExists(atPath: target.deletingLastPathComponent().path) else { throw DocumentError.folderMissing }
+        try encode(text, as: encoding).write(to: target, options: .atomic)
+        guard let version = currentVersion(of: url) else { throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
+        return version
+    }
+
+    /// Version of the file `url` points to (symlinks followed).
+    public static func currentVersion(of url: URL) -> FileVersion? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+              let date = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? NSNumber
+        else { return nil }
+        return FileVersion(modificationDate: date, size: size.int64Value)
+    }
+
+    static func decode(_ data: Data) throws -> (String, TextEncoding) {
+        let text: String?
+        let encoding: TextEncoding
+        let isUTF16 = data.starts(with: TextEncoding.utf16LEBOMBytes) || data.starts(with: TextEncoding.utf16BEBOMBytes)
+        // Foundation would silently drop a trailing odd byte.
+        guard !isUTF16 || data.count.isMultiple(of: 2) else { throw DocumentError.unsupportedEncoding }
+        if data.starts(with: TextEncoding.utf16LEBOMBytes) {
+            (text, encoding) = (String(data: data.dropFirst(2), encoding: .utf16LittleEndian), .utf16LE)
+        } else if data.starts(with: TextEncoding.utf16BEBOMBytes) {
+            (text, encoding) = (String(data: data.dropFirst(2), encoding: .utf16BigEndian), .utf16BE)
+        } else if data.contains(0) {
+            throw DocumentError.binaryContent
+        } else if data.starts(with: TextEncoding.utf8BOMBytes) {
+            (text, encoding) = (String(validating: data.dropFirst(3), as: UTF8.self), .utf8BOM)
+        } else {
+            (text, encoding) = (String(validating: data, as: UTF8.self), .utf8)
+        }
+        guard let text else { throw DocumentError.unsupportedEncoding }
+        guard !text.utf8.contains(0) else { throw DocumentError.binaryContent }
+        return (text, encoding)
+    }
+
+    static func encode(_ text: String, as encoding: TextEncoding) -> Data {
+        switch encoding {
+        case .utf8: Data(text.utf8)
+        case .utf8BOM: Data(TextEncoding.utf8BOMBytes + text.utf8)
+        case .utf16LE: Data(TextEncoding.utf16LEBOMBytes) + text.utf16.map(\.littleEndian).withUnsafeBytes { Data($0) }
+        case .utf16BE: Data(TextEncoding.utf16BEBOMBytes) + text.utf16.map(\.bigEndian).withUnsafeBytes { Data($0) }
+        }
+    }
+}

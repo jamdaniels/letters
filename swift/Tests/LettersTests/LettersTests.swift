@@ -1,0 +1,643 @@
+import Foundation
+import Testing
+@testable import LettersCore
+
+private func makeTempDir() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory
+        .appending(path: "letters-swift-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir.resolvingSymlinksInPath()
+}
+
+private func withTempDir(_ body: (URL) throws -> Void) throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try body(dir)
+}
+
+private func loadedDocument(_ text: String) -> LoadedDocument {
+    LoadedDocument(text: text, encoding: .utf8, version: nil)
+}
+
+// MARK: - Text statistics
+
+@Test func textStatsEmptyAndWhitespace() {
+    #expect(TextStats.compute(for: "") == TextStats(words: 0, characters: 0))
+    #expect(TextStats.compute(for: "   \t\n\r\n  ") == TextStats(words: 0, characters: 8))
+}
+
+@Test func textStatsASCIIAndMultiline() {
+    let s = "Hello, world!\nSecond\tline   here."
+    let stats = TextStats.compute(for: s)
+    #expect(stats.words == 5)
+    #expect(stats.characters == s.count)
+}
+
+@Test func textStatsUnicodeAccentsCJKAndEmoji() {
+    // Precomposed + decomposed accents, CJK, NBSP and a compound emoji: 5 words, 20 grapheme clusters.
+    let stats = TextStats.compute(for: "café\u{00A0}naïve こんにちは 👋🏽 e\u{0301}")
+    #expect(stats.words == 5)
+    #expect(stats.characters == 20)
+}
+
+// MARK: - Find
+
+@Test func findEngineCaseInsensitiveAndUnicode() {
+    let text = "Letters makes letters fast. Café and CAFÉ are equal. 👋🏽 Letters!"
+    let ns = text as NSString
+    let matches = FindEngine.findMatches(in: text, query: "letters")
+    #expect(matches.count == 3)
+    #expect(matches.allSatisfy { ns.substring(with: $0).lowercased() == "letters" })
+
+    let cafe = FindEngine.findMatches(in: text, query: "café")
+    #expect(cafe.map(ns.substring(with:)) == ["Café", "CAFÉ"])
+}
+
+@Test func findEngineWrapNavigationAndCounterLabels() {
+    let text = "alpha beta ALPHA gamma alpha"
+    let empty = FindEngine.search(in: text, query: "")
+    #expect(empty.matches.isEmpty)
+    #expect(empty.counterLabel == "")
+
+    let zero = FindEngine.search(in: text, query: "delta")
+    #expect(zero.matches.isEmpty)
+    #expect(zero.activeIndex == nil)
+    #expect(zero.counterLabel == "0 matches")
+
+    var res = FindEngine.search(in: text, query: "alpha", preferredCaretLocation: 0)
+    #expect(res.matches.count == 3)
+    #expect(res.activeIndex == 0)
+    #expect(res.counterLabel == "1 / 3")
+    res = FindEngine.step(result: res, forward: true)
+    #expect(res.counterLabel == "2 / 3")
+    res = FindEngine.step(result: res, forward: true)
+    #expect(res.counterLabel == "3 / 3")
+    res = FindEngine.step(result: res, forward: true)
+    #expect(res.activeIndex == 0, "forward wrap")
+    res = FindEngine.step(result: res, forward: false)
+    #expect(res.activeIndex == 2, "backward wrap")
+
+    #expect(FindEngine.search(in: text, query: "alpha", preferredCaretLocation: 7).activeIndex == 1)
+}
+
+// MARK: - Session format
+
+@Test func sessionRoundTrip() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let version = FileVersion(modificationDate: Date(timeIntervalSinceReferenceDate: 812_345_678.123_456), size: 7)
+        var history = ClosedTabHistory()
+        history.push(TabRecord(title: "Old", content: "closed draft"), index: 1)
+        let original = SessionData(
+            tabs: [
+                PersistedTab(title: "Scratch", content: "Quick thought", dirty: true),
+                PersistedTab(title: "notes.md", content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
+            ],
+            activeTab: 1,
+            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false),
+            recentlyClosed: history
+        )
+        try SessionStore.save(original, to: url)
+
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        #expect(json?["format"] as? String == "letters-swift")
+        #expect(json?["version"] as? Int == 2)
+        #expect(json?["window_frame"] == nil)
+
+        let result = SessionStore.load(from: url, legacyURL: nil)
+        guard case .loaded = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(result.session == original)
+        #expect(result.session.tabs[0].dirty == false, "scratchpads are never dirty")
+        #expect(result.session.tabs[1].diskVersion == version)
+        #expect(result.session.recentlyClosed.entries.first?.tab.content == "closed draft")
+        #expect(FileManager.default.fileExists(atPath: SessionStore.backupURL(for: url).path))
+    }
+}
+
+@Test func legacySessionFormatsImportReadOnly() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let legacyURL = dir.appending(path: "session.json")
+        func importLegacy(_ json: String) throws -> SessionData {
+            try Data(json.utf8).write(to: legacyURL)
+            let result = SessionStore.load(from: url, legacyURL: legacyURL)
+            guard case .importedLegacy = result.status else {
+                Issue.record("unexpected status \(result.status)")
+                return result.session
+            }
+            return result.session
+        }
+
+        let rune = try importLegacy("""
+        {
+          "tabs": [
+            { "title": "Draft", "content": "From Rune", "file_path": null, "dirty": false },
+            { "title": "todo.txt", "content": "buy milk", "file_path": "/tmp/todo.txt", "dirty": true }
+          ],
+          "active_tab": 1,
+          "settings": { "theme": "light", "font_size": 17.0, "font_preset": "serif", "custom_font": "Georgia", "spellcheck": false },
+          "window_placement": { "position": [100, 200], "content_size": [900, 640], "scale": 2.0, "maximized": false, "full_screen": false },
+          "unknown_future_field": { "nested": [1, 2, 3] }
+        }
+        """)
+        #expect(rune.tabs.count == 2)
+        #expect(rune.activeTab == 1)
+        #expect(rune.tabs[1].filePath == "/tmp/todo.txt")
+        #expect(rune.settings == Settings(theme: .light, fontSize: 17, fontPreset: .serif, customFont: "Georgia", spellcheck: false))
+
+        let mygo = try importLegacy("""
+        {
+          "version": 1,
+          "activeTabId": 42,
+          "tabs": [
+            { "id": 10, "title": "First", "content": "one" },
+            { "id": 42, "title": "readme.md", "content": "two", "filePath": "/tmp/readme.md", "dirty": true }
+          ],
+          "settings": { "theme": "dark", "fontSize": 22, "fontFamily": "mono", "customFont": "Menlo" }
+        }
+        """)
+        #expect(mygo.tabs.count == 2)
+        #expect(mygo.activeTab == 1, "activeTabId 42 maps to index 1")
+        #expect(mygo.tabs[1].filePath == "/tmp/readme.md")
+        #expect(mygo.tabs[1].dirty)
+        #expect(mygo.settings == Settings(theme: .dark, fontSize: 22, fontPreset: .mono, customFont: "Menlo", spellcheck: true))
+
+        let olderSwift = try importLegacy("""
+        {
+          "tabs": [{ "title": "  Notes\\n", "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
+          "active_tab": 7,
+          "settings": { "font_size": 999, "theme": "bogus" },
+          "window_frame": { "x": 120, "y": 140, "width": 960, "height": 680 }
+        }
+        """)
+        #expect(olderSwift.tabs[0].title == "Notes")
+        #expect(olderSwift.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
+        #expect(olderSwift.activeTab == 0)
+        #expect(olderSwift.settings.fontSize == LettersDefaults.maxFontSize)
+        #expect(olderSwift.settings.theme == .auto)
+        #expect(olderSwift.legacyWindowFrame == LegacyWindowFrame(x: 120, y: 140, width: 960, height: 680))
+
+        let legacyBytes = try Data(contentsOf: legacyURL)
+        try SessionStore.save(olderSwift, to: url)
+        #expect(try Data(contentsOf: legacyURL) == legacyBytes, "legacy session must never be written")
+        guard case .loaded = SessionStore.load(from: url, legacyURL: legacyURL).status else {
+            Issue.record("own session file must take precedence")
+            return
+        }
+
+        let fresh = SessionStore.load(from: dir.appending(path: "missing.json"), legacyURL: dir.appending(path: "missing-legacy.json"))
+        guard case .fresh = fresh.status else { Issue.record("unexpected status \(fresh.status)"); return }
+        #expect(fresh.session.tabs.count == 1)
+        #expect(fresh.session.tabs[0].title == "Untitled")
+    }
+}
+
+// MARK: - Session recovery
+
+@Test func partiallyCorruptSessionKeepsValidDrafts() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let json = """
+        {"tabs": [{"title": "Draft", "content": "precious"}, null, {"title": "Bad", "content": 5}, {"title": "No content"}], "active_tab": 0}
+        """
+        try Data(json.utf8).write(to: url)
+
+        let result = SessionStore.load(from: url, legacyURL: nil)
+        guard case .recovered(let skipped) = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(skipped == 3)
+        #expect(result.session.tabs.map(\.content) == ["precious"])
+        #expect(result.isSafeToSave)
+        let copy = try #require(result.damagedCopyURL)
+        #expect(copy.lastPathComponent.hasPrefix("swift-session.damaged-"))
+        #expect(try String(contentsOf: copy, encoding: .utf8) == json)
+        #expect(try String(contentsOf: url, encoding: .utf8) == json, "load never rewrites the session")
+    }
+}
+
+@Test func undecodableSessionFallsBackToBackup() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        try SessionStore.save(SessionData(tabs: [PersistedTab(content: "good draft")]), to: url)
+        _ = SessionStore.load(from: url, legacyURL: nil)
+        try Data("{not valid json!!!".utf8).write(to: url)
+
+        let result = SessionStore.load(from: url, legacyURL: nil)
+        guard case .recovered = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(result.session.tabs.map(\.content) == ["good draft"])
+        #expect(result.damagedCopyURL != nil)
+
+        try FileManager.default.removeItem(at: SessionStore.backupURL(for: url))
+        let failed = SessionStore.load(from: url, legacyURL: nil)
+        guard case .failed = failed.status else { Issue.record("unexpected status \(failed.status)"); return }
+        #expect(failed.session.tabs.count == 1)
+        #expect(failed.isSafeToSave, "damaged file was preserved before any overwrite")
+    }
+}
+
+@Test func malformedHistoryEntriesCountAsDamage() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let json = #"{"tabs":[{"content":"a"}],"recently_closed":[{"tab":{"content":"kept draft"},"index":0},{"tab":{"content":"closed draft"},"index":"zero"}]}"#
+        try Data(json.utf8).write(to: url)
+
+        let result = SessionStore.load(from: url, legacyURL: nil)
+        guard case .recovered(1) = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(result.session.recentlyClosed.entries.map(\.tab.content) == ["kept draft"])
+        let copy = try #require(result.damagedCopyURL)
+        #expect(try String(contentsOf: copy, encoding: .utf8) == json)
+    }
+}
+
+@Test func sessionWithoutTabsFallsBackToBackup() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let backup = SessionStore.backupURL(for: url)
+        try SessionStore.save(SessionData(tabs: [PersistedTab(content: "draft")]), to: url)
+        _ = SessionStore.load(from: url, legacyURL: nil)
+        let good = try Data(contentsOf: backup)
+
+        for json in ["{}", #"{"tabs":null}"#, #"{"tabs":[]}"#, #"{"tabs":[5]}"#] {
+            try Data(json.utf8).write(to: url)
+            let result = SessionStore.load(from: url, legacyURL: nil)
+            guard case .recovered = result.status else { Issue.record("\(json): unexpected status \(result.status)"); continue }
+            #expect(result.session.tabs.map(\.content) == ["draft"], "\(json)")
+            #expect(result.damagedCopyURL != nil)
+            #expect(try Data(contentsOf: backup) == good, "the backup is never replaced by a damaged session")
+        }
+    }
+}
+
+@Test func missingSessionIsRestoredFromBackup() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        let legacyURL = dir.appending(path: "session.json")
+        try Data(#"{"tabs":[{"content":"legacy"}]}"#.utf8).write(to: legacyURL)
+        try SessionStore.save(SessionData(tabs: [PersistedTab(content: "draft")]), to: url)
+        _ = SessionStore.load(from: url, legacyURL: legacyURL)
+        try FileManager.default.removeItem(at: url)
+
+        let result = SessionStore.load(from: url, legacyURL: legacyURL)
+        guard case .recovered = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(result.session.tabs.map(\.content) == ["draft"])
+        #expect(result.isSafeToSave)
+    }
+}
+
+@Test func failedSessionWriteThrows() throws {
+    try withTempDir { dir in
+        let blocker = dir.appending(path: "not-a-directory")
+        try Data().write(to: blocker)
+        #expect(throws: (any Error).self) {
+            try SessionStore.save(SessionData(), to: blocker.appending(path: "swift-session.json"))
+        }
+    }
+}
+
+// MARK: - Document I/O
+
+@Test func encodingsRoundTripInTheirOriginalEncoding() throws {
+    try withTempDir { dir in
+        let text = "café 👋🏽\nzweite Zeile"
+        for encoding in [TextEncoding.utf8, .utf8BOM, .utf16LE, .utf16BE] {
+            let url = dir.appending(path: "\(encoding.rawValue).txt")
+            let bytes = DiskFileIO.encode(text, as: encoding)
+            try bytes.write(to: url)
+            let document = try DiskFileIO.readDocument(at: url)
+            #expect(document.text == text)
+            #expect(document.encoding == encoding)
+            #expect(document.version == DiskFileIO.currentVersion(of: url))
+
+            try DiskFileIO.writeDocument(document.text, encoding: document.encoding, to: url)
+            #expect(try Data(contentsOf: url) == bytes, "\(encoding) must be written back unchanged")
+        }
+    }
+}
+
+@Test func unsupportedEncodingsAndBinaryFilesAreRejected() throws {
+    try withTempDir { dir in
+        func read(_ bytes: [UInt8]) throws -> LoadedDocument {
+            let url = dir.appending(path: UUID().uuidString)
+            try Data(bytes).write(to: url)
+            return try DiskFileIO.readDocument(at: url)
+        }
+        #expect(throws: DocumentError.unsupportedEncoding) { try read([0x63, 0x61, 0x66, 0xE9]) }
+        #expect(throws: DocumentError.unsupportedEncoding) { try read([0xC3, 0x28]) }
+        #expect(throws: DocumentError.binaryContent) { try read([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00]) }
+        #expect(throws: DocumentError.binaryContent) { try read([0x61, 0x00, 0x62]) }
+        #expect(throws: DocumentError.unsupportedEncoding) { try read([0xFF, 0xFE, 0x61, 0x00, 0x62]) }
+        #expect(throws: DocumentError.unsupportedEncoding) { try read([0xFE, 0xFF, 0x00, 0x61, 0x62]) }
+        let empty = try read([])
+        #expect(empty.text.isEmpty)
+        #expect(DocumentError.unsupportedEncoding.localizedDescription == "Letters can only open UTF-8 or UTF-16 plain-text files.")
+    }
+}
+
+@Test func externalChangesAreDetectedViaFileVersion() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "notes.txt")
+        let saved = try DiskFileIO.writeDocument("first", encoding: .utf8, to: url)
+        let manager = TabManager()
+        manager.openLoadedFile(url: url, document: try DiskFileIO.readDocument(at: url))
+        #expect(manager.activeTab.diskVersion == saved)
+
+        // Persist, then the file changes while Letters is not running.
+        let session = SessionData.fromState(
+            tabs: manager.tabs, activeIndex: manager.activeIndex, settings: Settings(), recentlyClosed: ClosedTabHistory()
+        )
+        try Data("changed elsewhere".utf8).write(to: url)
+        let restored = session.toTabRecords()[0]
+        #expect(restored.content == "first", "restoring never reads the disk")
+        #expect(restored.diskVersion != DiskFileIO.currentVersion(of: url))
+
+        // Explicitly reopening an open file does not touch the tab; the app reloads it.
+        guard case .alreadyOpen(0) = manager.openLoadedFile(url: url, document: try DiskFileIO.readDocument(at: url)) else {
+            Issue.record("expected alreadyOpen")
+            return
+        }
+        #expect(manager.activeTab.content == "first")
+        manager.reloadTab(id: manager.activeTabID, from: try DiskFileIO.readDocument(at: url))
+        #expect(manager.activeTab.content == "changed elsewhere")
+        #expect(!manager.activeTab.dirty)
+        #expect(manager.activeTab.diskVersion == DiskFileIO.currentVersion(of: url))
+    }
+}
+
+@Test func savingThroughASymlinkKeepsTheLink() throws {
+    try withTempDir { dir in
+        let target = dir.appending(path: "target.txt")
+        let link = dir.appending(path: "link.txt")
+        try DiskFileIO.writeDocument("original", encoding: .utf8, to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let tab = TabRecord(url: link, document: try DiskFileIO.readDocument(at: link))
+        #expect(tab.diskVersion == DiskFileIO.currentVersion(of: target))
+
+        let version = try DiskFileIO.writeDocument("edited", encoding: .utf8, to: try #require(tab.fileURL))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
+        #expect(try String(contentsOf: target, encoding: .utf8) == "edited")
+        #expect(DiskFileIO.currentVersion(of: link) == version, "the next save sees no conflict")
+    }
+}
+
+@Test func savingIntoARemovedFolderFails() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "gone/notes.txt")
+        #expect(throws: DocumentError.folderMissing) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: url) }
+        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
+    }
+}
+
+// MARK: - Safety
+
+@Test func sessionAutosaveNeverOverwritesDiskFile() throws {
+    try withTempDir { dir in
+        let diskURL = dir.appending(path: "important.txt")
+        let original = "Original content on disk — MUST NOT BE OVERWRITTEN"
+        try DiskFileIO.writeDocument(original, encoding: .utf8, to: diskURL)
+        let sessionURL = dir.appending(path: "swift-session.json")
+
+        let manager = TabManager()
+        manager.openLoadedFile(url: diskURL, document: try DiskFileIO.readDocument(at: diskURL))
+        let id = manager.activeTabID
+        #expect(!manager.activeTab.dirty)
+        #expect(manager.activeTab.title == "important.txt")
+
+        let unsaved = "Original content on disk — EDITED IN MEMORY ONLY"
+        manager.updateContent(id: id, content: unsaved)
+        #expect(manager.activeTab.dirty)
+
+        let snapshot = SessionData.fromState(
+            tabs: manager.tabs, activeIndex: manager.activeIndex, settings: Settings(), recentlyClosed: ClosedTabHistory()
+        )
+        try SessionStore.save(snapshot, to: sessionURL)
+        #expect(try DiskFileIO.readDocument(at: diskURL).text == original, "session autosave must never touch the disk file")
+
+        let restored = SessionStore.load(from: sessionURL, legacyURL: nil).session
+        #expect(restored.tabs[0].content == unsaved)
+        #expect(restored.tabs[0].dirty)
+
+        manager.updateContent(id: id, content: original)
+        #expect(!manager.activeTab.dirty, "undo back to the disk snapshot clears dirty")
+
+        manager.updateContent(id: id, content: unsaved)
+        let version = try DiskFileIO.writeDocument(manager.activeTab.content, encoding: manager.activeTab.encoding, to: diskURL)
+        manager.markTabSaved(id: id, url: diskURL, version: version, encoding: .utf8)
+        #expect(!manager.activeTab.dirty)
+        #expect(try DiskFileIO.readDocument(at: diskURL).text == unsaved)
+    }
+}
+
+@Test func editsDuringSaveStayDirty() {
+    let manager = TabManager()
+    let url = URL(fileURLWithPath: "/tmp/letters-revision.txt")
+    manager.openLoadedFile(url: url, document: loadedDocument("v1"))
+    let id = manager.activeTabID
+    manager.updateContent(id: id, content: "v2")
+    manager.updateContent(id: id, content: "v3")
+    manager.markTabSaved(id: id, url: url, version: nil, encoding: .utf8, content: "v2")
+    #expect(manager.activeTab.dirty)
+    #expect(manager.activeTab.diskSnapshot == "v2")
+}
+
+@Test func restoredDirtyTabGetsDiskBaseline() {
+    let tab = PersistedTab(content: "draft", filePath: "/tmp/x.txt", dirty: true).toTabRecord()
+    #expect(tab.dirty)
+    #expect(tab.diskSnapshot == nil)
+    var record = tab
+    record.updateDiskBaseline(from: loadedDocument("draft"))
+    #expect(!record.dirty)
+    #expect(record.content == "draft")
+}
+
+// MARK: - File identity
+
+@Test func trailingWhitespaceFilenamesStayDistinct() throws {
+    try withTempDir { dir in
+        let plain = dir.appending(path: "note.txt")
+        let spaced = dir.appending(path: "note.txt ")
+        try DiskFileIO.writeDocument("plain", encoding: .utf8, to: plain)
+        try DiskFileIO.writeDocument("spaced", encoding: .utf8, to: spaced)
+
+        let manager = TabManager()
+        manager.openLoadedFile(url: spaced, document: try DiskFileIO.readDocument(at: spaced))
+        guard case .appended = manager.openLoadedFile(url: plain, document: try DiskFileIO.readDocument(at: plain)) else {
+            Issue.record("a sibling without the trailing space is a different file")
+            return
+        }
+        #expect(manager.tabs.map(\.filePath) == [spaced.path, plain.path])
+        #expect(manager.tabs[0].filePath?.hasSuffix("note.txt ") == true)
+        #expect(manager.indexOfTab(linkedTo: spaced) == 0)
+        #expect(manager.indexOfTab(linkedTo: plain) == 1)
+
+        let session = SessionData.fromState(tabs: manager.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
+        let url = dir.appending(path: "swift-session.json")
+        try SessionStore.save(session, to: url)
+        #expect(SessionStore.load(from: url, legacyURL: nil).session.tabs[0].filePath == spaced.path)
+    }
+}
+
+@Test func saveAsDestinationOpenInAnotherTabIsDetected() throws {
+    try withTempDir { dir in
+        let target = dir.appending(path: "shared.txt")
+        try DiskFileIO.writeDocument("a", encoding: .utf8, to: target)
+        let link = dir.appending(path: "link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let manager = TabManager()
+        manager.openLoadedFile(url: target, document: try DiskFileIO.readDocument(at: target))
+        let owner = manager.activeTabID
+        let other = manager.addNewTab().id
+
+        let aliases = [target, link, dir.appending(path: "sub/../shared.txt"), dir.appending(path: "./shared.txt")]
+        for alias in aliases {
+            #expect(manager.indexOfTab(linkedTo: alias, excluding: other) == 0, "\(alias.path)")
+            #expect(manager.indexOfTab(linkedTo: alias, excluding: owner) == nil)
+        }
+        guard case .alreadyOpen(0) = manager.openLoadedFile(url: link, document: loadedDocument("a")) else {
+            Issue.record("opening through a symlink must find the open tab")
+            return
+        }
+        #expect(manager.tabs.count == 2)
+    }
+}
+
+// MARK: - Closing tabs
+
+@Test func closeDispositionFollowsThePolicy() {
+    let url = URL(fileURLWithPath: "/tmp/letters-close.txt")
+    #expect(TabRecord().closeDisposition == .closeImmediately)
+    #expect(TabRecord(content: "idea").closeDisposition == .keepInHistory)
+
+    var file = TabRecord(url: url, document: loadedDocument("disk"))
+    #expect(file.closeDisposition == .closeImmediately)
+    file.updateContent("edited")
+    #expect(file.closeDisposition == .confirmSave)
+}
+
+@Test func closedTabHistoryIsBoundedAndReopens() throws {
+    var history = ClosedTabHistory()
+    history.push(TabRecord(), index: 0)
+    #expect(history.isEmpty, "empty scratchpads are not remembered")
+
+    for i in 0..<25 {
+        history.push(TabRecord(title: "Note \(i)", content: "text \(i)"), index: i)
+    }
+    #expect(history.entries.count == 25, "closed drafts are only kept here, so they are never evicted")
+
+    let file = TabRecord(url: URL(fileURLWithPath: "/tmp/ref.txt"), document: loadedDocument("big file contents"))
+    history.push(file, index: 3)
+    let poppedFile = history.popLast()
+    let fileEntry = try #require(poppedFile)
+    #expect(fileEntry.isFileReference)
+    #expect(fileEntry.tab.content.isEmpty, "disk files are stored as a path reference")
+    #expect(fileEntry.tab.filePath == "/tmp/ref.txt")
+
+    let manager = TabManager(tabs: [TabRecord(content: "a"), TabRecord(content: "b")])
+    let popped = history.popLast()
+    let entry = try #require(popped)
+    #expect(!entry.isFileReference)
+    manager.insert(entry.tab.toTabRecord(), at: entry.index)
+    #expect(manager.tabs.count == 3)
+    #expect(manager.activeIndex == 2, "index is clamped")
+    #expect(manager.activeTab.content == "text 24")
+
+    let session = SessionData(recentlyClosed: history)
+    let decoded = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session))
+    #expect(decoded.recentlyClosed == history)
+}
+
+@Test func closedFileReferencesAreEvictedBeforeDrafts() {
+    var history = ClosedTabHistory()
+    history.push(TabRecord(content: "precious draft"), index: 0)
+    for i in 0..<(ClosedTabHistory.limit + 5) {
+        history.push(TabRecord(url: URL(fileURLWithPath: "/tmp/f\(i).txt"), document: loadedDocument("x")), index: 0)
+    }
+    #expect(history.entries.first?.tab.content == "precious draft")
+    #expect(history.entries.filter(\.isFileReference).count == ClosedTabHistory.limit)
+    #expect(history.entries.last?.tab.filePath == "/tmp/f24.txt", "the oldest file references go first")
+}
+
+@Test func closingTabsKeepsASensibleActiveTab() {
+    let tabs = (0..<5).map { TabRecord(content: "\($0)") }
+    let manager = TabManager(tabs: tabs, activeIndex: 3)
+    let removed = manager.closeTabs(ids: [tabs[1].id, tabs[3].id])
+    #expect(removed.map(\.content) == ["1", "3"])
+    #expect(manager.tabs.map(\.content) == ["0", "2", "4"])
+    #expect(manager.activeTab.content == "4", "the next surviving tab becomes active")
+
+    manager.closeTabs(ids: Set(manager.tabs.map(\.id)))
+    #expect(manager.tabs.count == 1)
+    #expect(manager.activeTab.isUntouchedUntitled)
+}
+
+@Test func tabManagerLifecycleOpenRenameClose() {
+    let mgr = TabManager()
+    #expect(mgr.tabs.count == 1)
+    #expect(mgr.activeTab.title == "Untitled")
+    #expect(mgr.activeTab.isUntouchedUntitled)
+
+    let fileA = URL(fileURLWithPath: "/tmp/letters_alpha.txt")
+    let initialID = mgr.activeTabID
+    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .reusedUntouched(oldID: initialID))
+    #expect(mgr.tabs.count == 1)
+    #expect(mgr.activeTab.title == "letters_alpha.txt")
+
+    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .alreadyOpen(index: 0))
+    #expect(mgr.tabs.count == 1)
+
+    let tab2 = mgr.addNewTab()
+    #expect(mgr.tabs.count == 2)
+    #expect(mgr.activeIndex == 1)
+    let tab3 = mgr.addNewTab()
+    #expect(mgr.tabs.count == 3)
+    #expect(mgr.activeIndex == 2)
+
+    #expect(mgr.renameTab(id: tab2.id, to: "  Daily\nNotes  "))
+    #expect(mgr.tabs[1].title == "Daily Notes")
+    #expect(mgr.renameTab(id: tab2.id, to: "   "))
+    #expect(mgr.tabs[1].title == "Untitled")
+
+    #expect(mgr.selectTabShortcut(number: 1))
+    #expect(mgr.activeIndex == 0)
+    #expect(mgr.selectTabShortcut(number: 9))
+    #expect(mgr.activeIndex == 2, "Cmd+9 jumps to the last tab")
+    mgr.selectNextTab()
+    #expect(mgr.activeIndex == 0, "Ctrl+Tab wraps from last to first")
+    mgr.selectPreviousTab()
+    #expect(mgr.activeIndex == 2, "Ctrl+Shift+Tab wraps from first to last")
+
+    let removed = mgr.closeTabs(ids: Set(mgr.tabs.map(\.id)).subtracting([tab2.id]))
+    #expect(removed.count == 2)
+    #expect(mgr.tabs.count == 1)
+    #expect(mgr.activeTabID == tab2.id)
+
+    #expect(mgr.closeTabs(ids: [tab2.id]).map(\.id) == [tab2.id])
+    #expect(mgr.tabs.count == 1)
+    #expect(mgr.activeTab.title == "Untitled")
+    #expect(mgr.activeTab.content == "")
+    #expect(mgr.activeTabID != tab2.id && mgr.activeTabID != tab3.id)
+}
+
+@Test func missingFileKeepsTheSessionCopyAsUnsaved() {
+    var tab = TabRecord(url: URL(fileURLWithPath: "/tmp/letters_gone.txt"), document: loadedDocument("only copy"))
+    #expect(!tab.dirty)
+    tab.markDiskFileMissing()
+    #expect(tab.dirty && tab.content == "only copy")
+    #expect(tab.closeDisposition == .confirmSave)
+}
+
+@Test func fileReturningChangedAfterBeingMissingIsAConflict() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "gone.txt")
+        let version = try DiskFileIO.writeDocument("original", encoding: .utf8, to: url)
+        var tab = TabRecord(url: url, document: try DiskFileIO.readDocument(at: url))
+        try FileManager.default.removeItem(at: url)
+        tab.markDiskFileMissing()
+
+        let session = SessionData.fromState(tabs: [tab], activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
+        let restored = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).toTabRecords()[0]
+        try Data("written elsewhere".utf8).write(to: url)
+        #expect(restored.dirty && restored.content == "original")
+        #expect(restored.diskVersion == version, "the last known version survives, so the new file is not adopted")
+        #expect(DiskFileIO.currentVersion(of: url) != restored.diskVersion, "saving reports a conflict")
+    }
+}

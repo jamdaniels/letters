@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Builds Letters.app (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
+# Usage: ./build.sh [build|test|run|all]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+MIN_MACOS="26.0"
+VERSION="0.1.0"
+BUNDLE_ID="app.letters.Letters"
+BUILD_DIR="$SCRIPT_DIR/.build/app"
+APP_DIR="$BUILD_DIR/Letters.app"
+SWIFT_FLAGS=(-Xswiftc -warnings-as-errors -Xswiftc -Osize)
+
+# Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
+compile_icon() {
+  xcrun actool "$SCRIPT_DIR/Resources/AppIcon.icon" \
+    --compile "$APP_DIR/Contents/Resources" \
+    --app-icon AppIcon \
+    --platform macosx \
+    --minimum-deployment-target "$MIN_MACOS" \
+    --output-partial-info-plist "$BUILD_DIR/icon-partial.plist" >/dev/null
+}
+
+write_info_plist() {
+  cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Letters</string>
+  <key>CFBundleDisplayName</key><string>Letters</string>
+  <key>CFBundleExecutable</key><string>Letters</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Plain Text</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.plain-text</string>
+        <string>net.daringfireball.markdown</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+}
+
+build_app() {
+  echo "==> Building Letters.app (SwiftPM release, warnings-as-errors)..."
+  local start bin_dir exe
+  start=$(date +%s)
+
+  swift build -c release --product letters "${SWIFT_FLAGS[@]}"
+  bin_dir="$(swift build -c release --show-bin-path)"
+
+  rm -rf "$APP_DIR"
+  mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+  exe="$APP_DIR/Contents/MacOS/Letters"
+  cp "$bin_dir/letters" "$exe"
+  strip -u -r "$exe"
+  compile_icon
+  write_info_plist
+  plutil -lint -s "$APP_DIR/Contents/Info.plist"
+  codesign --force --sign - "$APP_DIR"
+  codesign --verify --strict "$APP_DIR"
+
+  echo "==> Built in $(($(date +%s) - start)) s:"
+  ls -lh "$exe"
+}
+
+run_tests() {
+  echo "==> Running tests..."
+  swift test "${SWIFT_FLAGS[@]}"
+}
+
+case "${1:-all}" in
+  build|release) build_app ;;
+  test) run_tests ;;
+  run) build_app; open "$APP_DIR" ;;
+  all) build_app; run_tests ;;
+  *) echo "Usage: $0 [build|test|run|all]" >&2; exit 2 ;;
+esac
