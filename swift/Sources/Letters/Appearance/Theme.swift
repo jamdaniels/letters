@@ -29,6 +29,31 @@ enum Palette {
         highContrastLight: NSColor(white: 0, alpha: 0.14),
         highContrastDark: NSColor(white: 1, alpha: 0.2)
     )
+    /// Flat track the tabs sit in (Safari-style); the active tab is raised on it.
+    static let tabTrack = dynamic(
+        light: NSColor(white: 0, alpha: 0.06),
+        dark: NSColor(white: 1, alpha: 0.07),
+        highContrastLight: NSColor(white: 0, alpha: 0.12),
+        highContrastDark: NSColor(white: 1, alpha: 0.14)
+    )
+    static let tabTrackHover = dynamic(
+        light: NSColor(white: 0, alpha: 0.1),
+        dark: NSColor(white: 1, alpha: 0.12),
+        highContrastLight: NSColor(white: 0, alpha: 0.18),
+        highContrastDark: NSColor(white: 1, alpha: 0.2)
+    )
+    static let tabRaised = dynamic(
+        light: srgb(0xFFFFFF, alpha: 0.95),
+        dark: NSColor(white: 1, alpha: 0.13),
+        highContrastLight: srgb(0xFFFFFF),
+        highContrastDark: NSColor(white: 1, alpha: 0.22)
+    )
+    static let tabRaisedBorder = dynamic(
+        light: NSColor(white: 0, alpha: 0.1),
+        dark: NSColor(white: 1, alpha: 0.1),
+        highContrastLight: NSColor(white: 0, alpha: 0.3),
+        highContrastDark: NSColor(white: 1, alpha: 0.3)
+    )
     static let tabHover = dynamic(
         light: NSColor(white: 0, alpha: 0.04),
         dark: NSColor(white: 1, alpha: 0.055),
@@ -96,27 +121,20 @@ extension NSImage {
 }
 
 extension NSButton {
-    /// Native SF Symbol button. `glass` uses the macOS 26 Liquid Glass bezel (circle);
-    /// otherwise a hover-only accessory bezel.
+    /// Native SF Symbol button with a hover-only accessory bezel.
     static func makeSymbolButton(
         symbolName: String,
         pointSize: CGFloat = 13,
         weight: NSFont.Weight = .regular,
         tooltip: String,
-        glass: Bool = false,
         target: AnyObject?,
         action: Selector?
     ) -> NSButton {
         let button = NSButton(frame: .zero)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.isBordered = true
-        if glass {
-            button.bezelStyle = .glass
-            button.borderShape = .circle
-        } else {
-            button.bezelStyle = .accessoryBarAction
-            button.showsBorderOnlyWhileMouseInside = true
-        }
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
         button.imagePosition = .imageOnly
         button.toolTip = tooltip
         button.target = target

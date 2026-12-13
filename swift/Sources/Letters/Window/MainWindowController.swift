@@ -136,16 +136,32 @@ final class MainWindowController: NSWindowController,
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Tabs"
             item.view = tabBarView
+            item.isBordered = false
             item.visibilityPriority = .high
             return item
         case .newTab:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "New Tab"
-            item.toolTip = "New Tab (⌘T)"
-            item.image = .symbol("plus", pointSize: 13, weight: .medium, label: "New Tab")
-            item.isBordered = true
-            item.target = self
-            item.action = #selector(newTab(_:))
+            // A plain container: an NSButton hosted directly gets the system glass platter.
+            let button = FlatButton(
+                symbolName: "plus",
+                pointSize: 12,
+                tooltip: "New Tab (⌘T)",
+                diameter: TabBarView.height,
+                target: self,
+                action: #selector(newTab(_:))
+            )
+            let container = NSView()
+            container.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.topAnchor.constraint(equalTo: container.topAnchor),
+                button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                button.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4),
+                button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            ])
+            item.view = container
+            item.isBordered = false
             item.visibilityPriority = .high
             return item
         default:
@@ -291,15 +307,15 @@ final class MainWindowController: NSWindowController,
         let state = stats[id] ?? (0, nil)
         statsTask?.cancel()
         if let counted = state.counted, counted.revision == state.revision {
-            return statusBarView.update(stats: counted.stats, fontSize: settings.fontSize)
+            return statusBarView.update(stats: counted.stats, editedAt: tab.editedAt)
         }
         let text = tab.content
         guard text.utf16.count > Self.liveStatsLimit else {
             let counted = TextStats.compute(for: text)
             stats[id, default: (0, nil)].counted = (state.revision, counted)
-            return statusBarView.update(stats: counted, fontSize: settings.fontSize)
+            return statusBarView.update(stats: counted, editedAt: tab.editedAt)
         }
-        statusBarView.update(stats: state.counted?.stats, fontSize: settings.fontSize)
+        statusBarView.update(stats: state.counted?.stats, editedAt: tab.editedAt)
         statsTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
@@ -307,7 +323,7 @@ final class MainWindowController: NSWindowController,
             guard let self, tabManager.index(of: id) != nil, stats[id]?.counted?.revision ?? -1 < state.revision else { return }
             stats[id, default: (0, nil)].counted = (state.revision, counted)
             if tabManager.activeTabID == id {
-                statusBarView.update(stats: counted, fontSize: settings.fontSize)
+                statusBarView.update(stats: counted, editedAt: tabManager.activeTab.editedAt)
             }
         }
     }

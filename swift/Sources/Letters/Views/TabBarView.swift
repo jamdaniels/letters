@@ -322,10 +322,20 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     func refreshVisuals() {
-        let bg: NSColor = (isActive || isRenaming) ? Palette.tabActive : (isHovered ? Palette.tabHover : .clear)
+        let raised = isActive || isRenaming
+        let bg: NSColor = raised ? Palette.tabRaised : (isHovered ? Palette.tabHover : .clear)
         layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
-        layer?.borderWidth = isRenaming ? 1.5 : 0
-        layer?.borderColor = isRenaming ? Palette.cgColor(Palette.accent, for: effectiveAppearance) : nil
+        if isRenaming {
+            layer?.borderWidth = 1.5
+            layer?.borderColor = Palette.cgColor(Palette.accent, for: effectiveAppearance)
+        } else {
+            layer?.borderWidth = raised ? 0.5 : 0
+            layer?.borderColor = raised ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
+        }
+        layer?.shadowOpacity = raised ? 1 : 0
+        layer?.shadowColor = NSColor(white: 0, alpha: 0.06).cgColor
+        layer?.shadowRadius = 1.5
+        layer?.shadowOffset = CGSize(width: 0, height: -0.5)
 
         titleField.textColor = isActive ? Palette.text : Palette.textSecondary
 
@@ -360,13 +370,12 @@ private final class TabScrollView: NSScrollView {
     }
 }
 
-// MARK: - Tab Strip (hosted in a toolbar item; the system draws the glass platter)
+// MARK: - Tab Strip (hosted in a borderless toolbar item; draws its own flat track)
 
 final class TabBarView: NSView {
     static let height: CGFloat = 32
-    /// Horizontal inset. The system platter adds ~2pt above and below the strip, so this matches the
-    /// tabs' vertical gap (2 + (height - tab height) / 2) and keeps their corners concentric with it.
-    private static let inset: CGFloat = 5
+    /// Equals the tabs' vertical gap ((height - tab height) / 2), so their corners stay concentric with the track.
+    private static let inset: CGFloat = 3
 
     weak var delegate: TabBarViewDelegate?
 
@@ -403,6 +412,9 @@ final class TabBarView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
+        wantsLayer = true
+        layer?.cornerRadius = TabBarView.height / 2
+        layer?.cornerCurve = .continuous
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = false
@@ -437,6 +449,12 @@ final class TabBarView: NSView {
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
         ])
     }
+
+    override func updateLayer() {
+        layer?.backgroundColor = Palette.cgColor(Palette.tabTrack, for: effectiveAppearance)
+    }
+
+    override var wantsUpdateLayer: Bool { true }
 
     func reload(tabs: [TabPresentation], activeID: UUID) {
         let newIDs = tabs.map(\.id)

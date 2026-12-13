@@ -90,7 +90,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         history.push(TabRecord(title: "Old", content: "closed draft"), index: 1)
         let original = SessionData(
             tabs: [
-                PersistedTab(title: "Scratch", content: "Quick thought", dirty: true),
+                PersistedTab(title: "Scratch", content: "Quick thought", dirty: true, editedAt: Date(timeIntervalSinceReferenceDate: 812_000_000.5)),
                 PersistedTab(title: "notes.md", content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,

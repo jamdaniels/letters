@@ -41,6 +41,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public private(set) var diskSnapshot: String?
     public private(set) var diskVersion: FileVersion?
     public private(set) var encoding: TextEncoding
+    /// When the content last changed (an edit in the app, or the file's modification date when loaded from disk).
+    public private(set) var editedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -50,7 +52,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         dirty: Bool = false,
         diskSnapshot: String? = nil,
         diskVersion: FileVersion? = nil,
-        encoding: TextEncoding = .utf8
+        encoding: TextEncoding = .utf8,
+        editedAt: Date? = nil
     ) {
         self.id = id
         self.title = TabRecord.sanitizeTitle(title)
@@ -60,6 +63,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         self.diskSnapshot = diskSnapshot
         self.diskVersion = diskVersion
         self.encoding = encoding
+        self.editedAt = editedAt
     }
 
     /// A clean tab linked to the document read from `url`.
@@ -71,7 +75,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             filePath: url.standardizedFileURL.path,
             diskSnapshot: document.text,
             diskVersion: document.version,
-            encoding: document.encoding
+            encoding: document.encoding,
+            editedAt: document.version?.modificationDate
         )
     }
 
@@ -108,6 +113,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
 
     public mutating func updateContent(_ newContent: String) {
         content = newContent
+        editedAt = Date()
         recomputeDirty()
     }
 
@@ -126,6 +132,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// Replaces the content with the disk contents; the tab becomes clean.
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
+        editedAt = document.version?.modificationDate ?? editedAt
         updateDiskBaseline(from: document)
     }
 

@@ -50,14 +50,20 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         action: nil
     )
     private let customFontField = NSTextField()
-    private lazy var clearCustomButton = NSButton.makeSymbolButton(
-        symbolName: "xmark.circle.fill",
-        pointSize: 12,
-        weight: .regular,
-        tooltip: "Clear Custom Font",
-        target: self,
-        action: #selector(clearCustomFont)
-    )
+    /// Like a search field's clear button: just the round glyph, no bezel.
+    private lazy var clearCustomButton: NSButton = {
+        let button = NSButton.makeSymbolButton(
+            symbolName: "xmark.circle.fill",
+            pointSize: 13,
+            weight: .regular,
+            tooltip: "Clear Custom Font",
+            target: self,
+            action: #selector(clearCustomFont)
+        )
+        button.isBordered = false
+        button.contentTintColor = .tertiaryLabelColor
+        return button
+    }()
     private let customFontHint = NSTextField(labelWithString: "")
     private let spellcheckSwitch = NSSwitch()
 
@@ -77,6 +83,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         self.view = root
         buildUI()
         syncControls(from: settings, updateCustomTextField: true)
+    }
+
+    /// The popover would focus its first text field (Custom Font); open with nothing focused. Tab still reaches it.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(nil)
     }
 
     private func makeSectionLabel(_ text: String) -> NSTextField {
@@ -167,7 +179,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customFontField.translatesAutoresizingMaskIntoConstraints = false
         customFontField.bezelStyle = .roundedBezel
         customFontField.font = NSFont.systemFont(ofSize: 12.5)
-        customFontField.placeholderString = "e.g. Menlo, Georgia, Helvetica Neue"
+        customFontField.placeholderString = "JetBrains Mono"
         customFontField.usesSingleLineMode = true
         customFontField.lineBreakMode = .byClipping
         customFontField.delegate = self
@@ -181,7 +193,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             customFontField.centerYAnchor.constraint(equalTo: customRow.centerYAnchor),
             customFontField.trailingAnchor.constraint(equalTo: customRow.trailingAnchor),
 
-            clearCustomButton.trailingAnchor.constraint(equalTo: customFontField.trailingAnchor, constant: -2),
+            clearCustomButton.trailingAnchor.constraint(equalTo: customFontField.trailingAnchor, constant: -4),
             clearCustomButton.centerYAnchor.constraint(equalTo: customFontField.centerYAnchor),
             clearCustomButton.widthAnchor.constraint(equalToConstant: 20),
             clearCustomButton.heightAnchor.constraint(equalToConstant: 20),
@@ -264,10 +276,9 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let trimmedCustom = s.customFont.trimmingCharacters(in: .whitespacesAndNewlines)
         clearCustomButton.isHidden = trimmedCustom.isEmpty
 
-        if trimmedCustom.isEmpty {
-            customFontHint.stringValue = "Optional — overrides preset when installed"
-            customFontHint.textColor = .tertiaryLabelColor
-        } else {
+        // The hint only reports whether a typed font was found.
+        customFontHint.isHidden = trimmedCustom.isEmpty
+        if !trimmedCustom.isEmpty {
             let resolved = FontResolver.resolve(settings: s)
             if resolved.matchedCustomFamily {
                 let family = resolved.font.familyName ?? resolved.font.displayName ?? trimmedCustom
@@ -280,6 +291,8 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         }
 
         spellcheckSwitch.state = s.spellcheck ? .on : .off
+        // Fit the content: the hint row comes and goes.
+        preferredContentSize = NSSize(width: view.frame.width, height: view.fittingSize.height)
     }
 
     // MARK: Actions

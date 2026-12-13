@@ -9,6 +9,7 @@ public struct PersistedTab: Equatable, Sendable {
     public var dirty: Bool
     public var encoding: TextEncoding
     public var diskVersion: FileVersion?
+    public var editedAt: Date?
     /// Numeric tab ID from the Go prototype, used to resolve its `activeTabId`.
     var legacyID: Int?
 
@@ -19,7 +20,8 @@ public struct PersistedTab: Equatable, Sendable {
         filePath: String? = nil,
         dirty: Bool = false,
         encoding: TextEncoding = .utf8,
-        diskVersion: FileVersion? = nil
+        diskVersion: FileVersion? = nil,
+        editedAt: Date? = nil
     ) {
         self.id = id
         self.title = TabRecord.sanitizeTitle(title)
@@ -28,6 +30,7 @@ public struct PersistedTab: Equatable, Sendable {
         self.dirty = self.filePath != nil && dirty
         self.encoding = encoding
         self.diskVersion = diskVersion
+        self.editedAt = editedAt
     }
 
     public init(_ tab: TabRecord) {
@@ -38,7 +41,8 @@ public struct PersistedTab: Equatable, Sendable {
             filePath: tab.filePath,
             dirty: tab.dirty,
             encoding: tab.encoding,
-            diskVersion: tab.diskVersion
+            diskVersion: tab.diskVersion,
+            editedAt: tab.editedAt
         )
     }
 
@@ -53,7 +57,9 @@ public struct PersistedTab: Equatable, Sendable {
             dirty: dirty,
             diskSnapshot: filePath != nil && !dirty ? content : nil,
             diskVersion: diskVersion,
-            encoding: encoding
+            encoding: encoding,
+            // Sessions from before edit times were stored: fall back to the file's modification date.
+            editedAt: editedAt ?? diskVersion?.modificationDate
         )
     }
 }
@@ -68,6 +74,7 @@ extension PersistedTab: Codable {
         case dirty
         case encoding
         case disk_version
+        case edited_at
     }
 
     /// Tolerates Go (camelCase, numeric `id`), Rust and older Swift tabs. Missing or non-string content is malformed.
@@ -80,7 +87,8 @@ extension PersistedTab: Codable {
             filePath: try c.decodeIfPresent(String.self, forKey: .file_path) ?? c.decodeIfPresent(String.self, forKey: .filePath),
             dirty: (try? c.decodeIfPresent(Bool.self, forKey: .dirty)) ?? false,
             encoding: (try? c.decodeIfPresent(TextEncoding.self, forKey: .encoding)) ?? .utf8,
-            diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version)
+            diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
+            editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at)
         )
         legacyID = try? c.decodeIfPresent(Int.self, forKey: .id)
     }
@@ -94,6 +102,7 @@ extension PersistedTab: Codable {
         try c.encode(dirty, forKey: .dirty)
         try c.encode(encoding, forKey: .encoding)
         try c.encodeIfPresent(diskVersion, forKey: .disk_version)
+        try c.encodeIfPresent(editedAt, forKey: .edited_at)
     }
 }
 

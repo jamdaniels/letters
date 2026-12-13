@@ -30,6 +30,13 @@ struct FontResolverTests {
         #expect(stack.matchedCustomFamily)
         #expect(stack.font.familyName == "Menlo")
 
+        // "PT" is no font itself; the preset picks PT Sans / PT Mono / PT Serif (all bundled with macOS).
+        for (preset, family) in [(FontPreset.sans, "PT Sans"), (.mono, "PT Mono"), (.serif, "PT Serif")] {
+            let variant = FontResolver.resolve(settings: Settings(fontSize: 15, fontPreset: preset, customFont: "PT"))
+            #expect(variant.matchedCustomFamily)
+            #expect(variant.font.familyName == family)
+        }
+
         let unknown = FontResolver.resolve(settings: Settings(fontSize: 20, fontPreset: .mono, customFont: "TotallyMissingFontFamily_XYZ"))
         #expect(!unknown.matchedCustomFamily)
         #expect(unknown.font.pointSize == 20)

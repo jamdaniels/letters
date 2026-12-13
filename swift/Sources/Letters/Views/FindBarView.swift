@@ -18,14 +18,13 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
     private let searchField = NSSearchField()
     private let counterLabel = NSTextField(labelWithString: "")
     private let navControl = NSSegmentedControl()
-    private lazy var doneButton: NSButton = {
-        let button = NSButton(title: "Done", target: self, action: #selector(closeClicked))
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.bezelStyle = .glass
-        button.controlSize = .regular
-        button.toolTip = "Close Find (Esc)"
-        return button
-    }()
+    private lazy var doneButton = FlatButton(
+        title: "Done",
+        height: 24,
+        tooltip: "Close Find (Esc)",
+        target: self,
+        action: #selector(closeClicked)
+    )
 
     var query: String {
         get { searchField.stringValue }

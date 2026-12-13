@@ -38,11 +38,30 @@ enum FontResolver {
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
             .filter { !$0.isEmpty }
         for candidate in candidates {
-            if let font = resolveInstalledFont(named: candidate, size: size) {
+            if let font = resolveInstalledFont(named: candidate, size: size)
+                ?? resolveSuperfamily(named: candidate, preset: preset, size: size) {
                 return ResolvedFont(font: font, matchedCustomFamily: true)
             }
         }
         return ResolvedFont(font: presetFont(preset, size: size), matchedCustomFamily: false)
+    }
+
+    /// A name like "Katagami" that is not itself a font, but prefixes installed families ("Katagami Sans",
+    /// "Katagami Mono", "Katagami Serif"): picks the family matching the preset, else the closest one.
+    private static func resolveSuperfamily(named name: String, preset: FontPreset, size: CGFloat) -> NSFont? {
+        let prefix = name.lowercased() + " "
+        let families = NSFontManager.shared.availableFontFamilies.filter { $0.lowercased().hasPrefix(prefix) }
+        guard !families.isEmpty else { return nil }
+        let preferred: [String] = switch preset {
+        case .sans: ["sans", "text", "grotesk"]
+        case .mono: ["mono", "code"]
+        case .serif: ["serif", "text"]
+        }
+        let suffix = { (family: String) in family.dropFirst(prefix.count).lowercased() }
+        let family = preferred.lazy.compactMap { wanted in families.first { suffix($0) == wanted } }.first
+            ?? preferred.lazy.compactMap { wanted in families.first { suffix($0).contains(wanted) } }.first
+            ?? families.sorted().first!
+        return NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: size)
     }
 
     private static func presetFont(_ preset: FontPreset, size: CGFloat) -> NSFont {
