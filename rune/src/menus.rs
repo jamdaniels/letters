@@ -4,7 +4,7 @@ use rune::{MenuItem, Shortcut, Tx};
 
 use crate::state::LettersState;
 
-fn shortcut(spec: &str) -> Shortcut {
+pub(crate) fn shortcut(spec: &str) -> Shortcut {
     spec.parse().expect("valid menu shortcut")
 }
 
@@ -25,11 +25,13 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .access_key('o')
         .key_equivalent(shortcut("mod+o")),
         MenuItem::separator().menu("File"),
-        MenuItem::new("Save", |s: &mut LettersState, tx: &mut Tx| s.save_active(tx))
-            .id("file-save")
-            .menu("File")
-            .access_key('s')
-            .key_equivalent(shortcut("mod+s")),
+        MenuItem::new("Save", |s: &mut LettersState, tx: &mut Tx| {
+            s.save_active(tx)
+        })
+        .id("file-save")
+        .menu("File")
+        .access_key('s')
+        .key_equivalent(shortcut("mod+s")),
         MenuItem::new("Save As…", |s: &mut LettersState, tx: &mut Tx| {
             s.save_active_as(tx)
         })

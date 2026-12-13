@@ -227,16 +227,17 @@ impl Tab {
         };
     }
 
-    /// Marks the tab cleanly saved to `path` on disk.
-    pub fn mark_saved_to(&mut self, path: PathBuf, saved_at: Option<i64>) {
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if !name.is_empty() {
-                self.title = name.to_owned();
-            }
+    /// Marks the tab saved to `path` with `written` as its disk contents. Saves finish off the UI
+    /// thread, so edits made while the write ran keep the tab dirty.
+    pub fn mark_saved_to(&mut self, path: PathBuf, written: String, saved_at: Option<i64>) {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && !name.is_empty()
+        {
+            self.title = name.to_owned();
         }
-        self.disk_snapshot = Some(self.edit.text.clone());
+        self.disk_snapshot = Some(written);
         self.file_path = Some(path);
-        self.dirty = false;
+        self.sync_dirty_after_edit();
         if let Some(ts) = saved_at {
             self.last_edited = Some(ts);
         }

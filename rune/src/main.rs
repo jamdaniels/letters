@@ -10,8 +10,7 @@ mod theme;
 mod view;
 
 use rune::{
-    App, AppSpec, Chrome, ColorScheme, CpuFirst, GpuMemoryPolicy, PrewarmEffects, WindowOptions,
-    WindowPlacement,
+    App, AppSpec, Chrome, ColorScheme, CpuFirst, GpuMemoryPolicy, PrewarmEffects, WindowPlacement,
 };
 
 use crate::model::{Tab, ThemePref, system_time_to_unix_secs};
@@ -55,7 +54,6 @@ Because the people who are crazy enough to think they can change the world, are 
     ];
     s.active = 0;
     s.next_tab_id = 4;
-    s.persist_enabled = false;
 }
 
 fn scene_demo_dark(s: &mut LettersState) {
@@ -83,13 +81,10 @@ fn scene_empty(s: &mut LettersState) {
     s.active = 0;
     s.next_tab_id = 2;
     s.settings.theme = ThemePref::Dark;
-    s.persist_enabled = false;
 }
 
-fn main() {
-    rune::set_app_id("dev.letters.rune");
-
-    let spec = AppSpec::<LettersState> {
+fn app_spec() -> AppSpec<LettersState> {
+    AppSpec::<LettersState> {
         min_size: Some(WINDOW_MIN_SIZE),
         scenes: &[
             ("default", scene_demo_dark),
@@ -98,20 +93,33 @@ fn main() {
             ("empty", scene_empty),
         ],
         poll: Some(|s, now, tx| s.poll(now, tx)),
-        ..AppSpec::new("Letters", WINDOW_SIZE, LettersState::default_ephemeral, view::view)
-    };
+        ..AppSpec::new(
+            "Letters",
+            WINDOW_SIZE,
+            LettersState::default_ephemeral,
+            view::view,
+        )
+    }
+}
 
-    let saved_placement: Option<WindowPlacement> = if rune::is_headless() {
-        None
+fn main() {
+    rune::set_app_id("dev.letters.rune");
+
+    // Read the session once, before the event loop starts: it seeds both the window placement
+    // and the initial state. Headless runs (`--snap`, `--tree`) never touch the real session.
+    let (session_path, saved) = if rune::is_headless() {
+        (None, None)
     } else {
-        session::default_session_path()
-            .as_deref()
-            .and_then(session::load_session_from)
-            .and_then(|d| d.window_placement)
-            .map(WindowPlacement::from)
+        let path = session::default_session_path();
+        let saved = path.as_deref().and_then(session::load_session_from);
+        (path, saved)
     };
+    let saved_placement = saved
+        .as_ref()
+        .and_then(|d| d.window_placement)
+        .map(WindowPlacement::from);
 
-    let mut base = App::new(spec)
+    let mut base = App::new(app_spec())
         .color_scheme(ColorScheme::System)
         .cpu_first(CpuFirst::Only)
         .gpu_memory_policy(GpuMemoryPolicy::MemoryUsage)
@@ -121,7 +129,6 @@ fn main() {
             traffic_lights: Some((16.0, 15.0)),
             drag_regions: true,
         })
-        .window_options(WindowOptions::default().min_size(WINDOW_MIN_SIZE))
         .standard_menus()
         .on_key_capture(|s, ev, tx| s.handle_key_capture(ev, tx))
         .on_open_files(|s, files, tx| s.open_paths(files, tx))
@@ -140,7 +147,7 @@ fn main() {
         .fold(base, App::menu_item);
 
     let handle = app.handle();
-    app.init(move || LettersState::from_os_session(Some(handle)))
+    app.init(move || LettersState::new(Some(handle), session_path, saved))
         .run();
 }
 
@@ -208,7 +215,11 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("tab-rename-input").is_some());
         rt.update(|s, tx| {
-            s.renaming.as_mut().unwrap().edit.replace_text("Daily Scratch");
+            s.renaming
+                .as_mut()
+                .unwrap()
+                .edit
+                .replace_text("Daily Scratch");
             s.commit_rename(tx);
         });
         rt.frame(0.0);
@@ -244,15 +255,20 @@ mod tests {
         assert_eq!(rt.state.active_tab().edit.anchor, 11);
         assert_eq!(rt.state.active_tab().edit.focus, 16);
 
-        // Key capture handles Escape closing find bar.
-        let handled = rt.state.handle_key_capture(
-            &KeyEvent {
-                key: Key::Escape,
-                mods: Mods::NONE,
-            },
-            &mut rune::Tx::default(),
-        );
-        assert!(handled);
+        // Escape closes the topmost `on_escape` surface first: the settings popover (with the
+        // find field focused), then the find bar (with the editor focused).
+        rt.update(|s, _| s.settings_open = true);
+        rt.frame(0.0);
+        let escape = || KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        };
+        rt.key(escape());
+        rt.frame(0.0);
+        assert!(!rt.state.settings_open);
+        assert!(rt.state.find.open);
+        rt.key(escape());
+        rt.frame(0.0);
         assert!(!rt.state.find.open);
     }
 
@@ -266,7 +282,10 @@ mod tests {
             drag_regions: true,
         };
         let inset = chrome.titlebar_inset();
-        assert!(inset >= 70.0, "expected macOS traffic-light inset, got {inset}");
+        assert!(
+            inset >= 70.0,
+            "expected macOS traffic-light inset, got {inset}"
+        );
 
         let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
         rt.frame(0.0);
@@ -318,9 +337,8 @@ mod tests {
         let (tip_text, _) = rt
             .help_tooltip()
             .expect("hovering edited time should show full date tooltip");
-        let expected_full = crate::model::format_edited_full(rune::time::LocalTime::at(
-            (fixed_secs as i64) * 1000,
-        ));
+        let expected_full =
+            crate::model::format_edited_full(rune::time::LocalTime::at((fixed_secs as i64) * 1000));
         assert_eq!(tip_text, expected_full);
     }
 
@@ -401,7 +419,12 @@ mod tests {
         rt.frame(0.032);
         rt.pointer_move(x3 + 40.0, y1);
         rt.frame(0.048);
-        assert!(rt.state.tab_drag.as_ref().is_some_and(|d| d.active && d.to == 2));
+        assert!(
+            rt.state
+                .tab_drag
+                .as_ref()
+                .is_some_and(|d| d.active && d.to == 2)
+        );
         rt.pointer_up(x3 + 40.0, y1);
         rt.frame(0.064);
 
@@ -437,6 +460,30 @@ mod tests {
         rt.pointer_up(close_x, close_y);
         rt.frame(2.032);
         assert_eq!(ids(&rt), vec![1, 2]);
+    }
+
+    #[test]
+    fn debounced_autosave_writes_the_session_file() {
+        let dir = session::tests::temp_dir("autosave");
+        let path = dir.join("session.json");
+        // `App::headless_runtime` runs `AppSpec::poll`, which drives the debounce.
+        let mut rt = App::new(app_spec())
+            .with_state(LettersState::new(None, Some(path.clone()), None))
+            .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        rt.update(|s, tx| {
+            s.active_tab_mut().edit.replace_text("kept across launches");
+            s.on_editor_changed(tx);
+        });
+        rt.frame(0.1);
+        assert!(!path.exists(), "autosave waits for the debounce");
+        rt.frame(1.0);
+
+        let saved = session::load_session_from(&path).expect("session written");
+        assert_eq!(saved.tabs[0].content, "kept across launches");
+        assert!(!rt.state.session_dirty);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -69,7 +69,7 @@ impl From<PersistedPlacement> for WindowPlacement {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionData {
     pub tabs: Vec<PersistedTab>,
@@ -77,17 +77,6 @@ pub struct SessionData {
     pub settings: Settings,
     #[serde(default)]
     pub window_placement: Option<PersistedPlacement>,
-}
-
-impl Default for SessionData {
-    fn default() -> Self {
-        Self {
-            tabs: Vec::new(),
-            active_tab: 0,
-            settings: Settings::default(),
-            window_placement: None,
-        }
-    }
 }
 
 impl SessionData {
@@ -136,11 +125,9 @@ impl SessionData {
             .into_iter()
             .enumerate()
             .map(|(i, pt)| {
-                let last_edited = pt.last_edited.or_else(|| {
-                    pt.file_path
-                        .as_deref()
-                        .and_then(file_modified_secs)
-                });
+                let last_edited = pt
+                    .last_edited
+                    .or_else(|| pt.file_path.as_deref().and_then(file_modified_secs));
                 let mut tab = Tab::from_content(
                     (i as u64) + 1,
                     pt.title,
@@ -151,13 +138,12 @@ impl SessionData {
                 );
                 // If this tab is linked to a disk file and was marked dirty, load the disk
                 // snapshot if readable so undoing back to disk contents clears the dirty dot.
-                if tab.dirty {
-                    if let Some(path) = &tab.file_path {
-                        if let Ok(disk_text) = fs::read_to_string(path) {
-                            tab.disk_snapshot = Some(disk_text);
-                            tab.sync_dirty_after_edit();
-                        }
-                    }
+                if tab.dirty
+                    && let Some(path) = &tab.file_path
+                    && let Ok(disk_text) = fs::read_to_string(path)
+                {
+                    tab.disk_snapshot = Some(disk_text);
+                    tab.sync_dirty_after_edit();
                 }
                 tab
             })
@@ -171,6 +157,7 @@ impl SessionData {
 /// - macOS: `~/Library/Application Support/Letters/session.json`
 /// - Windows: `%APPDATA%\Letters\session.json`
 /// - Linux: `$XDG_CONFIG_HOME/letters/session.json` (fallback `~/.config/letters/session.json`)
+///
 /// Honors `RUNE_DIRS_ROOT` automatically for isolated test runs.
 pub fn default_session_path() -> Option<PathBuf> {
     let dirs = rune::dirs::AppDirs::new(APP_DIR_NAME)?;
@@ -199,6 +186,21 @@ pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String>
     })
 }
 
+/// A file's text and modification time (Unix seconds), as read on Open or written on Save.
+pub type DiskText = Result<(String, Option<i64>), String>;
+
+/// Reads every regular file in `paths` for Open; other paths (folders, missing) are skipped.
+pub fn read_files_for_open(paths: Vec<PathBuf>) -> Vec<(PathBuf, DiskText)> {
+    paths
+        .into_iter()
+        .filter(|p| p.is_file())
+        .map(|p| {
+            let opened = read_disk_file(&p).map(|content| (content, file_modified_secs(&p)));
+            (p, opened)
+        })
+        .collect()
+}
+
 /// Reads a disk file's modification timestamp as Unix seconds, if available.
 pub fn file_modified_secs(path: &Path) -> Option<i64> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
@@ -212,23 +214,22 @@ pub fn read_disk_file(path: &Path) -> Result<String, String> {
 
 /// Explicit disk file write (invoked only on Save / Save As).
 pub fn write_disk_file(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create parent folder: {e}"))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent folder: {e}"))?;
     }
     fs::write(path, content.as_bytes())
         .map_err(|e| format!("Failed to save {}: {e}", path.display()))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::{FontPreset, ThemePref};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_dir(tag: &str) -> PathBuf {
+    pub(crate) fn temp_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -340,13 +341,22 @@ mod tests {
         // Explicit Save writes to disk and clears dirty.
         write_disk_file(&disk_file, &tab.edit.text).unwrap();
         let saved_mtime = file_modified_secs(&disk_file);
-        tab.mark_saved_to(disk_file.clone(), saved_mtime);
+        tab.mark_saved_to(disk_file.clone(), tab.edit.text.clone(), saved_mtime);
         assert!(!tab.dirty);
         assert_eq!(tab.last_edited, saved_mtime);
         assert_eq!(
             fs::read_to_string(&disk_file).unwrap(),
             "unsaved edits in memory"
         );
+
+        // A background save that lands after further typing leaves the tab dirty.
+        tab.edit.replace_text("typed while saving");
+        tab.mark_saved_to(
+            disk_file.clone(),
+            "unsaved edits in memory".into(),
+            saved_mtime,
+        );
+        assert!(tab.dirty);
 
         let _ = fs::remove_dir_all(&dir);
     }

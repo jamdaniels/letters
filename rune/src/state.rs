@@ -1,11 +1,13 @@
 //! Application state, user actions, keyboard shortcuts, debounced session auto-save, and disk I/O.
 
-use std::path::PathBuf;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use rune::tok::motion;
 use rune::{
-    AppHandle, Chord, Drag, FileDialogOptions, Key, KeyEvent, Phase, TextEdit, Tx, WakeKey,
+    AppHandle, Chord, Drag, FileDialogOptions, KeyEvent, Phase, TextEdit, Tx, WakeKey,
     WindowPlacement,
 };
 
@@ -14,14 +16,16 @@ use crate::model::{
     Settings, Tab, ThemePref,
 };
 use crate::session::{
-    SessionData, default_session_path, file_modified_secs, load_session_from, read_disk_file,
-    save_session_to, write_disk_file,
+    DiskText, SessionData, file_modified_secs, read_files_for_open, save_session_to,
+    write_disk_file,
 };
 
 pub const AUTOSAVE_WAKE: WakeKey = WakeKey::new(1);
 pub const NOTICE_WAKE: WakeKey = WakeKey::new(2);
 const AUTOSAVE_DEBOUNCE_SECS: f64 = 0.45;
 const NOTICE_DURATION_SECS: f64 = 3.5;
+/// Longest close or quit waits for queued disk writes.
+const QUIT_DISK_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub const TAB_GAP: f32 = 4.0;
 const TAB_DRAG_SLOP: f32 = 4.0;
@@ -88,10 +92,7 @@ impl TabDragState {
             self.active = true;
         }
 
-        let start_left: f32 = self.widths[..self.from]
-            .iter()
-            .map(|&w| w + TAB_GAP)
-            .sum();
+        let start_left: f32 = self.widths[..self.from].iter().map(|&w| w + TAB_GAP).sum();
         let dragged_w = self.widths[self.from];
         let total_w: f32 = self.widths.iter().sum::<f32>()
             + TAB_GAP * (self.widths.len().saturating_sub(1) as f32);
@@ -130,29 +131,63 @@ pub struct LettersState {
     pub renaming: Option<RenameState>,
     pub tab_drag: Option<TabDragState>,
     pub swallow_tab_click_id: Option<u64>,
+    /// Where the session autosaves; `None` (tests, headless runs) never persists.
     pub session_path: Option<PathBuf>,
+    /// The session changed since the last snapshot was taken for writing.
     pub session_dirty: bool,
     pub autosave_due: Option<f64>,
+    /// An autosave write is still on the disk queue.
+    pub autosave_in_flight: bool,
     pub notice: Option<(String, bool, f64)>,
     pub needs_initial_sync: bool,
     pub drop_hover: bool,
     pub window_placement: Option<WindowPlacement>,
     pub app_handle: Option<AppHandle<LettersState>>,
-    /// Keeps headless scenes isolated from writing to the user's real session file.
-    pub persist_enabled: bool,
+    /// Background disk work; `None` in tests, where it runs inline.
+    pub disk: Option<Disk>,
+}
+
+type DiskJob = Box<dyn FnOnce() + Send>;
+
+/// Disk reads and writes, run off the UI thread one at a time in the order they were queued
+/// (`rune::task::queue`); results come back to the UI thread through the app handle.
+pub struct Disk {
+    queue: rune::task::Queue<DiskJob>,
+    handle: AppHandle<LettersState>,
+}
+
+impl Disk {
+    fn new(handle: AppHandle<LettersState>) -> Self {
+        let queue = rune::task::queue("letters disk", |job: DiskJob| {
+            job();
+            ControlFlow::Continue(())
+        });
+        Self { queue, handle }
+    }
+
+    fn send(&self, job: impl FnOnce() + Send + 'static) -> bool {
+        self.queue.send(Box::new(job)).is_ok()
+    }
+
+    /// Blocks until everything queued so far has run, or `timeout` passes.
+    fn drain(&self, timeout: Duration) {
+        let (done, finished) = channel();
+        if self.send(move || {
+            let _ = done.send(());
+        }) {
+            let _ = finished.recv_timeout(timeout);
+        }
+    }
 }
 
 impl LettersState {
-    pub fn load_or_default(
+    /// Builds the state from a session already read at launch. Persists only with a `session_path`.
+    pub fn new(
         app_handle: Option<AppHandle<LettersState>>,
         session_path: Option<PathBuf>,
-        persist_enabled: bool,
+        loaded: Option<SessionData>,
     ) -> Self {
-        let loaded = if persist_enabled {
-            session_path.as_deref().and_then(load_session_from)
-        } else {
-            None
-        };
+        let disk = app_handle.clone().map(Disk::new);
         let window_placement = loaded
             .as_ref()
             .and_then(|d| d.window_placement)
@@ -178,23 +213,41 @@ impl LettersState {
             session_path,
             session_dirty: false,
             autosave_due: None,
+            autosave_in_flight: false,
             notice: None,
             needs_initial_sync: true,
             drop_hover: false,
             window_placement,
             app_handle,
-            persist_enabled,
+            disk,
         }
     }
 
     pub fn default_ephemeral() -> Self {
-        Self::load_or_default(None, None, false)
+        Self::new(None, None, None)
     }
 
-    pub fn from_os_session(app_handle: Option<AppHandle<LettersState>>) -> Self {
-        let persist = !rune::is_headless();
-        let path = if persist { default_session_path() } else { None };
-        Self::load_or_default(app_handle, path, persist)
+    /// Runs `work` on the disk queue and hands its result to `done` on the UI thread; `done`
+    /// returns whether it changed what the view shows. Without a queue (tests), both run inline.
+    fn run_io<T: Send + 'static>(
+        &mut self,
+        tx: &mut Tx,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut LettersState, T, &mut Tx) -> bool + Send + 'static,
+    ) {
+        let Some(disk) = &self.disk else {
+            let out = work();
+            done(self, out, tx);
+            return;
+        };
+        let handle = disk.handle.clone();
+        let queued = disk.send(move || {
+            let out = work();
+            handle.update_if(move |s: &mut LettersState, tx: &mut Tx| done(s, out, tx));
+        });
+        if !queued {
+            self.set_notice("Disk access stopped", true, tx);
+        }
     }
 
     pub fn active_tab(&self) -> &Tab {
@@ -248,31 +301,86 @@ impl LettersState {
     }
 
     pub fn schedule_autosave(&mut self, tx: &mut Tx) {
-        if !self.persist_enabled {
+        if self.session_path.is_none() {
             return;
         }
         self.session_dirty = true;
-        self.autosave_due = Some(tx.clock() + AUTOSAVE_DEBOUNCE_SECS);
-        tx.wake_after_key(AUTOSAVE_WAKE, Duration::from_millis(450));
+        self.arm_autosave(tx);
     }
 
-    pub fn flush_session_now(&mut self) {
-        if !self.persist_enabled || !self.session_dirty {
-            return;
+    fn arm_autosave(&mut self, tx: &mut Tx) {
+        self.autosave_due = Some(tx.clock() + AUTOSAVE_DEBOUNCE_SECS);
+        tx.wake_after_key(
+            AUTOSAVE_WAKE,
+            Duration::from_secs_f64(AUTOSAVE_DEBOUNCE_SECS),
+        );
+    }
+
+    /// Takes the session to write, if it changed since the last snapshot.
+    fn session_snapshot(&mut self) -> Option<(PathBuf, SessionData)> {
+        if !self.session_dirty {
+            return None;
         }
-        let Some(path) = &self.session_path else {
-            return;
-        };
+        let path = self.session_path.clone()?;
+        self.session_dirty = false;
         let data = SessionData::from_state(
             &self.tabs,
             self.active,
             &self.settings,
             self.window_placement,
         );
-        if save_session_to(path, &data).is_ok() {
-            self.session_dirty = false;
-            self.autosave_due = None;
+        Some((path, data))
+    }
+
+    /// Window close and quit: queues any unsaved session change behind pending disk work (file
+    /// saves, autosaves) and waits for all of it, since the process may exit right after.
+    pub fn flush_session_now(&mut self) {
+        self.autosave_due = None;
+        let snapshot = self.session_snapshot();
+        match &self.disk {
+            Some(disk) => {
+                if let Some((path, data)) = snapshot {
+                    disk.send(move || {
+                        let _ = save_session_to(&path, &data);
+                    });
+                }
+                disk.drain(QUIT_DISK_TIMEOUT);
+            }
+            None => {
+                if let Some((path, data)) = snapshot
+                    && save_session_to(&path, &data).is_err()
+                {
+                    self.session_dirty = true;
+                }
+            }
         }
+    }
+
+    /// Debounced autosave: snapshots on the UI thread, writes on the disk queue. While a write is
+    /// still running, waits another debounce instead of queueing a second copy of every tab.
+    fn autosave(&mut self, tx: &mut Tx) {
+        if self.autosave_in_flight {
+            self.arm_autosave(tx);
+            return;
+        }
+        self.autosave_due = None;
+        let Some((path, data)) = self.session_snapshot() else {
+            return;
+        };
+        self.autosave_in_flight = true;
+        self.run_io(
+            tx,
+            move || save_session_to(&path, &data),
+            |s, result, tx| {
+                s.autosave_in_flight = false;
+                let Err(err) = result else {
+                    return false;
+                };
+                s.session_dirty = true;
+                s.set_notice(format!("Autosave failed: {err}"), true, tx);
+                true
+            },
+        );
     }
 
     pub fn set_notice(&mut self, message: impl Into<String>, is_error: bool, tx: &mut Tx) {
@@ -302,10 +410,10 @@ impl LettersState {
             return;
         }
         self.tab_drag = None;
-        if let Some(renaming) = &self.renaming {
-            if self.tabs[index].id == renaming.tab_id {
-                self.renaming = None;
-            }
+        if let Some(renaming) = &self.renaming
+            && self.tabs[index].id == renaming.tab_id
+        {
+            self.renaming = None;
         }
         if self.tabs.len() <= 1 {
             // Closing the last tab resets to a fresh empty Untitled tab so the window stays usable.
@@ -338,10 +446,10 @@ impl LettersState {
         }
         self.tab_drag = None;
         let kept = self.tabs.remove(keep_index);
-        if let Some(renaming) = &self.renaming {
-            if renaming.tab_id != kept.id {
-                self.renaming = None;
-            }
+        if let Some(renaming) = &self.renaming
+            && renaming.tab_id != kept.id
+        {
+            self.renaming = None;
         }
         self.tabs.clear();
         self.tabs.push(kept);
@@ -420,19 +528,20 @@ impl LettersState {
                     widths: vec![d.w.max(48.0); count],
                 });
                 tx.read_layout("tab-strip-inner", move |s: &mut LettersState, rect, _| {
-                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
-                        if drag.tab_id == tab_id {
-                            drag.start_strip_x = Some(rect[0]);
-                            drag.cur_strip_x = Some(rect[0]);
-                        }
+                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect)
+                        && drag.tab_id == tab_id
+                    {
+                        drag.start_strip_x = Some(rect[0]);
+                        drag.cur_strip_x = Some(rect[0]);
                     }
                 });
                 for (i, id) in tab_ids.into_iter().enumerate() {
                     tx.read_layout(format!("tab-{id}"), move |s: &mut LettersState, rect, _| {
-                        if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
-                            if drag.tab_id == tab_id && i < drag.widths.len() {
-                                drag.widths[i] = rect[2];
-                            }
+                        if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect)
+                            && drag.tab_id == tab_id
+                            && i < drag.widths.len()
+                        {
+                            drag.widths[i] = rect[2];
                         }
                     });
                 }
@@ -458,15 +567,15 @@ impl LettersState {
                     }
                 }
                 tx.read_layout("tab-strip-inner", move |s: &mut LettersState, rect, _| {
-                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect) {
-                        if drag.tab_id == tab_id {
-                            if drag.start_strip_x.is_none() {
-                                drag.start_strip_x = Some(rect[0]);
-                            }
-                            if drag.cur_strip_x != Some(rect[0]) {
-                                drag.cur_strip_x = Some(rect[0]);
-                                drag.recompute();
-                            }
+                    if let (Some(drag), Some(rect)) = (s.tab_drag.as_mut(), rect)
+                        && drag.tab_id == tab_id
+                    {
+                        if drag.start_strip_x.is_none() {
+                            drag.start_strip_x = Some(rect[0]);
+                        }
+                        if drag.cur_strip_x != Some(rect[0]) {
+                            drag.cur_strip_x = Some(rect[0]);
+                            drag.recompute();
                         }
                     }
                 });
@@ -610,7 +719,11 @@ impl LettersState {
 
     pub fn on_find_query_changed(&mut self, tx: &mut Tx) {
         let text = self.active_tab().edit.text.clone();
-        let caret = self.active_tab().edit.anchor.min(self.active_tab().edit.focus);
+        let caret = self
+            .active_tab()
+            .edit
+            .anchor
+            .min(self.active_tab().edit.focus);
         self.find.recompute(&text, Some(caret));
         if let Some(range) = self.find.active_range() {
             self.apply_find_selection(range, tx);
@@ -650,6 +763,11 @@ impl LettersState {
 
     pub fn toggle_settings(&mut self) {
         self.settings_open = !self.settings_open;
+    }
+
+    pub fn close_settings(&mut self, tx: &mut Tx) {
+        self.settings_open = false;
+        self.focus_active_editor(tx);
     }
 
     pub fn set_theme(&mut self, pref: ThemePref, tx: &mut Tx) {
@@ -737,32 +855,51 @@ impl LettersState {
         });
     }
 
-    pub fn open_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        for path in paths {
-            if path.is_file() {
-                self.open_path(path.clone(), tx);
-            }
-        }
+    fn tab_index_for_path(&self, path: &Path) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.file_path.as_deref() == Some(path))
     }
 
-    pub fn open_path(&mut self, path: PathBuf, tx: &mut Tx) {
-        // If already open in a tab, switch to it instead of duplicating.
-        if let Some(idx) = self
-            .tabs
-            .iter()
-            .position(|t| t.file_path.as_ref() == Some(&path))
-        {
+    /// Opens `paths` in tabs. Files already open are switched to; the rest are read on the disk
+    /// thread and open once read.
+    pub fn open_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        let mut to_read: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            if let Some(idx) = self.tab_index_for_path(path) {
+                self.select_tab(idx, tx);
+            } else if !to_read.contains(path) {
+                to_read.push(path.clone());
+            }
+        }
+        if to_read.is_empty() {
+            return;
+        }
+        self.run_io(
+            tx,
+            move || read_files_for_open(to_read),
+            |s, opened, tx| {
+                for (path, file) in opened {
+                    s.finish_open(path, file, tx);
+                }
+                true
+            },
+        );
+    }
+
+    fn finish_open(&mut self, path: PathBuf, file: DiskText, tx: &mut Tx) {
+        // Opened again while it was being read: switch to it instead of duplicating.
+        if let Some(idx) = self.tab_index_for_path(&path) {
             self.select_tab(idx, tx);
             return;
         }
-        let content = match read_disk_file(&path) {
-            Ok(c) => c,
+        let (content, last_edited) = match file {
+            Ok(opened) => opened,
             Err(err) => {
                 self.set_notice(err, true, tx);
                 return;
             }
         };
-        let last_edited = file_modified_secs(&path);
         let title = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -796,20 +933,10 @@ impl LettersState {
     }
 
     pub fn save_active(&mut self, tx: &mut Tx) {
-        if let Some(path) = self.active_tab().file_path.clone() {
-            let content = self.active_tab().edit.text.clone();
-            match write_disk_file(&path, &content) {
-                Ok(()) => {
-                    let saved_at =
-                        file_modified_secs(&path).or_else(|| Some(tx.unix_ms().div_euclid(1000)));
-                    self.active_tab_mut().mark_saved_to(path, saved_at);
-                    self.sync_window_title(tx);
-                    self.schedule_autosave(tx);
-                }
-                Err(err) => self.set_notice(err, true, tx),
-            }
-        } else {
-            self.save_active_as(tx);
+        let tab = self.active_tab();
+        match tab.file_path.clone() {
+            Some(path) => self.write_tab(tab.id, path, tx),
+            None => self.save_active_as(tx),
         }
     }
 
@@ -832,27 +959,47 @@ impl LettersState {
             opts.directory = Some(dir);
         }
         tx.save_file(opts, move |s: &mut LettersState, result, tx| match result {
-            Ok(Some(path)) => s.commit_save_as(tab_id, path, tx),
+            Ok(Some(path)) => s.write_tab(tab_id, path, tx),
             Ok(None) => {}
             Err(err) => s.set_notice(format!("Save failed: {err}"), true, tx),
         });
     }
 
-    fn commit_save_as(&mut self, tab_id: u64, path: PathBuf, tx: &mut Tx) {
-        let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) else {
+    /// Writes tab `tab_id`'s current text to `path` on the disk thread.
+    fn write_tab(&mut self, tab_id: u64, path: PathBuf, tx: &mut Tx) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
             return;
         };
-        let content = self.tabs[pos].edit.text.clone();
-        match write_disk_file(&path, &content) {
-            Ok(()) => {
-                let saved_at =
-                    file_modified_secs(&path).or_else(|| Some(tx.unix_ms().div_euclid(1000)));
-                self.tabs[pos].mark_saved_to(path, saved_at);
-                self.sync_window_title(tx);
-                self.schedule_autosave(tx);
+        let content = tab.edit.text.clone();
+        self.run_io(
+            tx,
+            move || {
+                let written =
+                    write_disk_file(&path, &content).map(|()| (content, file_modified_secs(&path)));
+                (path, written)
+            },
+            move |s, (path, written), tx| {
+                s.finish_save(tab_id, path, written, tx);
+                true
+            },
+        );
+    }
+
+    fn finish_save(&mut self, tab_id: u64, path: PathBuf, result: DiskText, tx: &mut Tx) {
+        let (written, modified) = match result {
+            Ok(saved) => saved,
+            Err(err) => {
+                self.set_notice(err, true, tx);
+                return;
             }
-            Err(err) => self.set_notice(err, true, tx),
-        }
+        };
+        let saved_at = modified.or_else(|| Some(tx.unix_ms().div_euclid(1000)));
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        tab.mark_saved_to(path, written, saved_at);
+        self.sync_window_title(tx);
+        self.schedule_autosave(tx);
     }
 
     // --- Edit menu dispatch (works across Windows/Linux; macOS uses standard_menus) ---
@@ -863,7 +1010,7 @@ impl LettersState {
             self.focus_active_editor(tx);
         }
         tx.send_key(KeyEvent {
-            key: Key::Command(ch),
+            key: rune::Key::Command(ch),
             mods: rune::Mods {
                 cmd: true,
                 shift,
@@ -886,41 +1033,28 @@ impl LettersState {
         }
         if let Some(due) = self.autosave_due {
             if now >= due {
-                self.flush_session_now();
+                self.autosave(tx);
             } else {
-                tx.wake_after_key(AUTOSAVE_WAKE, Duration::from_secs_f64((due - now).max(0.01)));
+                tx.wake_after_key(
+                    AUTOSAVE_WAKE,
+                    Duration::from_secs_f64((due - now).max(0.01)),
+                );
             }
         }
-        if let Some((_, _, due)) = self.notice {
-            if now >= due {
-                self.notice = None;
-                changed = true;
-            }
+        if let Some((_, _, due)) = self.notice
+            && now >= due
+        {
+            self.notice = None;
+            changed = true;
         }
         changed
     }
 
     // --- Window-wide key capture ---
 
+    /// Window-wide shortcuts. Escape is not handled here: the rename field, the settings popover
+    /// (`El::on_escape`) and the find bar (`El::on_escape`) each close themselves.
     pub fn handle_key_capture(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        // Escape priority: cancel rename -> close settings -> close find.
-        if ev.key == Key::Escape && ev.mods.is_empty() {
-            if self.renaming.is_some() {
-                self.cancel_rename(tx);
-                return true;
-            }
-            if self.settings_open {
-                self.settings_open = false;
-                self.focus_active_editor(tx);
-                return true;
-            }
-            if self.find.open {
-                self.close_find(tx);
-                return true;
-            }
-            return false;
-        }
-
         // Cross-platform primary shortcuts (`mod` = Cmd on macOS, Ctrl on Windows/Linux).
         let is = |spec: &str| {
             Chord::parse(spec)

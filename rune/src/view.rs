@@ -8,8 +8,10 @@ use rune::{
     TextHighlight, TextStyle, Transition, Tx, col, edit_access, edit_access_opt, el, icon, row,
     text, text_input,
 };
+use rune_kit::headless::{Segmented, SegmentedItem};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
+use crate::menus::shortcut;
 use crate::model::{
     DEFAULT_FONT_SIZE, FontPreset, MAX_FONT_SIZE, MIN_FONT_SIZE, ThemePref,
     format_edited_indicator, format_word_count, next_local_midnight_unix_ms,
@@ -19,6 +21,15 @@ use crate::theme::{
     ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_MINUS, ICON_PLUS, ICON_SEARCH,
     ICON_SETTINGS, Palette,
 };
+
+/// Spring for tabs and the "+" button when tabs are added, closed or moved.
+const TAB_MOTION: Spring = Spring::new(0.18, 0.0);
+
+/// One combined keycap for a shortcut's tooltip, as its menu item shows it (`⌘T` / `Ctrl+T`).
+fn keys(spec: &str) -> [String; 1] {
+    let sep = if cfg!(target_os = "macos") { " " } else { "+" };
+    [shortcut(spec).menu_keycaps().join(sep)]
+}
 
 fn ui_font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
@@ -95,32 +106,19 @@ pub fn view(s: &LettersState, cx: &mut Cx<LettersState>) -> El {
     root = root.child(editor_pane(s, p)).child(status_bar(s, cx, p));
 
     if s.settings_open {
-        root = root
-            .child(settings_scrim())
-            .child(settings_popover(s, p));
+        root = root.child(settings_scrim()).child(settings_popover(s, p));
     }
 
     root
 }
 
-fn tab_bar(
-    s: &LettersState,
-    insets: rune::ChromeInsets,
-    titlebar_inset: f32,
-    p: Palette,
-) -> El {
-    let mut strip = row()
-        .key("tab-strip-inner")
-        .center_y()
-        .gap(TAB_GAP);
+fn tab_bar(s: &LettersState, insets: rune::ChromeInsets, titlebar_inset: f32, p: Palette) -> El {
+    let mut strip = row().key("tab-strip-inner").center_y().gap(TAB_GAP);
 
     for (idx, tab) in s.tabs.iter().enumerate() {
         let is_active = idx == s.active;
         let tab_id = tab.id;
-        let is_renaming = s
-            .renaming
-            .as_ref()
-            .is_some_and(|r| r.tab_id == tab_id);
+        let is_renaming = s.renaming.as_ref().is_some_and(|r| r.tab_id == tab_id);
 
         if is_renaming {
             let rename = s.renaming.as_ref().unwrap();
@@ -194,7 +192,7 @@ fn tab_bar(
                 p.tab_hover
             })
             .press(p.tab_press)
-            .motion(motion::SNAPPY)
+            .motion(TAB_MOTION)
             .offset(shift_x, 0.0)
             .offset_motion(if is_dragging_this {
                 Anim::INSTANT
@@ -213,44 +211,58 @@ fn tab_bar(
             })
             .on_double_press(move |s: &mut LettersState, tx: &mut Tx| s.start_rename(tab_id, tx))
             .on_middle_press(move |s: &mut LettersState, tx: &mut Tx| s.close_tab(idx, tx))
-            .on_secondary_press(move |_s: &mut LettersState, press: PointerPress, tx: &mut Tx| {
-                let mut menu = PopupMenu::new()
-                    .item(PopupItem::new("rename", "Rename"))
-                    .item(PopupItem::new("save", "Save").enabled(tab_dirty || tab_path.is_none()));
-                if tab_path.is_some() {
-                    menu = menu.item(PopupItem::new("reveal", "Reveal in Finder"));
-                }
-                menu = menu
-                    .separator()
-                    .item(PopupItem::new("close", "Close Tab"))
-                    .item(PopupItem::new("close-others", "Close Other Tabs").enabled(can_close_others));
-                let reveal_path = tab_path.clone();
-                tx.popup_menu(menu, press, move |s: &mut LettersState, picked, tx: &mut Tx| {
-                    match picked {
-                        Some("rename") => s.start_rename(tab_id, tx),
-                        Some("save") => {
-                            s.select_tab(idx, tx);
-                            s.save_active(tx);
-                        }
-                        Some("reveal") => {
-                            if let Some(path) = &reveal_path {
-                                if let Err(err) = tx.reveal_path(path) {
+            .on_secondary_press(
+                move |_s: &mut LettersState, press: PointerPress, tx: &mut Tx| {
+                    let mut menu = PopupMenu::new()
+                        .item(PopupItem::new("rename", "Rename"))
+                        .item(
+                            PopupItem::new("save", "Save").enabled(tab_dirty || tab_path.is_none()),
+                        );
+                    if tab_path.is_some() {
+                        menu = menu.item(PopupItem::new("reveal", "Reveal in Finder"));
+                    }
+                    menu = menu
+                        .separator()
+                        .item(PopupItem::new("close", "Close Tab"))
+                        .item(
+                            PopupItem::new("close-others", "Close Other Tabs")
+                                .enabled(can_close_others),
+                        );
+                    let reveal_path = tab_path.clone();
+                    tx.popup_menu(
+                        menu,
+                        press,
+                        move |s: &mut LettersState, picked, tx: &mut Tx| match picked {
+                            Some("rename") => s.start_rename(tab_id, tx),
+                            Some("save") => {
+                                s.select_tab(idx, tx);
+                                s.save_active(tx);
+                            }
+                            Some("reveal") => {
+                                if let Some(path) = &reveal_path
+                                    && let Err(err) = tx.reveal_path(path)
+                                {
                                     s.set_notice(format!("Reveal failed: {err}"), true, tx);
                                 }
                             }
-                        }
-                        Some("close") => s.close_tab(idx, tx),
-                        Some("close-others") => s.close_other_tabs(idx, tx),
-                        _ => {}
-                    }
-                });
-            });
+                            Some("close") => s.close_tab(idx, tx),
+                            Some("close-others") => s.close_other_tabs(idx, tx),
+                            _ => {}
+                        },
+                    );
+                },
+            );
 
         if is_dragging_this {
             tab_el = tab_el.paint_order(10).shadow(2.0, 8.0, p.shadow_sm);
         }
 
         let mut title_group = row().center_y().gap(6.0).pr(6.0);
+        if let Some(path) = &tab.file_path {
+            title_group = title_group
+                .help(path.display().to_string())
+                .help_side(Side::Bottom);
+        }
         if tab.dirty {
             title_group = title_group.child(
                 el().key(format!("tab-dirty-{tab_id}"))
@@ -276,19 +288,20 @@ fn tab_bar(
             .key(format!("tab-close-{tab_id}"))
             .role("button")
             .label(format!("Close {}", tab.title))
+            .help("Close Tab")
+            .help_keys(keys("mod+w"))
+            .help_side(Side::Bottom)
             .w(26.0)
             .h_full()
             .center()
-            .hover(p.button_hover)
-            .press(p.button_press)
+            .hover(p.tab_close_hover)
+            .press(p.tab_close_press)
             .on_press(move |s: &mut LettersState, tx: &mut Tx| s.close_tab(idx, tx))
-            .child(
-                icon(&ICON_CLOSE, 15.0).color(if is_active {
-                    p.text_secondary
-                } else {
-                    p.text_muted.alpha(0.75)
-                }),
-            );
+            .child(icon(&ICON_CLOSE, 15.0).color(if is_active {
+                p.text_secondary
+            } else {
+                p.text_muted.alpha(0.75)
+            }));
 
         tab_el = tab_el.child(close_btn);
         strip = strip.child(tab_el);
@@ -312,8 +325,12 @@ fn tab_bar(
         .key("tab-add")
         .role("button")
         .label("New tab")
+        .help("New Tab")
+        .help_keys(keys("mod+t"))
+        .help_side(Side::Bottom)
         .size(28.0, 28.0)
         .shrink_by(0.0)
+        .motion(TAB_MOTION)
         .ml(4.0)
         .radius(7.0)
         .center()
@@ -374,10 +391,6 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
                 s.step_find(!ev.mods.shift, tx);
                 return true;
             }
-            if ev.key == Key::Escape {
-                s.close_find(tx);
-                return true;
-            }
             false
         });
 
@@ -399,6 +412,9 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
         .key("find-prev")
         .role("button")
         .label("Previous match")
+        .help("Previous Match")
+        .help_keys(keys("mod+shift+g"))
+        .help_side(Side::Bottom)
         .keeps_text_selection()
         .size(26.0, 26.0)
         .radius(5.0)
@@ -420,6 +436,9 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
         .key("find-next")
         .role("button")
         .label("Next match")
+        .help("Next Match")
+        .help_keys(keys("mod+g"))
+        .help_side(Side::Bottom)
         .keeps_text_selection()
         .size(26.0, 26.0)
         .radius(5.0)
@@ -441,6 +460,9 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
         .key("find-close")
         .role("button")
         .label("Close find bar")
+        .help("Close")
+        .help_keys(keys("escape"))
+        .help_side(Side::Bottom)
         .size(26.0, 26.0)
         .radius(5.0)
         .center()
@@ -449,18 +471,17 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
         .on_press(|s: &mut LettersState, tx: &mut Tx| s.close_find(tx))
         .child(icon(&ICON_CLOSE, 15.0).color(p.text_secondary));
 
-    let mut bar = row()
-        .key("find-bar-row")
-        .w_full()
-        .h(38.0)
-        .px(14.0)
+    // Search field and match count on the left; the buttons pinned to the right edge.
+    let mut query = row()
+        .key("find-query")
+        .grow(1.0)
+        .min_w(0.0)
         .gap(8.0)
         .center_y()
-        .fill(p.surface_subtle)
         .child(search_box);
 
     if !status.is_empty() {
-        bar = bar.child(
+        query = query.child(
             text(status)
                 .key("find-count")
                 .font(mono_status_font(11.5))
@@ -477,7 +498,21 @@ fn find_bar(s: &LettersState, p: Palette) -> El {
         .key("find-bar")
         .role("search")
         .w_full()
-        .child(bar.child(prev_btn).child(next_btn).child(close_btn))
+        .on_escape(|s: &mut LettersState, tx: &mut Tx| s.close_find(tx))
+        .child(
+            row()
+                .key("find-bar-row")
+                .w_full()
+                .h(38.0)
+                .px(14.0)
+                .gap(8.0)
+                .center_y()
+                .fill(p.surface_subtle)
+                .child(query)
+                .child(prev_btn)
+                .child(next_btn)
+                .child(close_btn),
+        )
         .child(el().w_full().h(1.0).fill(p.hairline).a11y_hidden())
 }
 
@@ -631,7 +666,9 @@ fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette) -> El {
         .key("settings-trigger")
         .role("button")
         .label("Settings")
+        .help("Settings")
         .expanded(s.settings_open)
+        .focusable(true)
         .size(26.0, 26.0)
         .radius(6.0)
         .center()
@@ -667,10 +704,7 @@ fn settings_scrim() -> El {
         .anchored_backdrop("settings-trigger")
         .w_full()
         .h_full()
-        .on_background_press(|s: &mut LettersState, tx: &mut Tx| {
-            s.settings_open = false;
-            s.focus_active_editor(tx);
-        })
+        .on_background_press(|s: &mut LettersState, tx: &mut Tx| s.close_settings(tx))
         .a11y_hidden()
 }
 
@@ -682,45 +716,15 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
     };
 
     // --- Theme selector (Auto / Dark / Light) ---
-    let mut theme_row = row()
-        .key("theme-segments")
-        .w_full()
-        .h(30.0)
-        .padding(3.0)
-        .gap(2.0)
-        .radius(7.0)
-        .fill(p.segment_track);
-
-    for pref in ThemePref::ALL {
-        let selected = s.settings.theme == pref;
-        theme_row = theme_row.child(
-            el().key(format!("theme-{}", pref.label().to_lowercase()))
-                .role("button")
-                .label(format!("Theme {}", pref.label()))
-                .checked(selected)
-                .grow(1.0)
-                .h_full()
-                .radius(5.0)
-                .center()
-                .fill(if selected {
-                    p.segment_active
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if selected {
-                    p.segment_active
-                } else {
-                    p.button_hover
-                })
-                .on_press(move |s: &mut LettersState, tx: &mut Tx| s.set_theme(pref, tx))
-                .child(
-                    text(pref.label())
-                        .font(ui_font(12.0, if selected { 500.0 } else { 400.0 }))
-                        .color(if selected { p.text } else { p.text_secondary })
-                        .a11y_hidden(),
-                ),
-        );
-    }
+    let theme_row = segmented_picker(
+        "theme-segments",
+        "theme",
+        "Theme",
+        &ThemePref::ALL.map(ThemePref::label),
+        ThemePref::ALL.iter().position(|&t| t == s.settings.theme),
+        p,
+        |s, i, tx| s.set_theme(ThemePref::ALL[i], tx),
+    );
 
     // --- Font size stepper (12–28 pt) ---
     let size_pt = s.settings.font_size.round() as i32;
@@ -742,6 +746,9 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
                     el().key("font-size-dec")
                         .role("button")
                         .label("Decrease font size")
+                        .help("Smaller")
+                        .help_keys(keys("mod+-"))
+                        .focusable(true)
                         .size(26.0, 26.0)
                         .radius(6.0)
                         .center()
@@ -761,7 +768,10 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
                 .child(
                     el().key("font-size-value")
                         .role("button")
-                        .label("Reset font size to 15 pt")
+                        .label(format!("Reset font size to {DEFAULT_FONT_SIZE} pt"))
+                        .help(format!("Reset to {DEFAULT_FONT_SIZE} pt"))
+                        .help_keys(keys("mod+0"))
+                        .focusable(true)
                         .h(26.0)
                         .min_w(48.0)
                         .px(6.0)
@@ -783,6 +793,9 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
                     el().key("font-size-inc")
                         .role("button")
                         .label("Increase font size")
+                        .help("Bigger")
+                        .help_keys(keys("mod+="))
+                        .focusable(true)
                         .size(26.0, 26.0)
                         .radius(6.0)
                         .center()
@@ -803,45 +816,18 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
 
     // --- Font family presets (Sans / Mono / Serif) ---
     let has_custom = !s.settings.custom_font.trim().is_empty();
-    let mut font_row = row()
-        .key("font-preset-segments")
-        .w_full()
-        .h(30.0)
-        .padding(3.0)
-        .gap(2.0)
-        .radius(7.0)
-        .fill(p.segment_track);
-
-    for preset in FontPreset::ALL {
-        let selected = !has_custom && s.settings.font_preset == preset;
-        font_row = font_row.child(
-            el().key(format!("font-preset-{}", preset.label().to_lowercase()))
-                .role("button")
-                .label(format!("Font {}", preset.label()))
-                .checked(selected)
-                .grow(1.0)
-                .h_full()
-                .radius(5.0)
-                .center()
-                .fill(if selected {
-                    p.segment_active
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if selected {
-                    p.segment_active
-                } else {
-                    p.button_hover
-                })
-                .on_press(move |s: &mut LettersState, tx: &mut Tx| s.set_font_preset(preset, tx))
-                .child(
-                    text(preset.label())
-                        .font(ui_font(12.0, if selected { 500.0 } else { 400.0 }))
-                        .color(if selected { p.text } else { p.text_secondary })
-                        .a11y_hidden(),
-                ),
-        );
-    }
+    let font_row = segmented_picker(
+        "font-preset-segments",
+        "font-preset",
+        "Font family",
+        &FontPreset::ALL.map(FontPreset::label),
+        FontPreset::ALL
+            .iter()
+            .position(|&f| f == s.settings.font_preset)
+            .filter(|_| !has_custom),
+        p,
+        |s, i, tx| s.set_font_preset(FontPreset::ALL[i], tx),
+    );
 
     // --- Custom font family text input ---
     let custom_input = text_input(&s.custom_font_edit, ui_font(12.5, 400.0))
@@ -857,16 +843,7 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
         .on_input_change(|s: &mut LettersState, tx: &mut Tx| s.on_custom_font_changed(tx))
         .on_submit(|s: &mut LettersState, tx: &mut Tx| {
             s.on_custom_font_changed(tx);
-            s.settings_open = false;
-            s.focus_active_editor(tx);
-        })
-        .on_input_key(|s: &mut LettersState, ev: &KeyEvent, tx: &mut Tx| {
-            if ev.key == Key::Escape {
-                s.settings_open = false;
-                s.focus_active_editor(tx);
-                return true;
-            }
-            false
+            s.close_settings(tx);
         });
 
     let mut custom_box = row()
@@ -886,6 +863,8 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
             el().key("custom-font-clear")
                 .role("button")
                 .label("Clear custom font")
+                .help("Clear")
+                .focusable(true)
                 .size(18.0, 18.0)
                 .radius(4.0)
                 .center()
@@ -905,8 +884,9 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
         .child(
             el().key("spellcheck-toggle")
                 .role("switch")
-                .label("Toggle spellcheck")
+                .label("Spellcheck")
                 .checked(spell_on)
+                .focusable(true)
                 .size(36.0, 20.0)
                 .radius(10.0)
                 .fill(if spell_on { p.accent } else { p.segment_track })
@@ -936,9 +916,16 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
         .shadow(4.0, 16.0, p.shadow_lg)
         .shadow(1.0, 3.0, p.shadow_sm)
         .anchored("settings-trigger", Side::Top, Align::End, 8.0)
+        .on_escape(|s: &mut LettersState, tx: &mut Tx| s.close_settings(tx))
         .transition(Transition::opacity())
         .motion(motion::SNAPPY)
-        .child(col().w_full().gap(6.0).child(section_label("Theme")).child(theme_row))
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(section_label("Theme"))
+                .child(theme_row),
+        )
         .child(size_controls)
         .child(
             col()
@@ -955,4 +942,64 @@ fn settings_popover(s: &LettersState, p: Palette) -> El {
                 .child(custom_box),
         )
         .child(spell_row)
+}
+
+/// A settings picker drawn with the app palette: `rune_kit::headless::Segmented` supplies the
+/// radio-group roles, one Tab stop and arrow-key navigation. Item keys are `{item_prefix}-{id}`.
+fn segmented_picker(
+    key: &'static str,
+    item_prefix: &'static str,
+    label: &'static str,
+    labels: &[&'static str],
+    selected: Option<usize>,
+    p: Palette,
+    on_select: impl Fn(&mut LettersState, usize, &mut Tx) + 'static,
+) -> El {
+    Segmented::new(key)
+        .label(label)
+        .selected_opt(selected)
+        .items(
+            labels
+                .iter()
+                .map(|&l| SegmentedItem::new(l.to_lowercase(), l)),
+        )
+        .container(
+            row()
+                .key(key)
+                .w_full()
+                .h(30.0)
+                .padding(3.0)
+                .gap(2.0)
+                .radius(7.0)
+                .fill(p.segment_track),
+        )
+        .render_item(move |st| {
+            el().key(format!("{item_prefix}-{}", st.id))
+                .grow(1.0)
+                .h_full()
+                .radius(5.0)
+                .center()
+                .fill(if st.selected {
+                    p.segment_active
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover(if st.selected {
+                    p.segment_active
+                } else {
+                    p.button_hover
+                })
+                .child(
+                    text(st.label.to_owned())
+                        .font(ui_font(12.0, if st.selected { 500.0 } else { 400.0 }))
+                        .color(if st.selected {
+                            p.text
+                        } else {
+                            p.text_secondary
+                        })
+                        .a11y_hidden(),
+                )
+        })
+        .on_select_tx(move |s: &mut LettersState, i, _: &str, tx: &mut Tx| on_select(s, i, tx))
+        .build()
 }
