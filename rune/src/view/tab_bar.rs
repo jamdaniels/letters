@@ -243,15 +243,28 @@ pub(super) fn tab_bar(
                 );
             }
 
-            title_group = title_group.child(
-                text(tab.title.clone())
-                    .key(format!("tab-title-{tab_id}"))
-                    .font(ui_font(13.0, if is_active { 500.0 } else { 400.0 }))
-                    .color(if is_active { p.text } else { p.text_secondary })
-                    .max_w(180.0)
-                    .truncate()
-                    .a11y_hidden(),
-            );
+            // An invisible copy at the active weight sizes the slot, so the tab keeps
+            // the same width when its title switches between regular and medium.
+            let title_slot = el()
+                .child(
+                    text(tab.title.clone())
+                        .key(format!("tab-title-ghost-{tab_id}"))
+                        .font(ui_font(13.0, 500.0))
+                        .max_w(180.0)
+                        .truncate()
+                        .opacity(0.0)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(tab.title.clone())
+                        .key(format!("tab-title-{tab_id}"))
+                        .font(ui_font(13.0, if is_active { 500.0 } else { 400.0 }))
+                        .color(if is_active { p.text } else { p.text_secondary })
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            title_group = title_group.child(title_slot);
             tab_el = tab_el.child(title_group);
 
             let close_btn = el()
