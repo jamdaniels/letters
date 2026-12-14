@@ -684,4 +684,82 @@ mod tests {
             "expected error notice to expose Alert role in accessibility tree, got: {a11y}"
         );
     }
+
+    #[test]
+    fn copy_button_copies_complete_note_content_and_shows_transient_feedback() {
+        let mut state = LettersState::default_ephemeral();
+        seed_demo_tabs(&mut state);
+        let mut rt = App::new(app_spec())
+            .strict_keys(true)
+            .with_state(state)
+            .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
+        rt.verify_memos(MemoVerifyMode::STRICT);
+        rt.frame(0.0);
+
+        // Copy button sits immediately to the left of the settings trigger.
+        let (cx, cy) = rt.find("copy-content").expect("copy button");
+        let (sx, sy) = rt.find("settings-trigger").expect("settings trigger");
+        assert!(cx < sx && (cy - sy).abs() < 1.0);
+
+        // Clicking copy requests a clipboard write with the active tab's complete text.
+        let expected = rt.state.active_tab().edit.text.clone();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.0);
+        let write = rt.take_copy_request().expect("clipboard write requested");
+        assert_eq!(write.content().text(), expected);
+        assert!(rt.complete_copy(write.id().expect("callback id"), Ok(())));
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.copy_feedback.map(|(id, _)| id),
+            Some(rt.state.active_tab().id)
+        );
+        assert!(rt.state.notice.is_none());
+
+        // Feedback expires cleanly after the brief confirmation window.
+        rt.frame(2.0);
+        assert!(rt.state.copy_feedback.is_none());
+
+        // Editing clears active feedback immediately.
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.0);
+        let write = rt.take_copy_request().expect("second copy");
+        assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+        rt.frame(0.05);
+        assert!(rt.state.copy_feedback.is_some());
+        rt.update(|s, tx| {
+            s.active_tab_mut().edit.replace_text("Updated note");
+            s.on_editor_changed(tx);
+        });
+        rt.frame(0.05);
+        assert!(rt.state.copy_feedback.is_none());
+
+        // Clipboard write failures surface an error notice.
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.0);
+        let write = rt.take_copy_request().expect("failing copy");
+        assert!(rt.complete_copy(
+            write.id().unwrap(),
+            Err(rune::CopyError::Failed("unavailable".into())),
+        ));
+        rt.frame(0.05);
+        assert!(
+            rt.state
+                .notice
+                .as_ref()
+                .is_some_and(|(msg, is_err, _)| *is_err && msg.contains("Copy failed"))
+        );
+
+        // Empty note disables copy and does not overwrite the clipboard.
+        rt.update(|s, tx| s.new_tab(tx));
+        rt.frame(0.05);
+        assert!(rt.state.active_tab().edit.text.is_empty());
+        let (cx, cy) = rt.find("copy-content").expect("disabled copy button");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.0);
+        assert!(rt.take_copy_request().is_none());
+    }
 }

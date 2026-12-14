@@ -1,11 +1,11 @@
-//! Bottom monospace status bar: word count, last-edited timestamp, notices, and settings button.
+//! Bottom monospace status bar: word count, last-edited timestamp, notices, copy and settings buttons.
 
 use rune::tok::motion;
-use rune::{Color, Cx, El, LiveRegion, el, icon, row, text};
+use rune::{Color, Cx, El, LiveRegion, Tx, el, icon, row, text};
 
 use crate::model::{format_edited_indicator, format_word_count, next_local_midnight_unix_ms};
 use crate::state::LettersState;
-use crate::theme::{ICON_SETTINGS, Palette};
+use crate::theme::{ICON_CHECK, ICON_COPY, ICON_SETTINGS, Palette};
 
 use super::{mono_status_font, ui_font};
 
@@ -80,6 +80,42 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
         );
     }
 
+    let has_content = !tab.edit.text.is_empty();
+    let copied = s.copy_feedback.is_some_and(|(id, _)| id == tab.id);
+
+    let mut copy_btn = el()
+        .key("copy-content")
+        .role("button")
+        .label(if copied { "Copied" } else { "Copy all" })
+        .help(if copied { "Copied" } else { "Copy all" })
+        .keeps_text_selection()
+        .size(26.0, 26.0)
+        .radius(6.0)
+        .center()
+        .child(
+            icon(
+                if copied { &ICON_CHECK } else { &ICON_COPY },
+                if copied { 15.0 } else { 14.5 },
+            )
+            .color(if copied {
+                p.text
+            } else if has_content {
+                p.text_muted
+            } else {
+                p.text_muted.alpha(0.4)
+            }),
+        );
+
+    if has_content {
+        copy_btn = copy_btn
+            .focusable(true)
+            .hover(p.button_hover)
+            .press(p.button_press)
+            .on_press(|s: &mut LettersState, tx: &mut Tx| s.copy_active_content(tx));
+    } else {
+        copy_btn = copy_btn.disabled(true);
+    }
+
     let cog_btn = el()
         .key("settings-trigger")
         .role("button")
@@ -104,6 +140,13 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
             p.text_muted
         }));
 
+    let actions = row()
+        .key("status-actions")
+        .center_y()
+        .gap(2.0)
+        .child(copy_btn)
+        .child(cog_btn);
+
     row()
         .key("status-bar")
         .w_full()
@@ -114,5 +157,5 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
         .center_y()
         .justify_between()
         .child(left)
-        .child(cog_btn)
+        .child(actions)
 }

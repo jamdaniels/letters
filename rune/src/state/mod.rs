@@ -11,7 +11,10 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use rune::{AppHandle, Latest, Live, LiveRegion, Selector, TextEdit, Tx, WakeKey, WindowPlacement};
+use rune::{
+    AppHandle, CopyError, Latest, Live, LiveRegion, Selector, TextEdit, Tx, WakeKey,
+    WindowPlacement,
+};
 
 use crate::model::{DEFAULT_TAB_TITLE, FindState, Settings, Tab};
 use crate::session::{
@@ -24,9 +27,11 @@ pub use tabs::{RenameState, TAB_GAP, TabDragState};
 pub const AUTOSAVE_WAKE: WakeKey = WakeKey::new(1);
 pub const NOTICE_WAKE: WakeKey = WakeKey::new(2);
 pub const CARET_IDLE_WAKE: WakeKey = WakeKey::new(3);
+pub const COPY_FEEDBACK_WAKE: WakeKey = WakeKey::new(4);
 const AUTOSAVE_DEBOUNCE_SECS: f64 = 0.45;
 const NOTICE_DURATION_SECS: f64 = 3.5;
 const CARET_BLINK_IDLE_SECS: f64 = 6.0;
+const COPY_FEEDBACK_SECS: f64 = 1.5;
 const FIND_DEBOUNCE_MS: u64 = 40;
 /// Longest close or quit waits for queued disk writes.
 const QUIT_DISK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -112,6 +117,8 @@ pub struct LettersState {
     pub session_path: Option<PathBuf>,
     pub autosave: AutosaveState,
     pub notice: Option<(String, bool, f64)>,
+    /// `(tab_id, deadline)` while the status-bar copy button shows its confirmation checkmark.
+    pub copy_feedback: Option<(u64, f64)>,
     pub needs_initial_sync: bool,
     pub drop_hover: bool,
     pub window_placement: Option<WindowPlacement>,
@@ -189,6 +196,7 @@ impl LettersState {
             session_path,
             autosave: AutosaveState::Clean,
             notice: None,
+            copy_feedback: None,
             needs_initial_sync: true,
             drop_hover: false,
             window_placement,
@@ -413,10 +421,35 @@ impl LettersState {
         tx.wake_after_key(NOTICE_WAKE, Duration::from_secs_f64(NOTICE_DURATION_SECS));
     }
 
+    pub fn copy_active_content(&mut self, tx: &mut Tx) {
+        let tab = self.active_tab();
+        if tab.edit.text.is_empty() {
+            return;
+        }
+        let tab_id = tab.id;
+        let content = tab.edit.text.clone();
+        tx.copy_then(content, move |s: &mut LettersState, res, tx| match res {
+            Ok(()) => {
+                let deadline = tx.clock() + COPY_FEEDBACK_SECS;
+                s.copy_feedback = Some((tab_id, deadline));
+                tx.wake_after_key(
+                    COPY_FEEDBACK_WAKE,
+                    Duration::from_secs_f64(COPY_FEEDBACK_SECS),
+                );
+                tx.announce("Copied", LiveRegion::Polite);
+            }
+            Err(CopyError::Superseded) => {}
+            Err(err) => {
+                s.set_notice(format!("Copy failed: {err}"), true, tx);
+            }
+        });
+    }
+
     // --- Editor edits ---
 
     pub fn on_editor_changed(&mut self, tx: &mut Tx) {
         let was_dirty = self.active_tab().dirty;
+        let active_id = self.active_tab().id;
         let now_secs = tx.unix_ms().div_euclid(1000);
         {
             let tab = self.active_tab_mut();
@@ -424,6 +457,10 @@ impl LettersState {
             tab.last_edited = Some(now_secs);
             tab.rev += 1;
             tab.sync_dirty_after_edit();
+        }
+        if self.copy_feedback.is_some_and(|(id, _)| id == active_id) {
+            self.copy_feedback = None;
+            tx.cancel_wake(COPY_FEEDBACK_WAKE);
         }
         if self.active_tab().dirty != was_dirty {
             self.bump_tab_bar();
@@ -463,6 +500,12 @@ impl LettersState {
             && now >= due
         {
             self.notice = None;
+            changed = true;
+        }
+        if let Some((_, due)) = self.copy_feedback
+            && now >= due
+        {
+            self.copy_feedback = None;
             changed = true;
         }
         if let CaretBlink::Blinking { idle_at } = self.caret_blink
