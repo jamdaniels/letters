@@ -64,6 +64,16 @@ pub(super) fn keys_zoom_in() -> [&'static str; 1] {
     cached_keycap(&CELL, "mod+=")
 }
 
+pub(super) fn keys_copy_all() -> [&'static str; 1] {
+    static CELL: OnceLock<String> = OnceLock::new();
+    cached_keycap(&CELL, "mod+shift+c")
+}
+
+pub(super) fn keys_settings() -> [&'static str; 1] {
+    static CELL: OnceLock<String> = OnceLock::new();
+    cached_keycap(&CELL, "mod+,")
+}
+
 pub(super) fn ui_font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
         .family(Family::Named(DEFAULT_SANS_FAMILY))

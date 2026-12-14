@@ -720,6 +720,29 @@ mod tests {
         rt.frame(2.0);
         assert!(rt.state.copy_feedback.is_none());
 
+        // Mod+Shift+C shortcut triggers the same full-content copy.
+        let copy_all = KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                shift: true,
+                ..Mods::NONE
+            },
+        };
+        let mut handled_copy = false;
+        rt.update(|s, tx| handled_copy = s.handle_key_capture(&copy_all, tx));
+        assert!(handled_copy);
+        let write = rt
+            .take_copy_request()
+            .expect("shortcut clipboard write requested");
+        assert_eq!(write.content().text(), expected);
+        assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+        rt.frame(0.05);
+        assert!(rt.state.copy_feedback.is_some());
+        rt.frame(2.0);
+        assert!(rt.state.copy_feedback.is_none());
+
         // Editing clears active feedback immediately.
         rt.pointer_down(cx, cy);
         rt.pointer_up(cx, cy);

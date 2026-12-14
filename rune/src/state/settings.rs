@@ -15,6 +15,7 @@ struct CaptureChords {
     open: Option<Chord>,
     save_as: Option<Chord>,
     save: Option<Chord>,
+    copy_all: Option<Chord>,
     find: Option<Chord>,
     zoom_plus: Option<Chord>,
     zoom_shift_eq: Option<Chord>,
@@ -29,6 +30,7 @@ fn capture_chords() -> &'static CaptureChords {
         open: Chord::parse("mod+o").ok(),
         save_as: Chord::parse("mod+shift+s").ok(),
         save: Chord::parse("mod+s").ok(),
+        copy_all: Chord::parse("mod+shift+c").ok(),
         find: Chord::parse("mod+f").ok(),
         zoom_plus: Chord::parse("mod++").ok(),
         zoom_shift_eq: Chord::parse("mod+shift+=").ok(),
@@ -169,6 +171,9 @@ impl LettersState {
             true
         } else if is(&chords.save) {
             self.save_active(tx);
+            true
+        } else if is(&chords.copy_all) {
+            self.copy_active_content(tx);
             true
         } else if is(&chords.find) {
             self.toggle_find(tx);

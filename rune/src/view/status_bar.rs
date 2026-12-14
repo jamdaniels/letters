@@ -7,7 +7,7 @@ use crate::model::{format_edited_indicator, format_word_count, next_local_midnig
 use crate::state::LettersState;
 use crate::theme::{ICON_CHECK, ICON_COPY, ICON_SETTINGS, Palette};
 
-use super::{mono_status_font, ui_font};
+use super::{keys_copy_all, keys_settings, mono_status_font, ui_font};
 
 pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette) -> El {
     let tab = s.active_tab();
@@ -106,6 +106,10 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
             }),
         );
 
+    if !copied {
+        copy_btn = copy_btn.help_keys(keys_copy_all());
+    }
+
     if has_content {
         copy_btn = copy_btn
             .focusable(true)
@@ -121,6 +125,7 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
         .role("button")
         .label("Settings")
         .help("Settings")
+        .help_keys(keys_settings())
         .expanded(s.settings_open)
         .focusable(true)
         .size(26.0, 26.0)

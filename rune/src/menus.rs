@@ -138,7 +138,15 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
     }
 
     items.extend([
-        // --- Edit menu: Find, across all platforms ---
+        // --- Edit menu: Copy All & Find, across all platforms ---
+        MenuItem::new("Copy All", |s: &mut LettersState, tx: &mut Tx| {
+            s.copy_active_content(tx)
+        })
+        .id("edit-copy-all")
+        .menu("Edit")
+        .after(COPY_MENU_ANCHOR)
+        .access_key('l')
+        .key_equivalent(shortcut("mod+shift+c")),
         MenuItem::separator().menu("Edit"),
         MenuItem::new("Find…", |s: &mut LettersState, tx: &mut Tx| {
             s.toggle_find(tx)
@@ -212,6 +220,11 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
 
     items
 }
+
+#[cfg(target_os = "macos")]
+const COPY_MENU_ANCHOR: &str = "copy:";
+#[cfg(not(target_os = "macos"))]
+const COPY_MENU_ANCHOR: &str = "edit-copy";
 
 #[cfg(target_os = "macos")]
 const FULL_SCREEN_KEYS: &str = "ctrl+cmd+f";
