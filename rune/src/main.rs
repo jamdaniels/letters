@@ -1,6 +1,8 @@
 //! Letters — minimal, fast, native GPU plain-text editor built with Rune.
 
 #![forbid(unsafe_code)]
+// Release builds on Windows are GUI apps: no console window opens with them.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod menus;
 mod model;
@@ -14,6 +16,7 @@ use rune::{
 };
 
 use crate::model::{Tab, ThemePref, system_time_to_unix_secs};
+use crate::session::SessionLoad;
 use crate::state::LettersState;
 
 const WINDOW_SIZE: (f32, f32) = (900.0, 640.0);
@@ -71,8 +74,7 @@ fn scene_find_and_settings(s: &mut LettersState) {
     s.settings.theme = ThemePref::Dark;
     s.find.open = true;
     s.find.query.replace_text("crazy");
-    let text = s.active_tab().edit.text.clone();
-    s.find.recompute(&text, Some(0));
+    s.recompute_find(Some(0));
     s.settings_open = true;
 }
 
@@ -86,12 +88,14 @@ fn scene_empty(s: &mut LettersState) {
 fn app_spec() -> AppSpec<LettersState> {
     AppSpec::<LettersState> {
         min_size: Some(WINDOW_MIN_SIZE),
+        families: (model::DEFAULT_SANS_FAMILY, "ui-monospace"),
         scenes: &[
             ("default", scene_demo_dark),
             ("light", scene_demo_light),
             ("find-settings", scene_find_and_settings),
             ("empty", scene_empty),
         ],
+        setup: Some(|s, waker| s.set_find_waker(waker)),
         poll: Some(|s, now, tx| s.poll(now, tx)),
         ..AppSpec::new(
             "Letters",
@@ -102,19 +106,40 @@ fn app_spec() -> AppSpec<LettersState> {
     }
 }
 
+/// With `LETTERS_LAUNCH_MARKS` set, prints Rune's launch marks to stderr once the first frame is
+/// up, in microseconds since the process started (`launch-mark <name> <µs>`).
+fn print_launch_marks((main_at, age): (rune::time::Instant, std::time::Duration)) {
+    for (name, at) in rune::marks::marks() {
+        let since_start = age + at.saturating_duration_since(main_at);
+        eprintln!("launch-mark {name} {}", since_start.as_micros());
+    }
+}
+
 fn main() {
-    rune::set_app_id("dev.letters.rune");
+    let launch_marks = rune::env::var("LETTERS_LAUNCH_MARKS")
+        .is_some()
+        .then(|| (rune::time::now(), rune::process_age().unwrap_or_default()));
+    rune::marks::mark("main.entered");
+    rune::set_app_id("app.letters.rune");
+    // Windows: title bar, taskbar and Alt+Tab icon from the exe's icon resource (build.rs).
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
 
     // Read the session once, before the event loop starts: it seeds both the window placement
     // and the initial state. Headless runs (`--snap`, `--tree`) never touch the real session.
-    let (session_path, saved) = if rune::is_headless() {
-        (None, None)
+    // A damaged session that couldn't be copied aside is never autosaved over.
+    let (session_path, loaded) = if rune::is_headless() {
+        (None, SessionLoad::default())
     } else {
         let path = session::default_session_path();
-        let saved = path.as_deref().and_then(session::load_session_from);
-        (path, saved)
+        let loaded = path
+            .as_deref()
+            .map(session::load_session)
+            .unwrap_or_default();
+        (path.filter(|_| !loaded.read_only), loaded)
     };
-    let saved_placement = saved
+    let saved_placement = loaded
+        .data
         .as_ref()
         .and_then(|d| d.window_placement)
         .map(WindowPlacement::from);
@@ -141,26 +166,42 @@ fn main() {
     if let Some(placement) = saved_placement {
         base = base.window_placement(placement);
     }
+    // After the first frame: report session problems and check restored tabs' files.
+    let ready = base.handle();
+    base = base.on_ready(move |_| {
+        ready.update(|s, tx| s.on_launched(tx));
+        if let Some(launch) = launch_marks {
+            print_launch_marks(launch);
+        }
+    });
 
     let app = menus::native_menu_items()
         .into_iter()
         .fold(base, App::menu_item);
 
     let handle = app.handle();
-    app.init(move || LettersState::new(Some(handle), session_path, saved))
+    app.init(move || LettersState::new(Some(handle), session_path, loaded))
         .run();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::AutosaveState;
+    use rune::memo::MemoVerifyMode;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    fn strict_runtime(state: LettersState, size: (f32, f32)) -> Runtime<LettersState> {
+        let mut rt = Runtime::new(state, view::view, size, Env::new(true, 2.0)).strict_keys(true);
+        rt.verify_memos(MemoVerifyMode::STRICT);
+        rt
+    }
 
     #[test]
     fn headless_tabs_find_and_settings_interactions() {
         let mut state = LettersState::default_ephemeral();
         seed_demo_tabs(&mut state);
-        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
         rt.frame(0.0);
 
         // Switching tabs via click.
@@ -226,7 +267,14 @@ mod tests {
         assert_eq!(rt.state.active_tab().title, "Daily Scratch");
         assert!(rt.state.renaming.is_none());
 
-        // Closing all tabs leaves one fresh Untitled tab.
+        // Closing the unsaved Thoughts.md asks first; a headless run can't ask, so it stays.
+        let thoughts = rt.state.tabs.iter().position(|t| t.dirty).unwrap();
+        rt.update(|s, tx| s.close_tab(thoughts, tx));
+        rt.frame(0.0);
+        assert!(rt.state.tabs.iter().any(|t| t.title == "Thoughts.md"));
+
+        // With its edits discarded, closing all tabs leaves one fresh Untitled tab.
+        rt.update(|s, _| s.tabs[thoughts].dirty = false);
         let total = rt.state.tabs.len();
         for _ in 0..total {
             rt.update(|s, tx| s.close_active_tab(tx));
@@ -287,7 +335,7 @@ mod tests {
             "expected macOS traffic-light inset, got {inset}"
         );
 
-        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
         rt.frame(0.0);
         let (x_no_inset, _) = rt.find("tab-1").expect("first tab without inset");
 
@@ -310,7 +358,7 @@ mod tests {
     #[test]
     fn status_bar_shows_edited_time_and_full_date_tooltip_on_hover() {
         let state = LettersState::default_ephemeral();
-        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
         // Fix wall clock to 2026-12-13T14:01:00Z for deterministic behavior.
         let fixed_secs: u64 = 1_797_170_460;
         let wall_now = rune::time::UNIX_EPOCH + std::time::Duration::from_secs(fixed_secs);
@@ -346,7 +394,7 @@ mod tests {
     fn add_button_hugs_last_tab_when_unfilled_and_pins_with_right_drag_margin_on_overflow() {
         let mut state = LettersState::default_ephemeral();
         seed_demo_tabs(&mut state);
-        let mut rt = Runtime::new(state, view::view, (900.0, 640.0), Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, (900.0, 640.0));
         rt.frame(0.0);
 
         let rect_of = |rt: &Runtime<LettersState>, key: &str| -> [f32; 4] {
@@ -402,7 +450,7 @@ mod tests {
     fn dragging_tabs_reorders_them_while_click_and_close_keep_working() {
         let mut state = LettersState::default_ephemeral();
         seed_demo_tabs(&mut state);
-        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
         rt.frame(0.0);
 
         let ids = |rt: &Runtime<LettersState>| -> Vec<u64> {
@@ -454,12 +502,12 @@ mod tests {
         rt.frame(2.016);
         assert_eq!(rt.state.active_tab().id, 2);
 
-        // Clicking tab-3's close button closes it without starting a drag.
-        let (close_x, close_y) = rt.find("tab-close-3").expect("tab-close-3");
+        // Clicking tab-2's close button closes it without starting a drag.
+        let (close_x, close_y) = rt.find("tab-close-2").expect("tab-close-2");
         rt.pointer_down(close_x, close_y);
         rt.pointer_up(close_x, close_y);
         rt.frame(2.032);
-        assert_eq!(ids(&rt), vec![1, 2]);
+        assert_eq!(ids(&rt), vec![1, 3]);
     }
 
     #[test]
@@ -468,8 +516,14 @@ mod tests {
         let path = dir.join("session.json");
         // `App::headless_runtime` runs `AppSpec::poll`, which drives the debounce.
         let mut rt = App::new(app_spec())
-            .with_state(LettersState::new(None, Some(path.clone()), None))
+            .strict_keys(true)
+            .with_state(LettersState::new(
+                None,
+                Some(path.clone()),
+                SessionLoad::default(),
+            ))
             .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
+        rt.verify_memos(MemoVerifyMode::STRICT);
         rt.frame(0.0);
 
         rt.update(|s, tx| {
@@ -482,7 +536,7 @@ mod tests {
 
         let saved = session::load_session_from(&path).expect("session written");
         assert_eq!(saved.tabs[0].content, "kept across launches");
-        assert!(!rt.state.session_dirty);
+        assert_eq!(rt.state.autosave, AutosaveState::Clean);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -490,7 +544,7 @@ mod tests {
     fn switching_tabs_swaps_editor_content_immediately_without_fade() {
         let mut state = LettersState::default_ephemeral();
         seed_demo_tabs(&mut state);
-        let mut rt = Runtime::new(state, view::view, WINDOW_SIZE, Env::new(true, 2.0));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
         rt.frame(0.0);
 
         let (x2, y2) = rt.find("tab-2").expect("tab-2");
@@ -508,6 +562,126 @@ mod tests {
         assert!(
             old_opacity <= 1e-4,
             "expected previous tab editor to disappear immediately, got opacity {old_opacity}"
+        );
+    }
+
+    #[test]
+    fn idle_caret_blink_pauses_after_inactivity_and_restarts_on_input() {
+        let mut rt = App::new(app_spec())
+            .strict_keys(true)
+            .with_state(LettersState::default_ephemeral())
+            .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
+        rt.verify_memos(MemoVerifyMode::STRICT);
+        rt.frame(0.0);
+
+        // Editing wakes caret blinking.
+        rt.update(|s, tx| {
+            s.active_tab_mut().edit.replace_text("hello");
+            s.on_editor_changed(tx);
+        });
+        rt.frame(0.1);
+        assert!(rt.state.caret_blinking_active());
+
+        // Still blinking before the 6s idle cutoff (`frame` takes delta seconds).
+        rt.frame(3.0);
+        assert!(rt.state.caret_blinking_active());
+
+        // Pauses to steady caret after brief inactivity so CpuFirst::Only hits 0% idle CPU.
+        rt.frame(3.5);
+        assert!(!rt.state.caret_blinking_active());
+
+        // New input immediately restarts blinking.
+        rt.update(|s, tx| s.poke_caret_blink(tx));
+        rt.frame(0.1);
+        assert!(rt.state.caret_blinking_active());
+
+        // And settles back to steady once idle again.
+        rt.frame(6.5);
+        assert!(!rt.state.caret_blinking_active());
+    }
+
+    #[test]
+    fn async_find_via_latest_debounces_and_applies_matches() {
+        let mut state = LettersState::default_ephemeral();
+        state
+            .active_tab_mut()
+            .edit
+            .replace_text("Alpha beta ALPHA gamma alpha");
+        let mut rt = App::new(app_spec())
+            .strict_keys(true)
+            .with_state(state)
+            .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
+        rt.verify_memos(MemoVerifyMode::STRICT);
+        rt.frame(0.0);
+
+        rt.update(|s, tx| {
+            s.open_find(tx);
+            s.find.query.replace_text("alpha");
+            s.on_find_query_changed(tx);
+        });
+
+        // Wait for the 40ms debounce + worker thread to land, then poll via frame().
+        for step in 1..=20 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            rt.frame(step as f64 * 0.02);
+            if rt.state.find.matches.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(rt.state.find.matches.len(), 3);
+        assert_eq!(rt.state.active_tab().edit.anchor, 0);
+        assert_eq!(rt.state.active_tab().edit.focus, 5);
+    }
+
+    #[test]
+    fn handle_key_capture_ignores_plain_typing_and_handles_mod_digits() {
+        let mut state = LettersState::default_ephemeral();
+        seed_demo_tabs(&mut state);
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
+        rt.frame(0.0);
+
+        let plain = KeyEvent {
+            key: Key::Text("a".into()),
+            mods: Mods::NONE,
+        };
+        let mut handled_plain = true;
+        rt.update(|s, tx| handled_plain = s.handle_key_capture(&plain, tx));
+        assert!(!handled_plain);
+
+        let mod_two = KeyEvent {
+            key: Key::Command('2'),
+            mods: Mods {
+                cmd: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..Mods::NONE
+            },
+        };
+        let mut handled_mod = false;
+        rt.update(|s, tx| handled_mod = s.handle_key_capture(&mod_two, tx));
+        rt.frame(0.016);
+        assert!(handled_mod);
+        assert_eq!(rt.state.active, 1);
+    }
+
+    #[test]
+    fn status_error_notice_uses_alert_role_and_highlights_window_cleanly() {
+        let mut state = LettersState::default_ephemeral();
+        state.active_tab_mut().edit.replace_text("foo ".repeat(400));
+        let mut rt = strict_runtime(state, WINDOW_SIZE);
+        rt.frame(0.0);
+
+        rt.update(|s, tx| {
+            s.set_notice("Disk full", true, tx);
+            s.open_find(tx);
+            s.find.query.replace_text("foo");
+            s.on_find_query_changed(tx);
+        });
+        rt.frame(0.1);
+        assert_eq!(rt.state.find.matches.len(), 400);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            a11y.contains("Disk full") && (a11y.contains("Alert") || a11y.contains("alert")),
+            "expected error notice to expose Alert role in accessibility tree, got: {a11y}"
         );
     }
 }

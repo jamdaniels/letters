@@ -6,10 +6,21 @@ use rune::time::{LocalTime, SystemTime, UNIX_EPOCH};
 use rune::{ColorScheme, TextEdit};
 use serde::{Deserialize, Serialize};
 
+use crate::session::{Document, FileVersion, TextEncoding};
+
 pub const DEFAULT_FONT_SIZE: f32 = 15.0;
 pub const MIN_FONT_SIZE: f32 = 12.0;
 pub const MAX_FONT_SIZE: f32 = 28.0;
 pub const DEFAULT_TAB_TITLE: &str = "Untitled";
+pub const SPELLCHECK_MAX_BYTES: usize = 64 * 1024;
+pub const INLINE_CLEAN_FILE_LIMIT: usize = 64 * 1024;
+
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SANS_FAMILY: &str = "System Font";
+#[cfg(target_os = "windows")]
+pub const DEFAULT_SANS_FAMILY: &str = "Segoe UI";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const DEFAULT_SANS_FAMILY: &str = "Inter";
 
 /// User theme preference. Defaults to `Auto` (follows OS light/dark appearance dynamically).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,11 +81,14 @@ impl FontPreset {
         }
     }
 
-    /// CSS-style family list for this preset (always falls back cleanly to Rune's bundled Inter).
+    /// CSS-style family list for this preset.
     pub const fn stack(self) -> &'static str {
         match self {
-            Self::Sans => "Inter",
+            Self::Sans => DEFAULT_SANS_FAMILY,
             Self::Mono => "ui-monospace",
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Self::Serif => "Georgia, \"New York\", \"Times New Roman\", serif",
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             Self::Serif => "Georgia, \"New York\", \"Times New Roman\", serif, Inter",
         }
     }
@@ -144,6 +158,23 @@ pub fn quote_font_family(name: &str, fallback: &str) -> String {
     out
 }
 
+/// Fast 64-bit content fingerprint `(hash, byte_len)` using FNV-1a with a SplitMix64 finalizer.
+/// Used to detect disk-dirty state without holding a duplicate copy of the file in RAM.
+pub fn content_fingerprint(text: &str) -> (u64, usize) {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in text.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    // SplitMix64 avalanche finalizer.
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 31;
+    (h, text.len())
+}
+
 /// One open note tab.
 #[derive(Clone, Debug)]
 pub struct Tab {
@@ -153,12 +184,21 @@ pub struct Tab {
     pub file_path: Option<PathBuf>,
     /// True when this tab is backed by a disk file and has unsaved edits relative to disk.
     pub dirty: bool,
-    /// Snapshot of the last known disk contents when `file_path` is `Some(_)`.
+    /// Content fingerprint `(hash, byte_len)` of the last known disk contents when `file_path` is `Some(_)`.
     /// Never overwritten automatically; only updated on explicit Open / Save / Save As.
-    pub disk_snapshot: Option<String>,
+    pub disk_hash: Option<(u64, usize)>,
+    /// True when a clean disk-backed tab's contents have not been loaded yet (or were evicted
+    /// while inactive) and must be loaded from `file_path` on demand.
+    pub deferred_load: bool,
     /// Unix timestamp (seconds since UTC epoch) when this tab or its backing file was last edited.
     /// `None` for a freshly created, unedited scratchpad tab.
     pub last_edited: Option<i64>,
+    /// How the disk file is encoded; Save writes it back the same way.
+    pub encoding: TextEncoding,
+    /// The disk file's state when last read or written, to notice changes by other apps.
+    pub disk_version: Option<FileVersion>,
+    /// Bumped whenever `edit.text` changes, to cache what is derived from it.
+    pub rev: u64,
 }
 
 impl Tab {
@@ -169,8 +209,40 @@ impl Tab {
             edit: TextEdit::new("").with_return_inserts_newline(true),
             file_path: None,
             dirty: false,
-            disk_snapshot: None,
+            disk_hash: None,
+            deferred_load: false,
             last_edited: None,
+            encoding: TextEncoding::Utf8,
+            disk_version: None,
+            rev: 0,
+        }
+    }
+
+    /// A clean disk-backed tab whose contents will be read from disk on demand.
+    pub fn from_deferred(
+        id: u64,
+        title: String,
+        file_path: PathBuf,
+        last_edited: Option<i64>,
+        encoding: TextEncoding,
+        disk_version: Option<FileVersion>,
+    ) -> Self {
+        Self {
+            id,
+            title: if title.trim().is_empty() {
+                DEFAULT_TAB_TITLE.to_owned()
+            } else {
+                title
+            },
+            edit: TextEdit::new("").with_return_inserts_newline(true),
+            file_path: Some(file_path),
+            dirty: false,
+            disk_hash: None,
+            deferred_load: true,
+            last_edited,
+            encoding,
+            disk_version,
+            rev: 0,
         }
     }
 
@@ -182,8 +254,8 @@ impl Tab {
         dirty: bool,
         last_edited: Option<i64>,
     ) -> Self {
-        let disk_snapshot = if file_path.is_some() && !dirty {
-            Some(content.clone())
+        let disk_hash = if file_path.is_some() && !dirty {
+            Some(content_fingerprint(&content))
         } else {
             None
         };
@@ -202,9 +274,106 @@ impl Tab {
             edit,
             file_path,
             dirty: is_dirty,
-            disk_snapshot,
+            disk_hash,
+            deferred_load: false,
             last_edited,
+            encoding: TextEncoding::Utf8,
+            disk_version: None,
+            rev: 0,
         }
+    }
+
+    /// A clean tab showing the file at `path`.
+    pub fn from_document(id: u64, path: PathBuf, doc: Document) -> Self {
+        let title = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(DEFAULT_TAB_TITLE)
+            .to_owned();
+        let last_edited = doc.version.map(|v| v.modified_secs);
+        let mut tab = Self::from_content(id, title, doc.text, Some(path), false, last_edited);
+        tab.encoding = doc.encoding;
+        tab.disk_version = doc.version;
+        tab
+    }
+
+    /// Records what is on disk without touching the text (e.g. a restored unsaved draft).
+    pub fn update_baseline(&mut self, doc: Document) {
+        self.disk_hash = Some(content_fingerprint(&doc.text));
+        self.encoding = doc.encoding;
+        self.disk_version = doc.version;
+        self.sync_dirty_after_edit();
+    }
+
+    /// Makes the tab match its file: the text is replaced (as one undo step) only if it differs.
+    /// Returns whether the text changed.
+    pub fn apply_document(&mut self, doc: Document) -> bool {
+        self.deferred_load = false;
+        let changed = self.edit.text != doc.text;
+        let hash = content_fingerprint(&doc.text);
+        let encoding = doc.encoding;
+        let version = doc.version;
+        if changed {
+            let caret = self.edit.focus.min(doc.text.len());
+            let caret = (0..=caret)
+                .rev()
+                .find(|&i| doc.text.is_char_boundary(i))
+                .unwrap_or(0);
+            self.edit.replace_text_recorded(doc.text);
+            self.edit.anchor = caret;
+            self.edit.focus = caret;
+            self.rev = self.rev.wrapping_add(1);
+            if let Some(version) = version {
+                self.last_edited = Some(version.modified_secs);
+            }
+        }
+        self.disk_hash = Some(hash);
+        self.encoding = encoding;
+        self.disk_version = version;
+        self.sync_dirty_after_edit();
+        changed
+    }
+
+    /// Populates a deferred clean tab's contents without adding an undo entry.
+    pub fn apply_deferred_document(&mut self, doc: Document) {
+        let mut edit = TextEdit::new(doc.text).with_return_inserts_newline(true);
+        edit.anchor = 0;
+        edit.focus = 0;
+        self.edit = edit;
+        self.deferred_load = false;
+        self.rev = self.rev.wrapping_add(1);
+        if self.last_edited.is_none() {
+            self.last_edited = doc.version.map(|v| v.modified_secs);
+        }
+        self.disk_hash = Some(content_fingerprint(&self.edit.text));
+        self.encoding = doc.encoding;
+        self.disk_version = doc.version;
+        self.dirty = false;
+    }
+
+    /// Evicts in-memory text for a large, clean, disk-backed tab so it reloads on demand.
+    pub fn evict_clean_content(&mut self) -> bool {
+        if self.file_path.is_some()
+            && !self.dirty
+            && !self.deferred_load
+            && self.edit.text.len() > INLINE_CLEAN_FILE_LIMIT
+        {
+            self.edit = TextEdit::new("").with_return_inserts_newline(true);
+            self.deferred_load = true;
+            self.rev = self.rev.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The linked file is gone: the text is now the only copy, so the tab stays dirty until saved.
+    /// The last known version is kept, so a file that reappears changed is a conflict on Save.
+    pub fn mark_file_missing(&mut self) {
+        self.disk_hash = None;
+        self.deferred_load = false;
+        self.sync_dirty_after_edit();
     }
 
     /// True if this tab is a fresh, untouched, empty `Untitled` scratchpad with no disk file.
@@ -221,21 +390,31 @@ impl Tab {
             self.dirty = false;
             return;
         }
-        self.dirty = match &self.disk_snapshot {
-            Some(saved) => self.edit.text != *saved,
-            None => true,
+        self.dirty = match self.disk_hash {
+            Some((h, len)) => {
+                self.edit.text.len() != len || content_fingerprint(&self.edit.text).0 != h
+            }
+            None => !self.deferred_load,
         };
     }
 
-    /// Marks the tab saved to `path` with `written` as its disk contents. Saves finish off the UI
-    /// thread, so edits made while the write ran keep the tab dirty.
-    pub fn mark_saved_to(&mut self, path: PathBuf, written: String, saved_at: Option<i64>) {
+    /// Marks the tab saved to `path` with `written_hash` as its disk fingerprint. Saves finish off
+    /// the UI thread, so edits made while the write ran keep the tab dirty.
+    pub fn mark_saved_to(
+        &mut self,
+        path: PathBuf,
+        written_hash: (u64, usize),
+        version: Option<FileVersion>,
+        saved_at: Option<i64>,
+    ) {
         if let Some(name) = path.file_name().and_then(|n| n.to_str())
             && !name.is_empty()
         {
             self.title = name.to_owned();
         }
-        self.disk_snapshot = Some(written);
+        self.disk_hash = Some(written_hash);
+        self.deferred_load = false;
+        self.disk_version = version;
         self.file_path = Some(path);
         self.sync_dirty_after_edit();
         if let Some(ts) = saved_at {
@@ -404,6 +583,46 @@ pub fn next_local_midnight_unix_ms(now_ms: i64) -> i64 {
         .max(now_ms.saturating_add(1_000))
 }
 
+fn find_matches_unicode_chunk(
+    chunk: &str,
+    base: usize,
+    needle: &str,
+    lowered: &mut String,
+    byte_to_orig: &mut Vec<(usize, usize)>,
+    matches: &mut Vec<(usize, usize)>,
+) {
+    lowered.clear();
+    byte_to_orig.clear();
+    for (orig_start, ch) in chunk.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lch in ch.to_lowercase() {
+            let before = lowered.len();
+            lowered.push(lch);
+            for _ in before..lowered.len() {
+                byte_to_orig.push((orig_start, orig_end));
+            }
+        }
+    }
+
+    let mut search_from = 0;
+    while search_from < lowered.len() {
+        let Some(rel) = lowered[search_from..].find(needle) else {
+            break;
+        };
+        let l_start = search_from + rel;
+        let l_end = l_start + needle.len();
+        let orig_start = byte_to_orig[l_start].0;
+        let orig_end = byte_to_orig[l_end - 1].1;
+        if orig_start < orig_end
+            && chunk.is_char_boundary(orig_start)
+            && chunk.is_char_boundary(orig_end)
+        {
+            matches.push((base + orig_start, base + orig_end));
+        }
+        search_from = l_end;
+    }
+}
+
 /// Case-insensitive substring search returning non-overlapping UTF-8 byte ranges `(start, end)`
 /// guaranteed to fall on valid `char` boundaries of `haystack`.
 pub fn find_matches(haystack: &str, query: &str) -> Vec<(usize, usize)> {
@@ -414,11 +633,21 @@ pub fn find_matches(haystack: &str, query: &str) -> Vec<(usize, usize)> {
     // Fast path: pure ASCII haystack and query share 1:1 byte offsets when lowercased.
     if haystack.is_ascii() && query.is_ascii() {
         let h_bytes = haystack.as_bytes();
-        let q_bytes: Vec<u8> = query.bytes().map(|b| b.to_ascii_lowercase()).collect();
-        let q_len = q_bytes.len();
+        let q_len = query.len();
         if q_len > h_bytes.len() {
             return Vec::new();
         }
+        let mut stack_buf = [0u8; 64];
+        let heap_buf: Vec<u8>;
+        let q_bytes: &[u8] = if q_len <= stack_buf.len() {
+            for (dst, &src) in stack_buf[..q_len].iter_mut().zip(query.as_bytes()) {
+                *dst = src.to_ascii_lowercase();
+            }
+            &stack_buf[..q_len]
+        } else {
+            heap_buf = query.bytes().map(|b| b.to_ascii_lowercase()).collect();
+            &heap_buf
+        };
         let mut matches = Vec::new();
         let mut i = 0;
         while i + q_len <= h_bytes.len() {
@@ -439,43 +668,41 @@ pub fn find_matches(haystack: &str, query: &str) -> Vec<(usize, usize)> {
         return matches;
     }
 
-    // Unicode-safe path: build lowercased haystack while tracking each lowercased byte's
-    // original UTF-8 character span `(orig_start, orig_end)`.
+    // Unicode-safe path: build lowercased text while tracking each lowercased byte's
+    // original UTF-8 character span `(orig_start, orig_end)`. For single-line queries, scan
+    // line-by-line reusing buffers so peak memory is O(longest line) instead of O(entire file).
     let needle: String = query.chars().flat_map(char::to_lowercase).collect();
     if needle.is_empty() {
         return Vec::new();
     }
 
-    let mut lowered = String::with_capacity(haystack.len());
-    let mut byte_to_orig: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
-    for (orig_start, ch) in haystack.char_indices() {
-        let orig_end = orig_start + ch.len_utf8();
-        for lch in ch.to_lowercase() {
-            let before = lowered.len();
-            lowered.push(lch);
-            for _ in before..lowered.len() {
-                byte_to_orig.push((orig_start, orig_end));
-            }
-        }
-    }
-
     let mut matches = Vec::new();
-    let mut search_from = 0;
-    while search_from < lowered.len() {
-        let Some(rel) = lowered[search_from..].find(&needle) else {
-            break;
-        };
-        let l_start = search_from + rel;
-        let l_end = l_start + needle.len();
-        let orig_start = byte_to_orig[l_start].0;
-        let orig_end = byte_to_orig[l_end - 1].1;
-        if orig_start < orig_end
-            && haystack.is_char_boundary(orig_start)
-            && haystack.is_char_boundary(orig_end)
-        {
-            matches.push((orig_start, orig_end));
+    if !query.contains('\n') && !query.contains('\r') {
+        let mut lowered = String::new();
+        let mut byte_to_orig: Vec<(usize, usize)> = Vec::new();
+        let mut line_base = 0;
+        for line in haystack.split_inclusive('\n') {
+            find_matches_unicode_chunk(
+                line,
+                line_base,
+                &needle,
+                &mut lowered,
+                &mut byte_to_orig,
+                &mut matches,
+            );
+            line_base += line.len();
         }
-        search_from = l_end;
+    } else {
+        let mut lowered = String::with_capacity(haystack.len());
+        let mut byte_to_orig: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
+        find_matches_unicode_chunk(
+            haystack,
+            0,
+            &needle,
+            &mut lowered,
+            &mut byte_to_orig,
+            &mut matches,
+        );
     }
     matches
 }
@@ -499,10 +726,10 @@ impl FindState {
         }
     }
 
-    /// Recomputes matches against `haystack`, keeping the active match index near `caret_pos`
+    /// Applies precomputed match ranges, keeping the active match index near `prefer_offset`
     /// (or clamping an existing selection) so incremental typing feels natural.
-    pub fn recompute(&mut self, haystack: &str, prefer_offset: Option<usize>) {
-        self.matches = find_matches(haystack, &self.query.text);
+    pub fn apply_matches(&mut self, matches: Vec<(usize, usize)>, prefer_offset: Option<usize>) {
+        self.matches = matches;
         if self.matches.is_empty() {
             self.active = None;
             return;
@@ -517,6 +744,13 @@ impl FindState {
         } else {
             self.active = Some(self.active.map_or(0, |i| i.min(self.matches.len() - 1)));
         }
+    }
+
+    /// Recomputes matches against `haystack`, keeping the active match index near `prefer_offset`
+    /// (or clamping an existing selection) so incremental typing feels natural.
+    pub fn recompute(&mut self, haystack: &str, prefer_offset: Option<usize>) {
+        let matches = find_matches(haystack, &self.query.text);
+        self.apply_matches(matches, prefer_offset);
     }
 
     /// Steps to the next (`forward == true`) or previous (`forward == false`) match with wrap-around.
@@ -719,7 +953,7 @@ mod tests {
     #[test]
     fn font_stack_quotes_custom_font_safely() {
         let mut s = Settings::default();
-        assert_eq!(s.editor_font_stack(), "Inter");
+        assert_eq!(s.editor_font_stack(), DEFAULT_SANS_FAMILY);
         s.font_preset = FontPreset::Mono;
         assert_eq!(s.editor_font_stack(), "ui-monospace");
         s.custom_font = "JetBrains Mono".to_owned();
@@ -729,5 +963,143 @@ mod tests {
             s.editor_font_stack(),
             "\"My \\\"Weird\\\" Font\", ui-monospace"
         );
+    }
+
+    #[test]
+    fn tab_hash_dirty_detection_deferred_load_and_eviction() {
+        let path = PathBuf::from("/tmp/note.txt");
+        let version = Some(FileVersion {
+            modified_secs: 1_797_170_400,
+            modified_nanos: 0,
+            size: 11,
+        });
+        let doc = Document {
+            text: "hello world".to_owned(),
+            encoding: TextEncoding::Utf8,
+            version,
+        };
+        let mut tab = Tab::from_document(1, path.clone(), doc);
+        assert!(!tab.dirty);
+        assert!(!tab.deferred_load);
+        assert_eq!(tab.disk_hash, Some(content_fingerprint("hello world")));
+
+        // Editing makes it dirty; restoring exact content clears dirty via fingerprint.
+        tab.edit.replace_text("hello world!");
+        tab.sync_dirty_after_edit();
+        assert!(tab.dirty);
+
+        tab.edit.replace_text("hello world");
+        tab.sync_dirty_after_edit();
+        assert!(!tab.dirty);
+
+        // Saving updates the fingerprint; stale save hash keeps tab dirty.
+        tab.edit.replace_text("v2");
+        tab.sync_dirty_after_edit();
+        assert!(tab.dirty);
+        tab.mark_saved_to(
+            path.clone(),
+            content_fingerprint("v1"),
+            version,
+            Some(1_797_170_500),
+        );
+        assert!(tab.dirty);
+        tab.mark_saved_to(
+            path.clone(),
+            content_fingerprint("v2"),
+            version,
+            Some(1_797_170_600),
+        );
+        assert!(!tab.dirty);
+        assert_eq!(tab.last_edited, Some(1_797_170_600));
+
+        // Deferred tab starts clean with empty text and populates without becoming dirty.
+        let mut deferred = Tab::from_deferred(
+            2,
+            "big.txt".to_owned(),
+            path.clone(),
+            None,
+            TextEncoding::Utf8Bom,
+            version,
+        );
+        assert!(deferred.deferred_load);
+        assert!(!deferred.dirty);
+        assert!(deferred.edit.text.is_empty());
+        assert_eq!(deferred.disk_hash, None);
+        deferred.sync_dirty_after_edit();
+        assert!(!deferred.dirty);
+
+        let large_text = "x".repeat(INLINE_CLEAN_FILE_LIMIT + 10);
+        deferred.apply_deferred_document(Document {
+            text: large_text.clone(),
+            encoding: TextEncoding::Utf8Bom,
+            version,
+        });
+        assert!(!deferred.deferred_load);
+        assert!(!deferred.dirty);
+        assert_eq!(deferred.edit.text.len(), large_text.len());
+        assert_eq!(deferred.disk_hash, Some(content_fingerprint(&large_text)));
+        assert_eq!(deferred.last_edited, Some(1_797_170_400));
+
+        // Eviction drops large clean content and marks deferred_load again.
+        assert!(deferred.evict_clean_content());
+        assert!(deferred.deferred_load);
+        assert!(deferred.edit.text.is_empty());
+        assert!(!deferred.evict_clean_content());
+
+        // Small or dirty tabs are never evicted.
+        assert!(!tab.evict_clean_content());
+        let mut dirty_large = Tab::from_content(
+            3,
+            "dirty.txt".to_owned(),
+            large_text,
+            Some(path),
+            true,
+            None,
+        );
+        assert!(!dirty_large.evict_clean_content());
+    }
+
+    #[test]
+    fn find_matches_unicode_line_by_line_and_multiline_fallback() {
+        // Multi-line Unicode with ß/ẞ, Turkish İ, accents, em-dash, and curly quotes.
+        let text = concat!(
+            "First line — “Straße” and ‘STRASSE’\n",
+            "Second line: İstanbul vs i\u{0307}stanbul and Café\n",
+            "Third line: “STRAẞE” — résumé CAFÉ\n",
+        );
+
+        let sharp_s = find_matches(text, "straße");
+        assert_eq!(sharp_s.len(), 2);
+        assert_eq!(&text[sharp_s[0].0..sharp_s[0].1], "Straße");
+        assert_eq!(&text[sharp_s[1].0..sharp_s[1].1], "STRAẞE");
+
+        let istanbul = find_matches(text, "i\u{0307}stanbul");
+        assert_eq!(istanbul.len(), 2);
+        assert_eq!(&text[istanbul[0].0..istanbul[0].1], "İstanbul");
+        assert_eq!(&text[istanbul[1].0..istanbul[1].1], "i\u{0307}stanbul");
+
+        let cafe = find_matches(text, "CAFÉ");
+        assert_eq!(cafe.len(), 2);
+        assert_eq!(&text[cafe[0].0..cafe[0].1], "Café");
+        assert_eq!(&text[cafe[1].0..cafe[1].1], "CAFÉ");
+
+        let em_dash = find_matches(text, "—");
+        assert_eq!(em_dash.len(), 2);
+        for &(s, e) in &em_dash {
+            assert_eq!(&text[s..e], "—");
+        }
+
+        // Multi-line query uses full-buffer fallback and matches across newline.
+        let cross_line = find_matches(text, "café\nthird line");
+        assert_eq!(cross_line.len(), 1);
+        assert_eq!(&text[cross_line[0].0..cross_line[0].1], "Café\nThird line");
+
+        // Long (>64 byte) ASCII query exercises the heap fallback in the ASCII fast path.
+        let long_query = "a".repeat(80);
+        let long_haystack = format!("prefix {} middle {} suffix", "A".repeat(80), "a".repeat(80));
+        let long_hits = find_matches(&long_haystack, &long_query);
+        assert_eq!(long_hits.len(), 2);
+        assert_eq!(long_hits[0].1 - long_hits[0].0, 80);
+        assert_eq!(long_hits[1].1 - long_hits[1].0, 80);
     }
 }
