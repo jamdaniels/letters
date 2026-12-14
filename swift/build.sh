@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds Letters.app (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
-# Usage: ./build.sh [build|test|run|all]
+# Builds "Letters Swift.app" (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
+# Usage: ./build.sh [build|test|run|install|all]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -8,9 +8,11 @@ cd "$SCRIPT_DIR"
 
 MIN_MACOS="26.0"
 VERSION="0.1.0"
-BUNDLE_ID="app.letters.Letters"
+BUNDLE_ID="app.letters.swift"
+APP_NAME="Letters Swift"
 BUILD_DIR="$SCRIPT_DIR/.build/app"
-APP_DIR="$BUILD_DIR/Letters.app"
+APP_DIR="$BUILD_DIR/$APP_NAME.app"
+INSTALL_DIR="$HOME/Applications"
 SWIFT_FLAGS=(-Xswiftc -warnings-as-errors -Xswiftc -Osize)
 
 # Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
@@ -29,8 +31,8 @@ write_info_plist() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Letters</string>
-  <key>CFBundleDisplayName</key><string>Letters</string>
+  <key>CFBundleName</key><string>${APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
   <key>CFBundleExecutable</key><string>Letters</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -63,7 +65,7 @@ PLIST
 }
 
 build_app() {
-  echo "==> Building Letters.app (SwiftPM release, warnings-as-errors)..."
+  echo "==> Building $APP_NAME.app (SwiftPM release, warnings-as-errors)..."
   local start bin_dir exe
   start=$(date +%s)
 
@@ -83,6 +85,33 @@ build_app() {
 
   echo "==> Built in $(($(date +%s) - start)) s:"
   ls -lh "$exe"
+  du -sh "$APP_DIR"
+}
+
+is_running() {
+  [[ "$(osascript -e "application id \"$BUNDLE_ID\" is running")" == "true" ]]
+}
+
+# Copies the bundle to ~/Applications, asking a running copy to quit first.
+install_app() {
+  local target="$INSTALL_DIR/$APP_NAME.app"
+  if is_running; then
+    echo "==> Quitting the running $APP_NAME..."
+    osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null
+    for _ in {1..50}; do
+      is_running || break
+      sleep 0.1
+    done
+    if is_running; then
+      echo "$APP_NAME is still running; quit it and try again." >&2
+      exit 1
+    fi
+  fi
+  echo "==> Installing to $target..."
+  mkdir -p "$INSTALL_DIR"
+  rm -rf "$target"
+  ditto "$APP_DIR" "$target"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target"
 }
 
 run_tests() {
@@ -94,6 +123,7 @@ case "${1:-all}" in
   build|release) build_app ;;
   test) run_tests ;;
   run) build_app; open "$APP_DIR" ;;
+  install) build_app; install_app ;;
   all) build_app; run_tests ;;
-  *) echo "Usage: $0 [build|test|run|all]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [build|test|run|install|all]" >&2; exit 2 ;;
 esac

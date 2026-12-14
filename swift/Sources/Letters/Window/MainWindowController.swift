@@ -54,8 +54,8 @@ final class MainWindowController: NSWindowController,
     private var stats: [UUID: (revision: Int, stats: TextStats)] = [:]
     private var statsTask: Task<Void, Never>?
 
-    init(sessionURL: URL = SessionStore.defaultSessionURL(), legacySessionURL: URL? = SessionStore.legacySessionURL()) {
-        let loaded = SessionStore.load(from: sessionURL, legacyURL: legacySessionURL)
+    init(sessionURL: URL = SessionStore.defaultSessionURL()) {
+        let loaded = SessionStore.load(from: sessionURL)
         self.loadResult = loaded
         self.sessionURL = sessionURL
         self.settings = loaded.session.settings
@@ -85,7 +85,7 @@ final class MainWindowController: NSWindowController,
 
         setupToolbar()
         setupLayout()
-        restoreWindowFrame(legacy: loaded.session.legacyWindowFrame)
+        restoreWindowFrame()
         updateTabStripWidth()
         applyTheme()
         syncAllUI(focusEditor: true)
@@ -202,16 +202,11 @@ final class MainWindowController: NSWindowController,
         ])
     }
 
-    /// AppKit autosaves the frame; the first launch migrates the frame older sessions stored.
-    private func restoreWindowFrame(legacy: LegacyWindowFrame?) {
+    /// AppKit autosaves the frame; the first launch centers the window.
+    private func restoreWindowFrame() {
         guard let window else { return }
         if !window.setFrameUsingName(Self.frameAutosaveName) {
-            let frame = legacy.map { NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
-            if let frame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame.insetBy(dx: 24, dy: 24)) }) {
-                window.setFrame(frame, display: false)
-            } else {
-                window.center()
-            }
+            window.center()
         }
         window.setFrameAutosaveName(Self.frameAutosaveName)
     }

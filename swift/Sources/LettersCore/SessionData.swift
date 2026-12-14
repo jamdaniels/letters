@@ -10,8 +10,6 @@ public struct PersistedTab: Equatable, Sendable {
     public var encoding: TextEncoding
     public var diskVersion: FileVersion?
     public var editedAt: Date?
-    /// Numeric tab ID from the Go prototype, used to resolve its `activeTabId`.
-    var legacyID: Int?
 
     public init(
         id: UUID = UUID(),
@@ -70,27 +68,25 @@ extension PersistedTab: Codable {
         case title
         case content
         case file_path
-        case filePath
         case dirty
         case encoding
         case disk_version
         case edited_at
     }
 
-    /// Tolerates Go (camelCase, numeric `id`), Rust and older Swift tabs. Missing or non-string content is malformed.
+    /// Tolerates missing or invalid optional fields. Missing or non-string content is malformed.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID(),
             title: (try? c.decodeIfPresent(String.self, forKey: .title)) ?? LettersDefaults.tabTitle,
             content: try c.decode(String.self, forKey: .content),
-            filePath: try c.decodeIfPresent(String.self, forKey: .file_path) ?? c.decodeIfPresent(String.self, forKey: .filePath),
+            filePath: try c.decodeIfPresent(String.self, forKey: .file_path),
             dirty: (try? c.decodeIfPresent(Bool.self, forKey: .dirty)) ?? false,
             encoding: (try? c.decodeIfPresent(TextEncoding.self, forKey: .encoding)) ?? .utf8,
             diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
             editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at)
         )
-        legacyID = try? c.decodeIfPresent(Int.self, forKey: .id)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -106,27 +102,6 @@ extension PersistedTab: Codable {
     }
 }
 
-/// Window frame stored by older Swift sessions, kept only so the app can migrate it once.
-public struct LegacyWindowFrame: Decodable, Equatable, Sendable {
-    public var x: Double
-    public var y: Double
-    public var width: Double
-    public var height: Double
-
-    public init(x: Double, y: Double, width: Double, height: Double) {
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-    }
-
-    public var isValid: Bool {
-        x.isFinite && y.isFinite && width.isFinite && height.isFinite
-            && width >= Double(LettersDefaults.minWindowWidth)
-            && height >= Double(LettersDefaults.minWindowHeight)
-    }
-}
-
 public struct SessionData: Equatable, Sendable {
     public static let format = "letters-swift"
     public static let version = 2
@@ -135,8 +110,6 @@ public struct SessionData: Equatable, Sendable {
     public var activeTab: Int
     public var settings: Settings
     public var recentlyClosed: ClosedTabHistory
-    /// Decoded from legacy sessions only; never written.
-    public var legacyWindowFrame: LegacyWindowFrame?
     /// Malformed tab and history entries dropped while decoding.
     var skippedEntries = 0
 
@@ -145,14 +118,12 @@ public struct SessionData: Equatable, Sendable {
         tabs: [PersistedTab] = [],
         activeTab: Int = 0,
         settings: Settings = Settings(),
-        recentlyClosed: ClosedTabHistory = ClosedTabHistory(),
-        legacyWindowFrame: LegacyWindowFrame? = nil
+        recentlyClosed: ClosedTabHistory = ClosedTabHistory()
     ) {
         self.tabs = tabs.isEmpty ? [PersistedTab()] : tabs
         self.activeTab = min(max(0, activeTab), self.tabs.count - 1)
         self.settings = settings
         self.recentlyClosed = recentlyClosed
-        self.legacyWindowFrame = legacyWindowFrame?.isValid == true ? legacyWindowFrame : nil
     }
 
     public static func fromState(
@@ -175,12 +146,8 @@ extension SessionData: Codable {
         case version
         case tabs
         case active_tab
-        case activeTab
-        case activeTabId
         case settings
         case recently_closed
-        case window_frame
-        case windowFrame
     }
 
     /// A session without any valid tab is damaged, so the caller falls back to the backup.
@@ -195,21 +162,11 @@ extension SessionData: Codable {
             tabs[i].id = UUID()
         }
 
-        var active = 0
-        if let index = (try? c.decodeIfPresent(Int.self, forKey: .active_tab)) ?? (try? c.decodeIfPresent(Int.self, forKey: .activeTab)) {
-            active = index
-        } else if let legacyID = try? c.decodeIfPresent(Int.self, forKey: .activeTabId),
-                  let index = tabs.firstIndex(where: { $0.legacyID == legacyID }) {
-            active = index
-        }
-
         self.init(
             tabs: tabs,
-            activeTab: active,
+            activeTab: (try? c.decodeIfPresent(Int.self, forKey: .active_tab)) ?? 0,
             settings: (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings(),
-            recentlyClosed: ClosedTabHistory(entries: history?.elements ?? []),
-            legacyWindowFrame: (try? c.decodeIfPresent(LegacyWindowFrame.self, forKey: .window_frame))
-                ?? (try? c.decodeIfPresent(LegacyWindowFrame.self, forKey: .windowFrame))
+            recentlyClosed: ClosedTabHistory(entries: history?.elements ?? [])
         )
         skippedEntries = lossyTabs.skipped + (history?.skipped ?? 0)
     }

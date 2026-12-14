@@ -102,7 +102,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(json?["version"] as? Int == 2)
         #expect(json?["window_frame"] == nil)
 
-        let result = SessionStore.load(from: url, legacyURL: nil)
+        let result = SessionStore.load(from: url)
         guard case .loaded = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(result.session == original)
         #expect(result.session.tabs[0].dirty == false, "scratchpads are never dirty")
@@ -112,78 +112,27 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
-@Test func legacySessionFormatsImportReadOnly() throws {
+@Test func sessionDecodingToleratesInvalidFields() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
-        let legacyURL = dir.appending(path: "session.json")
-        func importLegacy(_ json: String) throws -> SessionData {
-            try Data(json.utf8).write(to: legacyURL)
-            let result = SessionStore.load(from: url, legacyURL: legacyURL)
-            guard case .importedLegacy = result.status else {
-                Issue.record("unexpected status \(result.status)")
-                return result.session
-            }
-            return result.session
-        }
-
-        let rune = try importLegacy("""
-        {
-          "tabs": [
-            { "title": "Draft", "content": "From Rune", "file_path": null, "dirty": false },
-            { "title": "todo.txt", "content": "buy milk", "file_path": "/tmp/todo.txt", "dirty": true }
-          ],
-          "active_tab": 1,
-          "settings": { "theme": "light", "font_size": 17.0, "font_preset": "serif", "custom_font": "Georgia", "spellcheck": false },
-          "window_placement": { "position": [100, 200], "content_size": [900, 640], "scale": 2.0, "maximized": false, "full_screen": false },
-          "unknown_future_field": { "nested": [1, 2, 3] }
-        }
-        """)
-        #expect(rune.tabs.count == 2)
-        #expect(rune.activeTab == 1)
-        #expect(rune.tabs[1].filePath == "/tmp/todo.txt")
-        #expect(rune.settings == Settings(theme: .light, fontSize: 17, fontPreset: .serif, customFont: "Georgia", spellcheck: false))
-
-        let mygo = try importLegacy("""
-        {
-          "version": 1,
-          "activeTabId": 42,
-          "tabs": [
-            { "id": 10, "title": "First", "content": "one" },
-            { "id": 42, "title": "readme.md", "content": "two", "filePath": "/tmp/readme.md", "dirty": true }
-          ],
-          "settings": { "theme": "dark", "fontSize": 22, "fontFamily": "mono", "customFont": "Menlo" }
-        }
-        """)
-        #expect(mygo.tabs.count == 2)
-        #expect(mygo.activeTab == 1, "activeTabId 42 maps to index 1")
-        #expect(mygo.tabs[1].filePath == "/tmp/readme.md")
-        #expect(mygo.tabs[1].dirty)
-        #expect(mygo.settings == Settings(theme: .dark, fontSize: 22, fontPreset: .mono, customFont: "Menlo", spellcheck: true))
-
-        let olderSwift = try importLegacy("""
+        try Data("""
         {
           "tabs": [{ "title": "  Notes\\n", "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
           "active_tab": 7,
           "settings": { "font_size": 999, "theme": "bogus" },
-          "window_frame": { "x": 120, "y": 140, "width": 960, "height": 680 }
+          "unknown_future_field": { "nested": [1, 2, 3] }
         }
-        """)
-        #expect(olderSwift.tabs[0].title == "Notes")
-        #expect(olderSwift.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
-        #expect(olderSwift.activeTab == 0)
-        #expect(olderSwift.settings.fontSize == LettersDefaults.maxFontSize)
-        #expect(olderSwift.settings.theme == .auto)
-        #expect(olderSwift.legacyWindowFrame == LegacyWindowFrame(x: 120, y: 140, width: 960, height: 680))
+        """.utf8).write(to: url)
+        let result = SessionStore.load(from: url)
+        guard case .loaded = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        let session = result.session
+        #expect(session.tabs[0].title == "Notes")
+        #expect(session.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
+        #expect(session.activeTab == 0)
+        #expect(session.settings.fontSize == LettersDefaults.maxFontSize)
+        #expect(session.settings.theme == .auto)
 
-        let legacyBytes = try Data(contentsOf: legacyURL)
-        try SessionStore.save(olderSwift, to: url)
-        #expect(try Data(contentsOf: legacyURL) == legacyBytes, "legacy session must never be written")
-        guard case .loaded = SessionStore.load(from: url, legacyURL: legacyURL).status else {
-            Issue.record("own session file must take precedence")
-            return
-        }
-
-        let fresh = SessionStore.load(from: dir.appending(path: "missing.json"), legacyURL: dir.appending(path: "missing-legacy.json"))
+        let fresh = SessionStore.load(from: dir.appending(path: "missing.json"))
         guard case .fresh = fresh.status else { Issue.record("unexpected status \(fresh.status)"); return }
         #expect(fresh.session.tabs.count == 1)
         #expect(fresh.session.tabs[0].title == "Untitled")
@@ -200,7 +149,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         """
         try Data(json.utf8).write(to: url)
 
-        let result = SessionStore.load(from: url, legacyURL: nil)
+        let result = SessionStore.load(from: url)
         guard case .recovered(let skipped) = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(skipped == 3)
         #expect(result.session.tabs.map(\.content) == ["precious"])
@@ -216,16 +165,16 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
         try SessionStore.save(SessionData(tabs: [PersistedTab(content: "good draft")]), to: url)
-        _ = SessionStore.load(from: url, legacyURL: nil)
+        _ = SessionStore.load(from: url)
         try Data("{not valid json!!!".utf8).write(to: url)
 
-        let result = SessionStore.load(from: url, legacyURL: nil)
+        let result = SessionStore.load(from: url)
         guard case .recovered = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(result.session.tabs.map(\.content) == ["good draft"])
         #expect(result.damagedCopyURL != nil)
 
         try FileManager.default.removeItem(at: SessionStore.backupURL(for: url))
-        let failed = SessionStore.load(from: url, legacyURL: nil)
+        let failed = SessionStore.load(from: url)
         guard case .failed = failed.status else { Issue.record("unexpected status \(failed.status)"); return }
         #expect(failed.session.tabs.count == 1)
         #expect(failed.isSafeToSave, "damaged file was preserved before any overwrite")
@@ -238,7 +187,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let json = #"{"tabs":[{"content":"a"}],"recently_closed":[{"tab":{"content":"kept draft"},"index":0},{"tab":{"content":"closed draft"},"index":"zero"}]}"#
         try Data(json.utf8).write(to: url)
 
-        let result = SessionStore.load(from: url, legacyURL: nil)
+        let result = SessionStore.load(from: url)
         guard case .recovered(1) = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(result.session.recentlyClosed.entries.map(\.tab.content) == ["kept draft"])
         let copy = try #require(result.damagedCopyURL)
@@ -251,12 +200,12 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let url = dir.appending(path: "swift-session.json")
         let backup = SessionStore.backupURL(for: url)
         try SessionStore.save(SessionData(tabs: [PersistedTab(content: "draft")]), to: url)
-        _ = SessionStore.load(from: url, legacyURL: nil)
+        _ = SessionStore.load(from: url)
         let good = try Data(contentsOf: backup)
 
         for json in ["{}", #"{"tabs":null}"#, #"{"tabs":[]}"#, #"{"tabs":[5]}"#] {
             try Data(json.utf8).write(to: url)
-            let result = SessionStore.load(from: url, legacyURL: nil)
+            let result = SessionStore.load(from: url)
             guard case .recovered = result.status else { Issue.record("\(json): unexpected status \(result.status)"); continue }
             #expect(result.session.tabs.map(\.content) == ["draft"], "\(json)")
             #expect(result.damagedCopyURL != nil)
@@ -268,13 +217,11 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 @Test func missingSessionIsRestoredFromBackup() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
-        let legacyURL = dir.appending(path: "session.json")
-        try Data(#"{"tabs":[{"content":"legacy"}]}"#.utf8).write(to: legacyURL)
         try SessionStore.save(SessionData(tabs: [PersistedTab(content: "draft")]), to: url)
-        _ = SessionStore.load(from: url, legacyURL: legacyURL)
+        _ = SessionStore.load(from: url)
         try FileManager.default.removeItem(at: url)
 
-        let result = SessionStore.load(from: url, legacyURL: legacyURL)
+        let result = SessionStore.load(from: url)
         guard case .recovered = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(result.session.tabs.map(\.content) == ["draft"])
         #expect(result.isSafeToSave)
@@ -409,7 +356,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         try SessionStore.save(snapshot, to: sessionURL)
         #expect(try DiskFileIO.readDocument(at: diskURL).text == original, "session autosave must never touch the disk file")
 
-        let restored = SessionStore.load(from: sessionURL, legacyURL: nil).session
+        let restored = SessionStore.load(from: sessionURL).session
         #expect(restored.tabs[0].content == unsaved)
         #expect(restored.tabs[0].dirty)
 
@@ -469,7 +416,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let session = SessionData.fromState(tabs: manager.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
         let url = dir.appending(path: "swift-session.json")
         try SessionStore.save(session, to: url)
-        #expect(SessionStore.load(from: url, legacyURL: nil).session.tabs[0].filePath == spaced.path)
+        #expect(SessionStore.load(from: url).session.tabs[0].filePath == spaced.path)
     }
 }
 

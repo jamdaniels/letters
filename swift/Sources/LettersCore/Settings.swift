@@ -93,19 +93,15 @@ extension Settings: Codable {
     private enum CodingKeys: String, CodingKey {
         case theme
         case font_size
-        case fontSize
         case font_preset
-        case fontPreset
-        case fontFamily
         case custom_font
-        case customFont
         case spellcheck
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func string(_ keys: CodingKeys...) -> String? {
-            keys.lazy.compactMap { try? c.decodeIfPresent(String.self, forKey: $0) }.first
+        func string(_ key: CodingKeys) -> String? {
+            try? c.decodeIfPresent(String.self, forKey: key)
         }
         func size(_ key: CodingKeys) -> Int? {
             guard let value = try? c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return nil }
@@ -113,9 +109,9 @@ extension Settings: Codable {
         }
         self.init(
             theme: ThemePref(normalized: string(.theme)),
-            fontSize: size(.font_size) ?? size(.fontSize) ?? LettersDefaults.fontSize,
-            fontPreset: FontPreset(normalized: string(.font_preset, .fontPreset, .fontFamily)),
-            customFont: string(.custom_font, .customFont) ?? "",
+            fontSize: size(.font_size) ?? LettersDefaults.fontSize,
+            fontPreset: FontPreset(normalized: string(.font_preset)),
+            customFont: string(.custom_font) ?? "",
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true
         )
     }

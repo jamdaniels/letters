@@ -28,12 +28,12 @@ struct SessionAutosaverTests {
         note = "second"
         autosaver.schedule()
         await eventually { FileManager.default.fileExists(atPath: url.path) }
-        #expect(SessionStore.load(from: url, legacyURL: nil).session.tabs.first?.content == "second")
+        #expect(SessionStore.load(from: url).session.tabs.first?.content == "second")
 
         note = "quit"
         autosaver.schedule()
         try autosaver.flush()
-        #expect(SessionStore.load(from: url, legacyURL: nil).session.tabs.first?.content == "quit")
+        #expect(SessionStore.load(from: url).session.tabs.first?.content == "quit")
     }
 
     @Test func failuresAreReportedOnceUntilASaveSucceeds() async throws {

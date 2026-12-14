@@ -4,8 +4,6 @@ public enum SessionLoadStatus: Sendable {
     /// No session file yet.
     case fresh
     case loaded
-    /// Imported read-only from the shared legacy `session.json`.
-    case importedLegacy
     /// The session file was damaged or missing. Its valid entries, or the last good backup, were loaded.
     case recovered(skippedEntries: Int)
     /// The session file could not be read or decoded and no backup worked.
@@ -33,22 +31,14 @@ public enum SessionStore {
         defaultDirectory().appending(path: "swift-session.json", directoryHint: .notDirectory)
     }
 
-    /// Session shared by older Letters prototypes. Only ever read.
-    public static func legacySessionURL() -> URL {
-        defaultDirectory().appending(path: "session.json", directoryHint: .notDirectory)
-    }
-
     static func backupURL(for url: URL) -> URL {
         sibling(of: url, suffix: "backup")
     }
 
-    public static func load(from url: URL = defaultSessionURL(), legacyURL: URL? = legacySessionURL()) -> SessionLoadResult {
+    public static func load(from url: URL = defaultSessionURL()) -> SessionLoadResult {
         guard FileManager.default.fileExists(atPath: url.path) else {
             if let backup = try? decode(Data(contentsOf: backupURL(for: url))) {
                 return SessionLoadResult(session: backup, status: .recovered(skippedEntries: backup.skippedEntries), damagedCopyURL: nil)
-            }
-            if let legacyURL, let legacy = try? decode(Data(contentsOf: legacyURL)) {
-                return SessionLoadResult(session: legacy, status: .importedLegacy, damagedCopyURL: nil)
             }
             return SessionLoadResult(session: SessionData(), status: .fresh, damagedCopyURL: nil)
         }
