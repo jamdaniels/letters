@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Builds Letters (release) and installs "Letters Rune.app" into ~/Applications with Rune's own
-# bundler, scripts/mac-app (ad-hoc signed, waits for the app's Rune ready receipt).
+# Builds "Letters Rune.app" with `rune bundle` (config in Cargo.toml [package.metadata.rune.bundle])
+# and installs it into ~/Applications with Rune's scripts/mac-app (atomic swap, relaunch, ready check).
+# Needs the Rune CLI: cargo install --git https://github.com/anomalyco/rune --branch dev rune-cli
 # Usage: ./build.sh [extra mac-app flags, e.g. --only-relaunch to install without launching]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
-cargo build --release
+rune bundle --format app
 
 # The Rune checkout Cargo uses for this build (it ships scripts/mac-app).
 RUNE_DIR="$(cargo metadata --format-version 1 | python3 -c '
@@ -19,8 +21,5 @@ print(os.path.dirname(os.path.dirname(os.path.dirname(rune["manifest_path"]))))
 
 "$RUNE_DIR/scripts/mac-app" \
   --name "Letters Rune" --id app.letters.rune --exe letters \
-  --bin target/release/letters \
-  --icon resources/AppIcon.icns \
-  --import-type public.plain-text:Editor \
-  --import-type net.daringfireball.markdown:Editor \
+  --bundle "target/bundle/Letters Rune.app" \
   "$@"
