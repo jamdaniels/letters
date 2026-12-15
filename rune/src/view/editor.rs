@@ -1,8 +1,8 @@
-//! Main plain-text editor canvas with windowed Find highlights and idle caret blink control.
+//! Main plain-text editor canvas with windowed Find highlights.
 
 use rune::{
-    El, Family, KeyEvent, ScrollSpec, Spring, TextHighlight, TextStyle, Transition, Tx, col,
-    edit_access_opt, text_input,
+    El, Family, ScrollSpec, Spring, TextHighlight, TextStyle, Transition, Tx, col, edit_access_opt,
+    text_input,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -32,7 +32,6 @@ pub(super) fn editor_pane(s: &LettersState, p: Palette) -> El {
         .transition(Transition::none())
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
-        .caret_blink(s.caret_blinking_active())
         .spellcheck(s.settings.spellcheck && tab.edit.text.len() <= SPELLCHECK_MAX_BYTES)
         .color(p.text)
         .caret(p.caret, p.selection)
@@ -40,14 +39,7 @@ pub(super) fn editor_pane(s: &LettersState, p: Palette) -> El {
         .on_edit_opt(edit_access_opt(move |s: &mut LettersState| {
             s.tab_by_id_mut(tab_id).map(|t| &mut t.edit)
         }))
-        .on_input_change(|s: &mut LettersState, tx: &mut Tx| s.on_editor_changed(tx))
-        .on_focus_change(|s: &mut LettersState, focused: bool, tx: &mut Tx| {
-            s.on_editor_focus_change(focused, tx)
-        })
-        .on_input_key(|s: &mut LettersState, _ev: &KeyEvent, tx: &mut Tx| {
-            s.poke_caret_blink(tx);
-            false
-        });
+        .on_input_change(|s: &mut LettersState, tx: &mut Tx| s.on_editor_changed(tx));
 
     if s.find.open && !s.find.matches.is_empty() {
         let total = s.find.matches.len();

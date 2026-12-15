@@ -5,31 +5,28 @@ use std::hash::{Hash, Hasher};
 
 use rune::tok::motion;
 use rune::{
-    ChromeInsets, Color, Drag, DragAutoScroll, El, Key, KeyEvent, PointerPress, PopupItem,
-    PopupMenu, ScrollFade, Side, Spring, Tx, edit_access_opt, el, icon, memo, row, text,
+    ChromeInsets, Color, Drag, DragAutoScroll, El, Key, KeyEvent, Orientation, PointerPress,
+    PopupItem, PopupMenu, ScrollFade, Side, Spring, Tx, edit_access_opt, el, icon, memo, row, text,
     text_input,
 };
+use rune_kit::headless::Button;
 
 use crate::menus::REVEAL_TITLE;
 use crate::state::{LettersState, TAB_GAP};
 use crate::theme::{ICON_CLOSE, ICON_PLUS, Palette};
 
-use super::{keys_close_tab, keys_new_tab, ui_font};
+use super::{KEYCAPS, ui_font};
 
 /// Spring for tabs and the "+" button when tabs are added, closed or moved.
 const TAB_MOTION: Spring = Spring::new(0.18, 0.0);
 
 fn tab_bar_version(s: &LettersState, dark: bool, left_pad: f32, right_pad: f32) -> u64 {
     let mut h = DefaultHasher::new();
-    s.tab_bar_rev.hash(&mut h);
     s.active.hash(&mut h);
     dark.hash(&mut h);
     left_pad.to_bits().hash(&mut h);
     right_pad.to_bits().hash(&mut h);
 
-    // Hash lightweight tab headers so direct field mutations (e.g. in tests) cannot produce
-    // stale memo reuse under `MemoVerifyMode::STRICT`, while still skipping the full `El`
-    // build on every editor keystroke.
     s.tabs.len().hash(&mut h);
     for tab in &s.tabs {
         tab.id.hash(&mut h);
@@ -46,12 +43,11 @@ fn tab_bar_version(s: &LettersState, dark: bool, left_pad: f32, right_pad: f32) 
         r.edit.focus.hash(&mut h);
         r.edit.focused.hash(&mut h);
         r.edit.preedit().hash(&mut h);
-        s.caret_blinking_active().hash(&mut h);
     } else {
         false.hash(&mut h);
     }
 
-    if let Some(d) = s.tab_drag.as_ref().filter(|d| d.active) {
+    if let Some(d) = s.tab_drag.dragging() {
         true.hash(&mut h);
         d.tab_id.hash(&mut h);
         d.from.hash(&mut h);
@@ -88,10 +84,15 @@ pub(super) fn tab_bar(
     memo("tab-bar", version, || {
         let mut strip = row()
             .key("tab-strip-inner")
+            .role("tablist")
+            .label("Open tabs")
+            .orientation(Orientation::Horizontal)
+            .focus_group()
             .center_y()
             .gap(TAB_GAP)
             .drawn_rect_into(&s.tab_strip_rect);
 
+        let tab_count = s.tabs.len();
         for (idx, tab) in s.tabs.iter().enumerate() {
             let is_active = idx == s.active;
             let tab_id = tab.id;
@@ -100,7 +101,6 @@ pub(super) fn tab_bar(
                     .key("tab-rename-input")
                     .single_line()
                     .select_all_on_focus(true)
-                    .caret_blink(s.caret_blinking_active())
                     .min_w(72.0)
                     .max_w(180.0)
                     .color(p.text)
@@ -108,7 +108,6 @@ pub(super) fn tab_bar(
                     .on_edit_opt(edit_access_opt(|s: &mut LettersState| {
                         s.renaming.as_mut().map(|r| &mut r.edit)
                     }))
-                    .on_input_change(|s: &mut LettersState, _: &mut Tx| s.on_rename_changed())
                     .on_submit(|s: &mut LettersState, tx: &mut Tx| s.commit_rename(tx))
                     .on_input_key(|s: &mut LettersState, ev: &KeyEvent, tx: &mut Tx| {
                         if ev.key == Key::Escape {
@@ -137,16 +136,16 @@ pub(super) fn tab_bar(
                 continue;
             }
 
-            let is_dragging_this = s
-                .tab_drag
-                .as_ref()
-                .is_some_and(|d| d.active && d.tab_id == tab_id);
+            let is_dragging_this = s.tab_drag.is_dragging_tab(tab_id);
 
             let mut tab_el = row()
                 .key(format!("tab-{tab_id}"))
                 .role("tab")
                 .label(tab.title.clone())
-                .checked(is_active)
+                .position_in_set(idx + 1, tab_count)
+                .focusable(true)
+                .focus_selected(is_active)
+                .press_on_return()
                 .shrink_by(0.0)
                 .h(28.0)
                 .pl(11.0)
@@ -169,8 +168,7 @@ pub(super) fn tab_bar(
                     s.handle_tab_drag(tab_id, d, tx);
                 })
                 .on_press(move |s: &mut LettersState, tx: &mut Tx| {
-                    if s.swallow_tab_click_id == Some(tab_id) {
-                        s.swallow_tab_click_id = None;
+                    if s.tab_drag.take_swallow_click(tab_id) {
                         return;
                     }
                     s.select_tab_by_id(tab_id, tx);
@@ -223,7 +221,7 @@ pub(super) fn tab_bar(
                     .paint_order(10)
                     .shadow(2.0, 8.0, p.shadow_sm);
             } else {
-                let shift_x = s.tab_drag.as_ref().map_or(0.0, |d| d.visual_shift(idx));
+                let shift_x = s.tab_drag.visual_shift(idx);
                 tab_el = tab_el.offset(shift_x, 0.0).offset_motion(motion::SNAPPY);
             }
 
@@ -267,24 +265,25 @@ pub(super) fn tab_bar(
             title_group = title_group.child(title_slot);
             tab_el = tab_el.child(title_group);
 
-            let close_btn = el()
-                .key(format!("tab-close-{tab_id}"))
-                .role("button")
-                .label(format!("Close {}", tab.title))
-                .help("Close Tab")
-                .help_keys(keys_close_tab())
-                .help_side(Side::Bottom)
-                .w(26.0)
-                .h_full()
-                .center()
-                .hover(p.tab_close_hover)
-                .press(p.tab_close_press)
-                .on_press(move |s: &mut LettersState, tx: &mut Tx| s.close_tab_by_id(tab_id, tx))
-                .child(icon(&ICON_CLOSE, 15.0).color(if is_active {
-                    p.text_secondary
-                } else {
-                    p.text_muted.alpha(0.75)
-                }));
+            let close_btn = Button::new(
+                el().key(format!("tab-close-{tab_id}"))
+                    .help("Close Tab")
+                    .help_keys([KEYCAPS.close_tab.as_str()])
+                    .help_side(Side::Bottom)
+                    .w(26.0)
+                    .h_full()
+                    .center()
+                    .hover(p.tab_close_hover)
+                    .press(p.tab_close_press)
+                    .child(icon(&ICON_CLOSE, 15.0).color(if is_active {
+                        p.text_secondary
+                    } else {
+                        p.text_muted.alpha(0.75)
+                    })),
+            )
+            .label(format!("Close {}", tab.title))
+            .on_press(move |s: &mut LettersState, tx: &mut Tx| s.close_tab_by_id(tab_id, tx))
+            .build();
 
             tab_el = tab_el.child(close_btn);
             strip = strip.child(tab_el);
@@ -304,23 +303,24 @@ pub(super) fn tab_bar(
             .scroll_drag_auto_scroll(DragAutoScroll::new(40.0, 420.0).on_pointer_drag(true))
             .child(strip);
 
-        let add_btn = el()
-            .key("tab-add")
-            .role("button")
-            .label("New tab")
-            .help("New Tab")
-            .help_keys(keys_new_tab())
-            .help_side(Side::Bottom)
-            .size(28.0, 28.0)
-            .shrink_by(0.0)
-            .motion(TAB_MOTION)
-            .ml(4.0)
-            .radius(7.0)
-            .center()
-            .hover(p.button_hover)
-            .press(p.button_press)
-            .on_press(|s: &mut LettersState, tx: &mut Tx| s.new_tab(tx))
-            .child(icon(&ICON_PLUS, 13.5).color(p.text_secondary));
+        let add_btn = Button::new(
+            el().key("tab-add")
+                .help("New Tab")
+                .help_keys([KEYCAPS.new_tab.as_str()])
+                .help_side(Side::Bottom)
+                .size(28.0, 28.0)
+                .shrink_by(0.0)
+                .motion(TAB_MOTION)
+                .ml(4.0)
+                .radius(7.0)
+                .center()
+                .hover(p.button_hover)
+                .press(p.button_press)
+                .child(icon(&ICON_PLUS, 13.5).color(p.text_secondary)),
+        )
+        .label("New tab")
+        .on_press(|s: &mut LettersState, tx: &mut Tx| s.new_tab(tx))
+        .build();
 
         let drag_spacer = el()
             .key("tab-bar-drag-spacer")
@@ -332,7 +332,6 @@ pub(super) fn tab_bar(
 
         row()
             .key("tab-bar")
-            .role("tablist")
             .w_full()
             .h(44.0)
             .pl(left_pad)

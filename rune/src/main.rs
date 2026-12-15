@@ -11,9 +11,7 @@ mod state;
 mod theme;
 mod view;
 
-use rune::{
-    App, AppSpec, Chrome, ColorScheme, CpuFirst, GpuMemoryPolicy, PrewarmEffects, WindowPlacement,
-};
+use rune::{App, AppSpec, Chrome, ColorScheme, GpuMemoryPolicy, PrewarmEffects, WindowPlacement};
 
 use crate::model::{Tab, ThemePref, system_time_to_unix_secs};
 use crate::session::SessionLoad;
@@ -120,6 +118,9 @@ fn main() {
         .is_some()
         .then(|| (rune::time::now(), rune::process_age().unwrap_or_default()));
     rune::marks::mark("main.entered");
+    if !rune::is_headless() {
+        rune::prewarm_gpu();
+    }
     rune::set_app_id("app.letters.rune");
     // Windows: title bar, taskbar and Alt+Tab icon from the exe's icon resource (build.rs).
     #[cfg(windows)]
@@ -146,7 +147,6 @@ fn main() {
 
     let mut base = App::new(app_spec())
         .color_scheme(ColorScheme::System)
-        .cpu_first(CpuFirst::Only)
         .gpu_memory_policy(GpuMemoryPolicy::MemoryUsage)
         .prewarm_effects(PrewarmEffects::NONE)
         .chrome(Chrome {
@@ -467,12 +467,7 @@ mod tests {
         rt.frame(0.032);
         rt.pointer_move(x3 + 40.0, y1);
         rt.frame(0.048);
-        assert!(
-            rt.state
-                .tab_drag
-                .as_ref()
-                .is_some_and(|d| d.active && d.to == 2)
-        );
+        assert!(rt.state.tab_drag.dragging().is_some_and(|d| d.to == 2));
         rt.pointer_up(x3 + 40.0, y1);
         rt.frame(0.064);
 
@@ -563,41 +558,6 @@ mod tests {
             old_opacity <= 1e-4,
             "expected previous tab editor to disappear immediately, got opacity {old_opacity}"
         );
-    }
-
-    #[test]
-    fn idle_caret_blink_pauses_after_inactivity_and_restarts_on_input() {
-        let mut rt = App::new(app_spec())
-            .strict_keys(true)
-            .with_state(LettersState::default_ephemeral())
-            .headless_runtime(WINDOW_SIZE, Env::new(true, 2.0));
-        rt.verify_memos(MemoVerifyMode::STRICT);
-        rt.frame(0.0);
-
-        // Editing wakes caret blinking.
-        rt.update(|s, tx| {
-            s.active_tab_mut().edit.replace_text("hello");
-            s.on_editor_changed(tx);
-        });
-        rt.frame(0.1);
-        assert!(rt.state.caret_blinking_active());
-
-        // Still blinking before the 6s idle cutoff (`frame` takes delta seconds).
-        rt.frame(3.0);
-        assert!(rt.state.caret_blinking_active());
-
-        // Pauses to steady caret after brief inactivity so CpuFirst::Only hits 0% idle CPU.
-        rt.frame(3.5);
-        assert!(!rt.state.caret_blinking_active());
-
-        // New input immediately restarts blinking.
-        rt.update(|s, tx| s.poke_caret_blink(tx));
-        rt.frame(0.1);
-        assert!(rt.state.caret_blinking_active());
-
-        // And settles back to steady once idle again.
-        rt.frame(6.5);
-        assert!(!rt.state.caret_blinking_active());
     }
 
     #[test]

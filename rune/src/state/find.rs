@@ -61,7 +61,6 @@ impl LettersState {
         self.find.query.focus = self.find.query.text.len();
         let caret = self.active_tab().edit.focus;
         self.schedule_find(Some(caret), true, tx);
-        self.poke_caret_blink(tx);
         tx.focus_when_shown("find-input", false);
     }
 
@@ -79,7 +78,6 @@ impl LettersState {
         let edit = &self.active_tab().edit;
         let caret = edit.anchor.min(edit.focus);
         self.schedule_find(Some(caret), true, tx);
-        self.poke_caret_blink(tx);
     }
 
     pub fn step_find(&mut self, forward: bool, tx: &mut Tx) {

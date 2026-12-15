@@ -2,12 +2,13 @@
 
 use rune::tok::motion;
 use rune::{Color, Cx, El, LiveRegion, Tx, el, icon, row, text};
+use rune_kit::headless::Button;
 
 use crate::model::{format_edited_indicator, format_word_count, next_local_midnight_unix_ms};
 use crate::state::LettersState;
 use crate::theme::{ICON_CHECK, ICON_COPY, ICON_SETTINGS, Palette};
 
-use super::{keys_copy_all, keys_settings, mono_status_font, ui_font};
+use super::{KEYCAPS, mono_status_font, ui_font};
 
 pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette) -> El {
     let tab = s.active_tab();
@@ -59,12 +60,19 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
             );
     }
 
-    let mut left = row().key("status-left").center_y().gap(12.0).child(meta);
+    let mut left = row()
+        .key("status-left")
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .gap(12.0)
+        .child(meta);
 
     if let Some((msg, is_error, _)) = &s.notice {
         left = left.child(
             text(msg.clone())
                 .key("status-notice")
+                .truncate()
                 .role(if *is_error { "alert" } else { "status" })
                 .live_region(if *is_error {
                     LiveRegion::Assertive
@@ -83,10 +91,8 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
     let has_content = !tab.edit.text.is_empty();
     let copied = s.copy_feedback.is_some_and(|(id, _)| id == tab.id);
 
-    let mut copy_btn = el()
+    let mut copy_visual = el()
         .key("copy-content")
-        .role("button")
-        .label(if copied { "Copied" } else { "Copy all" })
         .help(if copied { "Copied" } else { "Copy all" })
         .keeps_text_selection()
         .size(26.0, 26.0)
@@ -107,43 +113,42 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
         );
 
     if !copied {
-        copy_btn = copy_btn.help_keys(keys_copy_all());
+        copy_visual = copy_visual.help_keys([KEYCAPS.copy_all.as_str()]);
+    }
+    if has_content {
+        copy_visual = copy_visual.hover(p.button_hover).press(p.button_press);
     }
 
-    if has_content {
-        copy_btn = copy_btn
-            .focusable(true)
+    let copy_btn = Button::new(copy_visual)
+        .label(if copied { "Copied" } else { "Copy all" })
+        .disabled(!has_content)
+        .on_press(|s: &mut LettersState, tx: &mut Tx| s.copy_active_content(tx))
+        .build();
+
+    let cog_btn = Button::new(
+        el().key("settings-trigger")
+            .help("Settings")
+            .help_keys([KEYCAPS.settings.as_str()])
+            .size(26.0, 26.0)
+            .radius(6.0)
+            .center()
+            .fill(if s.settings_open {
+                p.button_hover
+            } else {
+                Color::TRANSPARENT
+            })
             .hover(p.button_hover)
             .press(p.button_press)
-            .on_press(|s: &mut LettersState, tx: &mut Tx| s.copy_active_content(tx));
-    } else {
-        copy_btn = copy_btn.disabled(true);
-    }
-
-    let cog_btn = el()
-        .key("settings-trigger")
-        .role("button")
-        .label("Settings")
-        .help("Settings")
-        .help_keys(keys_settings())
-        .expanded(s.settings_open)
-        .focusable(true)
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .fill(if s.settings_open {
-            p.button_hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(p.button_hover)
-        .press(p.button_press)
-        .on_press(|s: &mut LettersState| s.toggle_settings())
-        .child(icon(&ICON_SETTINGS, 15.0).color(if s.settings_open {
-            p.text
-        } else {
-            p.text_muted
-        }));
+            .child(icon(&ICON_SETTINGS, 15.0).color(if s.settings_open {
+                p.text
+            } else {
+                p.text_muted
+            })),
+    )
+    .label("Settings")
+    .expanded(s.settings_open)
+    .on_press(|s: &mut LettersState| s.toggle_settings())
+    .build();
 
     let actions = row()
         .key("status-actions")
@@ -159,6 +164,7 @@ pub(super) fn status_bar(s: &LettersState, cx: &mut Cx<LettersState>, p: Palette
         .pl(14.0)
         .pr(6.0)
         .pb(4.0)
+        .gap(8.0)
         .center_y()
         .justify_between()
         .child(left)

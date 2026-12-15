@@ -7,72 +7,45 @@ mod settings;
 mod status_bar;
 mod tab_bar;
 
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use rune::{Cx, El, Family, HelpLook, Shadow, Side, TextStyle, Tx, col};
 
-use crate::menus::shortcut;
+use crate::menus::{keys, shortcut};
 use crate::model::DEFAULT_SANS_FAMILY;
 use crate::state::LettersState;
 use crate::theme::Palette;
 
-fn cached_keycap(cell: &'static OnceLock<String>, spec: &str) -> [&'static str; 1] {
-    let label = cell.get_or_init(|| {
-        let sep = if cfg!(target_os = "macos") { " " } else { "+" };
-        shortcut(spec).menu_keycaps().join(sep)
-    });
-    [label.as_str()]
+pub(super) struct Keycaps {
+    pub new_tab: String,
+    pub close_tab: String,
+    pub find_prev: String,
+    pub find_next: String,
+    pub escape: String,
+    pub zoom_out: String,
+    pub zoom_reset: String,
+    pub zoom_in: String,
+    pub copy_all: String,
+    pub settings: String,
 }
 
-pub(super) fn keys_new_tab() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+t")
+fn format_keycap(spec: &str) -> String {
+    let sep = if cfg!(target_os = "macos") { " " } else { "+" };
+    shortcut(spec).menu_keycaps().join(sep)
 }
 
-pub(super) fn keys_close_tab() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+w")
-}
-
-pub(super) fn keys_find_prev() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+shift+g")
-}
-
-pub(super) fn keys_find_next() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+g")
-}
-
-pub(super) fn keys_escape() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "escape")
-}
-
-pub(super) fn keys_zoom_out() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+-")
-}
-
-pub(super) fn keys_zoom_reset() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+0")
-}
-
-pub(super) fn keys_zoom_in() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+=")
-}
-
-pub(super) fn keys_copy_all() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+shift+c")
-}
-
-pub(super) fn keys_settings() -> [&'static str; 1] {
-    static CELL: OnceLock<String> = OnceLock::new();
-    cached_keycap(&CELL, "mod+,")
-}
+pub(super) static KEYCAPS: LazyLock<Keycaps> = LazyLock::new(|| Keycaps {
+    new_tab: format_keycap(keys::NEW_TAB),
+    close_tab: format_keycap(keys::CLOSE_TAB),
+    find_prev: format_keycap(keys::FIND_PREV),
+    find_next: format_keycap(keys::FIND_NEXT),
+    escape: format_keycap("escape"),
+    zoom_out: format_keycap(keys::ZOOM_OUT),
+    zoom_reset: format_keycap(keys::ZOOM_RESET),
+    zoom_in: format_keycap(keys::ZOOM_IN),
+    copy_all: format_keycap(keys::COPY_ALL),
+    settings: format_keycap(keys::SETTINGS),
+});
 
 pub(super) fn ui_font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)

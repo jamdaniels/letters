@@ -22,32 +22,18 @@ use crate::session::{
 };
 
 pub use find::FindOutcome;
-pub use tabs::{RenameState, TAB_GAP, TabDragState};
+pub use tabs::{RenameState, TAB_GAP, TabDrag};
 
 pub const AUTOSAVE_WAKE: WakeKey = WakeKey::new(1);
 pub const NOTICE_WAKE: WakeKey = WakeKey::new(2);
-pub const CARET_IDLE_WAKE: WakeKey = WakeKey::new(3);
-pub const COPY_FEEDBACK_WAKE: WakeKey = WakeKey::new(4);
+pub const COPY_FEEDBACK_WAKE: WakeKey = WakeKey::new(3);
 const AUTOSAVE_DEBOUNCE_SECS: f64 = 0.45;
 const NOTICE_DURATION_SECS: f64 = 3.5;
-const CARET_BLINK_IDLE_SECS: f64 = 6.0;
 const COPY_FEEDBACK_SECS: f64 = 1.5;
 const FIND_DEBOUNCE_MS: u64 = 40;
 /// Longest close or quit waits for queued disk writes.
 const QUIT_DISK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Caret blink activity state machine: blinks briefly after user input, then settles steady so
-/// an idle window wakes zero times per second.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum CaretBlink {
-    #[default]
-    Steady,
-    Blinking {
-        idle_at: f64,
-    },
-}
-
-/// Session autosave state machine.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AutosaveState {
     #[default]
@@ -107,12 +93,9 @@ pub struct LettersState {
     pub settings_open: bool,
     pub custom_font_edit: TextEdit,
     pub renaming: Option<RenameState>,
-    pub tab_drag: Option<TabDragState>,
+    pub tab_drag: TabDrag,
     pub tab_drag_offset: Live<[f32; 2]>,
     pub tab_strip_rect: Live<[f32; 4]>,
-    pub swallow_tab_click_id: Option<u64>,
-    pub tab_bar_rev: u64,
-    pub caret_blink: CaretBlink,
     /// Where the session autosaves; `None` (tests, headless runs) never persists.
     pub session_path: Option<PathBuf>,
     pub autosave: AutosaveState,
@@ -122,8 +105,7 @@ pub struct LettersState {
     pub needs_initial_sync: bool,
     pub drop_hover: bool,
     pub window_placement: Option<WindowPlacement>,
-    pub app_handle: Option<AppHandle<LettersState>>,
-    /// Background disk work; `None` in tests, where it runs inline.
+    /// Background disk work and app handle; `None` in tests, where I/O runs inline.
     pub disk: Option<Disk>,
     /// Recently closed tabs for Reopen Closed Tab (persisted).
     pub closed: ClosedTabs,
@@ -140,7 +122,7 @@ impl LettersState {
         session_path: Option<PathBuf>,
         loaded: SessionLoad,
     ) -> Self {
-        let disk = app_handle.clone().map(Disk::new);
+        let disk = app_handle.map(Disk::new);
         let window_placement = loaded
             .data
             .as_ref()
@@ -180,19 +162,16 @@ impl LettersState {
             active,
             next_tab_id,
             settings,
-            find: FindState::new(),
+            find: FindState::default(),
             find_results: Latest::default().debounce(Duration::from_millis(FIND_DEBOUNCE_MS)),
             find_async: false,
             find_text_cache: None,
             settings_open: false,
             custom_font_edit,
             renaming: None,
-            tab_drag: None,
+            tab_drag: TabDrag::Idle,
             tab_drag_offset: Live::new([0.0, 0.0]),
             tab_strip_rect: Live::new([0.0; 4]),
-            swallow_tab_click_id: None,
-            tab_bar_rev: 0,
-            caret_blink: CaretBlink::Steady,
             session_path,
             autosave: AutosaveState::Clean,
             notice: None,
@@ -200,7 +179,6 @@ impl LettersState {
             needs_initial_sync: true,
             drop_hover: false,
             window_placement,
-            app_handle,
             disk,
             closed,
             session_problem: loaded.problem,
@@ -237,30 +215,8 @@ impl LettersState {
         queued
     }
 
-    pub fn bump_tab_bar(&mut self) {
-        self.tab_bar_rev = self.tab_bar_rev.wrapping_add(1);
-    }
-
-    pub fn caret_blinking_active(&self) -> bool {
-        matches!(self.caret_blink, CaretBlink::Blinking { .. })
-    }
-
-    pub fn poke_caret_blink(&mut self, tx: &mut Tx) {
-        let idle_at = tx.clock() + CARET_BLINK_IDLE_SECS;
-        self.caret_blink = CaretBlink::Blinking { idle_at };
-        tx.wake_after_key(
-            CARET_IDLE_WAKE,
-            Duration::from_secs_f64(CARET_BLINK_IDLE_SECS),
-        );
-    }
-
-    pub fn on_editor_focus_change(&mut self, focused: bool, tx: &mut Tx) {
-        if focused {
-            self.poke_caret_blink(tx);
-        } else {
-            self.caret_blink = CaretBlink::Steady;
-            tx.cancel_wake(CARET_IDLE_WAKE);
-        }
+    pub(super) fn app_handle(&self) -> Option<&AppHandle<LettersState>> {
+        self.disk.as_ref().map(|d| &d.handle)
     }
 
     pub fn active_tab(&self) -> &Tab {
@@ -445,8 +401,6 @@ impl LettersState {
         });
     }
 
-    // --- Editor edits ---
-
     pub fn on_editor_changed(&mut self, tx: &mut Tx) {
         let was_dirty = self.active_tab().dirty;
         let active_id = self.active_tab().id;
@@ -463,25 +417,21 @@ impl LettersState {
             tx.cancel_wake(COPY_FEEDBACK_WAKE);
         }
         if self.active_tab().dirty != was_dirty {
-            self.bump_tab_bar();
             self.sync_window_title(tx);
         }
         if self.find.open {
             let caret = self.active_tab().edit.focus;
             self.schedule_find(Some(caret), false, tx);
         }
-        self.poke_caret_blink(tx);
         self.schedule_autosave(tx);
     }
-
-    // --- Frame poll (initial sync + async find + debounced autosave + notice & caret idle) ---
 
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if self.needs_initial_sync {
             self.needs_initial_sync = false;
             self.apply_editor_font(tx);
-            self.apply_theme(tx);
+            self.apply_theme();
             self.sync_window_title(tx);
             self.focus_active_editor(tx);
             tx.instant();
@@ -489,12 +439,10 @@ impl LettersState {
         if self.drain_find_results(tx) {
             changed = true;
         }
-        if let AutosaveState::Scheduled { due } = self.autosave {
-            if now >= due {
-                self.autosave(tx);
-            } else {
-                tx.wake_at_key(AUTOSAVE_WAKE, due);
-            }
+        if let AutosaveState::Scheduled { due } = self.autosave
+            && now >= due
+        {
+            self.autosave(tx);
         }
         if let Some((_, _, due)) = self.notice
             && now >= due
@@ -506,12 +454,6 @@ impl LettersState {
             && now >= due
         {
             self.copy_feedback = None;
-            changed = true;
-        }
-        if let CaretBlink::Blinking { idle_at } = self.caret_blink
-            && now >= idle_at
-        {
-            self.caret_blink = CaretBlink::Steady;
             changed = true;
         }
         changed

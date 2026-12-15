@@ -6,28 +6,32 @@ use rune::{FileDialogOptions, MessageButton, MessageDialog, Tx};
 
 use crate::model::{Tab, content_fingerprint};
 use crate::session::{
-    Document, FileVersion, WriteOutcome, file_version, read_document, read_files_for_open,
-    write_document,
+    Document, FileVersion, WriteOutcome, file_version, read_document, read_document_if_exists,
+    read_files_for_open, write_document,
 };
 
-use super::LettersState;
+use super::{LettersState, TabDrag};
+
+enum RestoredOutcome {
+    Read(Option<Result<Document, String>>),
+    DeferredVersion(Option<FileVersion>),
+}
 
 impl LettersState {
-    /// Opens any file; files that aren't plain text are refused when read.
-    pub fn open_file_dialog(&mut self, tx: &mut Tx) {
-        let mut opts = FileDialogOptions {
-            title: "Open Files".into(),
-            ..Default::default()
-        };
-        if let Some(dir) = self
-            .active_tab()
-            .file_path
+    fn tab_parent_dir(tab: &Tab) -> Option<PathBuf> {
+        tab.file_path
             .as_ref()
             .and_then(|p| p.parent())
             .map(|p| p.to_path_buf())
-        {
-            opts.directory = Some(dir);
-        }
+    }
+
+    /// Opens any file; files that aren't plain text are refused when read.
+    pub fn open_file_dialog(&mut self, tx: &mut Tx) {
+        let opts = FileDialogOptions {
+            title: "Open Files".into(),
+            directory: Self::tab_parent_dir(self.active_tab()),
+            ..Default::default()
+        };
         tx.open_files(opts, |s: &mut LettersState, result, tx| match result {
             Ok(Some(paths)) => s.open_paths(&paths, tx),
             Ok(None) => {}
@@ -85,9 +89,8 @@ impl LettersState {
             self.tabs.push(Tab::from_document(id, path, doc));
             self.active = self.tabs.len() - 1;
         }
-        self.tab_drag = None;
+        self.tab_drag = TabDrag::Idle;
         self.tab_drag_offset.set([0.0, 0.0]);
-        self.bump_tab_bar();
         self.show_active_tab(tx);
     }
 
@@ -120,28 +123,18 @@ impl LettersState {
         tab.deferred_load && !tab.dirty && tab.edit.text.is_empty()
     }
 
-    /// Populates a deferred, clean, empty tab from `doc`.
     fn apply_deferred_to_tab(&mut self, idx: usize, doc: Document, tx: &mut Tx) {
-        let was_dirty = self.tabs[idx].dirty;
         let is_active = idx == self.active.min(self.tabs.len() - 1);
         self.tabs[idx].apply_deferred_document(doc);
         tx.instant();
         if is_active && self.find.open {
             self.schedule_find(Some(0), false, tx);
         }
-        if self.tabs[idx].dirty != was_dirty {
-            self.bump_tab_bar();
-        }
         self.sync_window_title(tx);
     }
 
-    /// Makes tab `idx` match its file as just read.
     fn apply_to_tab(&mut self, idx: usize, doc: Document, tx: &mut Tx) {
-        let was_dirty = self.tabs[idx].dirty;
         self.tabs[idx].apply_document(doc);
-        if self.tabs[idx].dirty != was_dirty {
-            self.bump_tab_bar();
-        }
         if idx == self.active.min(self.tabs.len() - 1) && self.find.open {
             let caret = self.active_tab().edit.focus;
             self.schedule_find(Some(caret), false, tx);
@@ -188,7 +181,7 @@ impl LettersState {
         };
         self.run_io(
             tx,
-            move || path.exists().then(|| read_document(&path)),
+            move || read_document_if_exists(&path),
             move |s, found, tx| s.finish_deferred_load(tab_id, found, tx),
         );
     }
@@ -213,15 +206,10 @@ impl LettersState {
                 true
             }
             None => {
-                let was_dirty = self.tabs[idx].dirty;
                 if !self.tabs[idx].deferred_load {
                     return false;
                 }
-                self.tabs[idx].deferred_load = false;
                 self.tabs[idx].mark_file_missing();
-                if self.tabs[idx].dirty != was_dirty {
-                    self.bump_tab_bar();
-                }
                 self.sync_window_title(tx);
                 self.schedule_autosave(tx);
                 true
@@ -229,11 +217,12 @@ impl LettersState {
         }
     }
 
-    /// After launch: reload clean tabs whose file changed, load deferred clean tabs from disk,
-    /// read the disk baseline of unsaved ones (so undoing back to it clears the dirty dot), and
-    /// mark tabs whose file is gone.
+    /// After launch: reload clean tabs whose file changed, load the active deferred tab from disk,
+    /// stat inactive deferred tabs without pulling their text into RAM, read disk baselines for
+    /// unsaved tabs (so undoing back clears the dirty dot), and mark tabs whose file is gone.
     pub fn refresh_restored_tabs(&mut self, tx: &mut Tx) {
-        type Restored = (u64, PathBuf, Option<FileVersion>, bool, bool);
+        type Restored = (u64, PathBuf, Option<FileVersion>, bool, bool, bool);
+        let active_id = self.active_tab().id;
         let restored: Vec<Restored> = self
             .tabs
             .iter()
@@ -244,6 +233,7 @@ impl LettersState {
                     t.disk_version,
                     t.dirty,
                     t.deferred_load,
+                    t.id == active_id,
                 ))
             })
             .collect();
@@ -255,9 +245,21 @@ impl LettersState {
             move || {
                 restored
                     .into_iter()
-                    .filter_map(|(id, path, version, dirty, deferred)| {
-                        // A clean, already-loaded tab whose file is unchanged needs no read.
-                        // Deferred tabs are ALWAYS read from disk even when version matches.
+                    .filter_map(|(id, path, version, dirty, deferred, is_active)| {
+                        // Inactive deferred tabs stay unloaded: only stat them so missing files
+                        // and mtime updates are caught without loading large bodies into RAM.
+                        if deferred && !is_active {
+                            let current = file_version(&path);
+                            if current == version && current.is_some() {
+                                return None;
+                            }
+                            return Some((
+                                id,
+                                version,
+                                dirty,
+                                RestoredOutcome::DeferredVersion(current),
+                            ));
+                        }
                         if !deferred
                             && !dirty
                             && version.is_some()
@@ -265,15 +267,15 @@ impl LettersState {
                         {
                             return None;
                         }
-                        let found = path.exists().then(|| read_document(&path));
-                        Some((id, version, dirty, found))
+                        let found = read_document_if_exists(&path);
+                        Some((id, version, dirty, RestoredOutcome::Read(found)))
                     })
                     .collect::<Vec<_>>()
             },
             |s, results, tx| {
                 let mut changed = false;
                 let mut persist = false;
-                for (id, version, was_dirty, found) in results {
+                for (id, version, was_dirty, outcome) in results {
                     let Some(idx) = s.tab_index(id) else {
                         continue;
                     };
@@ -281,17 +283,30 @@ impl LettersState {
                     if s.tabs[idx].disk_version != version {
                         continue;
                     }
-                    let prev_dirty = s.tabs[idx].dirty;
-                    match found {
+                    match outcome {
+                        RestoredOutcome::DeferredVersion(Some(new_version)) => {
+                            if s.can_apply_deferred(idx) {
+                                s.tabs[idx].disk_version = Some(new_version);
+                                s.tabs[idx].last_edited = Some(new_version.modified_secs);
+                                persist = true;
+                            }
+                        }
+                        RestoredOutcome::DeferredVersion(None) => {
+                            if s.tabs[idx].deferred_load {
+                                s.tabs[idx].mark_file_missing();
+                                changed = true;
+                                persist = true;
+                            }
+                        }
                         // A file changed since the draft keeps its old version: Save then asks.
-                        Some(Ok(doc)) if was_dirty => {
+                        RestoredOutcome::Read(Some(Ok(doc))) if was_dirty => {
                             if version.is_none() || doc.version == version {
                                 s.tabs[idx].update_baseline(doc);
                                 changed = true;
                                 persist = true;
                             }
                         }
-                        Some(Ok(doc)) if s.can_apply_deferred(idx) => {
+                        RestoredOutcome::Read(Some(Ok(doc))) if s.can_apply_deferred(idx) => {
                             let version_changed = doc.version != version;
                             s.apply_deferred_to_tab(idx, doc, tx);
                             changed = true;
@@ -299,23 +314,19 @@ impl LettersState {
                                 persist = true;
                             }
                         }
-                        Some(Ok(doc)) => {
+                        RestoredOutcome::Read(Some(Ok(doc))) => {
                             if !s.tabs[idx].dirty && doc.version != version {
                                 s.apply_to_tab(idx, doc, tx);
                                 changed = true;
                                 persist = true;
                             }
                         }
-                        Some(Err(_)) => {}
-                        None => {
-                            s.tabs[idx].deferred_load = false;
+                        RestoredOutcome::Read(Some(Err(_))) => {}
+                        RestoredOutcome::Read(None) => {
                             s.tabs[idx].mark_file_missing();
                             changed = true;
                             persist = true;
                         }
-                    }
-                    if s.tabs[idx].dirty != prev_dirty {
-                        s.bump_tab_bar();
                     }
                 }
                 if changed {
@@ -329,13 +340,11 @@ impl LettersState {
         );
     }
 
-    /// Once the first frame is up (`App::on_ready`): report a session problem, start caret blink,
-    /// check files.
+    /// Once the first frame is up (`App::on_ready`): report a session problem and check files.
     pub fn on_launched(&mut self, tx: &mut Tx) {
         if let Some((message, detail)) = self.session_problem.take() {
             MessageDialog::warning(message).detail(detail).show();
         }
-        self.poke_caret_blink(tx);
         self.refresh_restored_tabs(tx);
     }
 
@@ -370,21 +379,14 @@ impl LettersState {
             return;
         };
         let tab = &self.tabs[idx];
-        let mut opts = FileDialogOptions {
+        let opts = FileDialogOptions {
             title: "Save As".into(),
             file_name: Some(tab.suggested_file_name()),
+            directory: Self::tab_parent_dir(tab),
             ..Default::default()
         }
         .filter("Plain Text", &["txt"])
         .filter("Markdown", &["md"]);
-        if let Some(dir) = tab
-            .file_path
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(|p| p.to_path_buf())
-        {
-            opts.directory = Some(dir);
-        }
         tx.save_file(opts, move |s: &mut LettersState, result, tx| match result {
             Ok(Some(path)) => s.write_tab(tab_id, path, true, then_close, tx),
             Ok(None) => {}
@@ -443,7 +445,6 @@ impl LettersState {
             return;
         };
         self.tabs[idx].mark_saved_to(path, written_hash, version, saved_at);
-        self.bump_tab_bar();
         self.sync_window_title(tx);
         self.schedule_autosave(tx);
         if then_close && !self.tabs[idx].dirty {

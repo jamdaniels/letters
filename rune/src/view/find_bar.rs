@@ -1,11 +1,12 @@
 //! Inline case-insensitive Find bar shown between the tab strip and editor.
 
-use rune::{Color, El, InputMode, Key, KeyEvent, Side, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Icon, InputMode, Key, KeyEvent, Side, Tx, col, el, icon, row, text, text_input};
+use rune_kit::headless::Button;
 
 use crate::state::LettersState;
 use crate::theme::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_SEARCH, Palette};
 
-use super::{keys_escape, keys_find_next, keys_find_prev, mono_status_font, ui_font};
+use super::{KEYCAPS, mono_status_font, ui_font};
 
 pub(super) fn find_bar(s: &LettersState, p: Palette) -> El {
     let status = s.find.status_label();
@@ -17,7 +18,6 @@ pub(super) fn find_bar(s: &LettersState, p: Palette) -> El {
         .single_line()
         .input_mode(InputMode::Search)
         .label("Find in note")
-        .caret_blink(s.caret_blinking_active())
         .grow(1.0)
         .min_w(120.0)
         .color(p.text)
@@ -47,70 +47,69 @@ pub(super) fn find_bar(s: &LettersState, p: Palette) -> El {
         .child(icon(&ICON_SEARCH, 14.0).color(p.text_muted))
         .child(query_input);
 
-    let prev_btn = el()
-        .key("find-prev")
-        .role("button")
-        .label("Previous match")
-        .help("Previous Match")
-        .help_keys(keys_find_prev())
-        .help_side(Side::Bottom)
-        .keeps_text_selection()
-        .size(26.0, 26.0)
-        .radius(5.0)
-        .center()
-        .hover(if has_matches {
-            p.button_hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .press(p.button_press)
-        .on_press(|s: &mut LettersState, tx: &mut Tx| s.step_find(false, tx))
-        .child(icon(&ICON_CHEVRON_UP, 14.5).color(if has_matches {
-            p.text_secondary
-        } else {
-            p.text_muted.alpha(0.45)
-        }));
+    let nav_btn = |key: &'static str,
+                   label: &'static str,
+                   help: &'static str,
+                   keycap: &'static str,
+                   glyph: &'static Icon,
+                   forward: bool| {
+        let mut visual = el()
+            .key(key)
+            .help(help)
+            .help_keys([keycap])
+            .help_side(Side::Bottom)
+            .keeps_text_selection()
+            .size(26.0, 26.0)
+            .radius(5.0)
+            .center()
+            .child(icon(glyph, 14.5).color(if has_matches {
+                p.text_secondary
+            } else {
+                p.text_muted.alpha(0.45)
+            }));
+        if has_matches {
+            visual = visual.hover(p.button_hover).press(p.button_press);
+        }
+        Button::new(visual)
+            .label(label)
+            .disabled(!has_matches)
+            .on_press(move |s: &mut LettersState, tx: &mut Tx| s.step_find(forward, tx))
+            .build()
+    };
 
-    let next_btn = el()
-        .key("find-next")
-        .role("button")
-        .label("Next match")
-        .help("Next Match")
-        .help_keys(keys_find_next())
-        .help_side(Side::Bottom)
-        .keeps_text_selection()
-        .size(26.0, 26.0)
-        .radius(5.0)
-        .center()
-        .hover(if has_matches {
-            p.button_hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .press(p.button_press)
-        .on_press(|s: &mut LettersState, tx: &mut Tx| s.step_find(true, tx))
-        .child(icon(&ICON_CHEVRON_DOWN, 14.5).color(if has_matches {
-            p.text_secondary
-        } else {
-            p.text_muted.alpha(0.45)
-        }));
+    let prev_btn = nav_btn(
+        "find-prev",
+        "Previous match",
+        "Previous Match",
+        KEYCAPS.find_prev.as_str(),
+        &ICON_CHEVRON_UP,
+        false,
+    );
+    let next_btn = nav_btn(
+        "find-next",
+        "Next match",
+        "Next Match",
+        KEYCAPS.find_next.as_str(),
+        &ICON_CHEVRON_DOWN,
+        true,
+    );
 
-    let close_btn = el()
-        .key("find-close")
-        .role("button")
-        .label("Close find bar")
-        .help("Close")
-        .help_keys(keys_escape())
-        .help_side(Side::Bottom)
-        .size(26.0, 26.0)
-        .radius(5.0)
-        .center()
-        .hover(p.button_hover)
-        .press(p.button_press)
-        .on_press(|s: &mut LettersState, tx: &mut Tx| s.close_find(tx))
-        .child(icon(&ICON_CLOSE, 15.0).color(p.text_secondary));
+    let close_btn = Button::new(
+        el().key("find-close")
+            .help("Close")
+            .help_keys([KEYCAPS.escape.as_str()])
+            .help_side(Side::Bottom)
+            .size(26.0, 26.0)
+            .radius(5.0)
+            .center()
+            .hover(p.button_hover)
+            .press(p.button_press)
+            .child(icon(&ICON_CLOSE, 15.0).color(p.text_secondary)),
+    )
+    .label("Close find bar")
+    .on_press(|s: &mut LettersState, tx: &mut Tx| s.close_find(tx))
+    .build();
 
-    // Search field and match count on the left; the buttons pinned to the right edge.
     let mut query = row()
         .key("find-query")
         .grow(1.0)

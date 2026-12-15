@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use rune::WindowPlacement;
@@ -84,18 +84,22 @@ pub fn encode(text: &str, encoding: TextEncoding) -> Cow<'_, [u8]> {
     match encoding {
         TextEncoding::Utf8 => Cow::Borrowed(text.as_bytes()),
         TextEncoding::Utf8Bom => Cow::Owned([&UTF8_BOM[..], text.as_bytes()].concat()),
-        TextEncoding::Utf16Le => Cow::Owned(
-            UTF16_LE_BOM
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
-                .collect(),
-        ),
-        TextEncoding::Utf16Be => Cow::Owned(
-            UTF16_BE_BOM
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
-                .collect(),
-        ),
+        TextEncoding::Utf16Le => {
+            let mut out = Vec::with_capacity(2 + text.len() * 2);
+            out.extend_from_slice(&UTF16_LE_BOM);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_le_bytes());
+            }
+            Cow::Owned(out)
+        }
+        TextEncoding::Utf16Be => {
+            let mut out = Vec::with_capacity(2 + text.len() * 2);
+            out.extend_from_slice(&UTF16_BE_BOM);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_be_bytes());
+            }
+            Cow::Owned(out)
+        }
     }
 }
 
@@ -107,8 +111,7 @@ pub struct FileVersion {
     pub size: u64,
 }
 
-pub fn file_version(path: &Path) -> Option<FileVersion> {
-    let meta = fs::metadata(path).ok()?;
+fn version_from_meta(meta: &fs::Metadata) -> Option<FileVersion> {
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(FileVersion {
         modified_secs: i64::try_from(modified.as_secs()).ok()?,
@@ -117,7 +120,10 @@ pub fn file_version(path: &Path) -> Option<FileVersion> {
     })
 }
 
-/// A text file as read from disk.
+pub fn file_version(path: &Path) -> Option<FileVersion> {
+    version_from_meta(&fs::metadata(path).ok()?)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
     pub text: String,
@@ -132,12 +138,17 @@ fn file_label(path: &Path) -> String {
     )
 }
 
-/// Explicit disk file read (Open, Reload, Reopen and the launch check of restored tabs).
-pub fn read_document(path: &Path) -> Result<Document, String> {
-    // Stat before reading: a change in between then shows up as a conflict on Save.
-    let version = file_version(path);
+fn read_open_document(path: &Path, mut file: File) -> Result<Document, String> {
     let fail = |why: &dyn std::fmt::Display| format!("Couldn't open {}: {why}", file_label(path));
-    let bytes = fs::read(path).map_err(|e| fail(&e))?;
+    // Stat before reading: a change in between then shows up as a conflict on Save.
+    let meta = file.metadata().ok();
+    let version = meta.as_ref().and_then(version_from_meta);
+    let cap = meta
+        .as_ref()
+        .and_then(|m| usize::try_from(m.len()).ok())
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    file.read_to_end(&mut bytes).map_err(|e| fail(&e))?;
     let (text, encoding) = decode(&bytes).map_err(|why| fail(&why))?;
     Ok(Document {
         text,
@@ -146,14 +157,38 @@ pub fn read_document(path: &Path) -> Result<Document, String> {
     })
 }
 
+/// Explicit disk file read (Open, Reload, Reopen and the launch check of restored tabs).
+pub fn read_document(path: &Path) -> Result<Document, String> {
+    let file = File::open(path).map_err(|e| format!("Couldn't open {}: {e}", file_label(path)))?;
+    read_open_document(path, file)
+}
+
+/// Like `read_document`, returning `None` when the file does not exist (no `exists()` TOCTOU).
+pub fn read_document_if_exists(path: &Path) -> Option<Result<Document, String>> {
+    match File::open(path) {
+        Ok(file) => Some(read_open_document(path, file)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(format!("Couldn't open {}: {e}", file_label(path)))),
+    }
+}
+
 /// Reads every regular file in `paths` for Open; other paths (folders, missing) are skipped.
 pub fn read_files_for_open(paths: Vec<PathBuf>) -> Vec<(PathBuf, Result<Document, String>)> {
     paths
         .into_iter()
-        .filter(|p| p.is_file())
-        .map(|p| {
-            let doc = read_document(&p);
-            (p, doc)
+        .filter_map(|p| match File::open(&p) {
+            Ok(file) => {
+                if !file.metadata().is_ok_and(|m| m.file_type().is_file()) {
+                    return None;
+                }
+                let doc = read_open_document(&p, file);
+                Some((p, doc))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => Some((
+                p.clone(),
+                Err(format!("Couldn't open {}: {e}", file_label(&p))),
+            )),
         })
         .collect()
 }
@@ -326,11 +361,14 @@ impl ClosedTabs {
     pub fn push(&mut self, tab: &Tab, index: usize) {
         let tab = if tab.file_path.is_some() {
             PersistedTab {
+                title: tab.title.clone(),
                 content: String::new(),
+                file_path: tab.file_path.clone(),
                 dirty: false,
                 deferred_load: false,
+                last_edited: tab.last_edited,
+                encoding: tab.encoding,
                 disk_version: None,
-                ..PersistedTab::from_tab(tab)
             }
         } else if !tab.edit.text.is_empty() {
             PersistedTab::from_tab(tab)
@@ -523,9 +561,10 @@ pub fn load_session_from(path: &Path) -> Option<SessionData> {
     read_session(path)
 }
 
-/// Atomically persists `session` to `path` (streaming compact JSON to a temp file + rename)
-/// without touching any user disk files.
-pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String> {
+fn write_atomic_with(
+    path: &Path,
+    write_fn: impl FnOnce(File) -> Result<(), String>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -533,17 +572,9 @@ pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String>
             .map_err(|e| format!("Could not create config directory: {e}"))?;
     }
     let tmp = path.with_extension("json.tmp");
-    let write_res = (|| -> Result<(), String> {
-        let file =
-            File::create(&tmp).map_err(|e| format!("Could not create session temp file: {e}"))?;
-        let mut writer = BufWriter::new(file);
-        serde_json::to_writer(&mut writer, session)
-            .map_err(|e| format!("Could not serialize session: {e}"))?;
-        writer
-            .flush()
-            .map_err(|e| format!("Could not flush session temp file: {e}"))?;
-        Ok(())
-    })();
+    let write_res = File::create(&tmp)
+        .map_err(|e| format!("Could not create session temp file: {e}"))
+        .and_then(write_fn);
     if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp);
         return Err(err);
@@ -554,17 +585,24 @@ pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String>
     })
 }
 
+/// Atomically persists `session` to `path` (streaming compact JSON to a temp file + rename)
+/// without touching any user disk files.
+pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String> {
+    write_atomic_with(path, |file| {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, session)
+            .map_err(|e| format!("Could not serialize session: {e}"))?;
+        writer
+            .flush()
+            .map_err(|e| format!("Could not flush session temp file: {e}"))
+    })
+}
+
 /// Writes `bytes` to `path` through a temp file and a rename, creating the folder.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Could not create config directory: {e}"))?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, bytes).map_err(|e| format!("Could not write session temp file: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Could not commit session file: {e}")
+    write_atomic_with(path, |mut file| {
+        file.write_all(bytes)
+            .map_err(|e| format!("Could not write session temp file: {e}"))
     })
 }
 

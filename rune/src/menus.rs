@@ -5,13 +5,35 @@ use rune::{AboutPanel, MenuItem, Shortcut, Tx};
 
 use crate::state::LettersState;
 
+pub(crate) mod keys {
+    pub const SETTINGS: &str = "mod+,";
+    pub const NEW_TAB: &str = "mod+t";
+    pub const OPEN: &str = "mod+o";
+    pub const REOPEN_CLOSED_TAB: &str = "mod+shift+t";
+    pub const SAVE: &str = "mod+s";
+    pub const SAVE_AS: &str = "mod+shift+s";
+    pub const CLOSE_TAB: &str = "mod+w";
+    pub const COPY_ALL: &str = "mod+shift+c";
+    pub const FIND: &str = "mod+f";
+    pub const FIND_NEXT: &str = "mod+g";
+    pub const FIND_PREV: &str = "mod+shift+g";
+    pub const ZOOM_IN: &str = "mod+=";
+    pub const ZOOM_OUT: &str = "mod+-";
+    pub const ZOOM_RESET: &str = "mod+0";
+    pub const NEXT_TAB: &str = "ctrl+tab";
+    pub const PREV_TAB: &str = "ctrl+shift+tab";
+    #[cfg(target_os = "macos")]
+    pub const FULL_SCREEN: &str = "ctrl+cmd+f";
+    #[cfg(not(target_os = "macos"))]
+    pub const FULL_SCREEN: &str = "f11";
+}
+
 pub(crate) fn shortcut(spec: &str) -> Shortcut {
     spec.parse().expect("valid menu shortcut")
 }
 
 pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
     let mut items = vec![
-        // --- App menu (macOS) ---
         MenuItem::about("About Letters", |_: &mut LettersState, _: &mut Tx| {
             let _ = AboutPanel::new()
                 .name("Letters")
@@ -24,28 +46,27 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
             s.open_settings()
         })
         .id("app-settings")
-        .key_equivalent(shortcut("mod+,")),
-        // --- File menu ---
+        .key_equivalent(shortcut(keys::SETTINGS)),
         MenuItem::new("New Tab", |s: &mut LettersState, tx: &mut Tx| s.new_tab(tx))
             .id("file-new-tab")
             .menu("File")
             .menu_access_key('f')
             .access_key('n')
-            .key_equivalent(shortcut("mod+t")),
+            .key_equivalent(shortcut(keys::NEW_TAB)),
         MenuItem::new("Open…", |s: &mut LettersState, tx: &mut Tx| {
             s.open_file_dialog(tx)
         })
         .id("file-open")
         .menu("File")
         .access_key('o')
-        .key_equivalent(shortcut("mod+o")),
+        .key_equivalent(shortcut(keys::OPEN)),
         MenuItem::new("Reopen Closed Tab", |s: &mut LettersState, tx: &mut Tx| {
             s.reopen_closed_tab(tx)
         })
         .id("file-reopen-closed-tab")
         .menu("File")
         .access_key('r')
-        .key_equivalent(shortcut("mod+shift+t")),
+        .key_equivalent(shortcut(keys::REOPEN_CLOSED_TAB)),
         MenuItem::separator().menu("File"),
         MenuItem::new("Save", |s: &mut LettersState, tx: &mut Tx| {
             s.save_active(tx)
@@ -53,14 +74,14 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .id("file-save")
         .menu("File")
         .access_key('s')
-        .key_equivalent(shortcut("mod+s")),
+        .key_equivalent(shortcut(keys::SAVE)),
         MenuItem::new("Save As…", |s: &mut LettersState, tx: &mut Tx| {
             s.save_active_as(tx)
         })
         .id("file-save-as")
         .menu("File")
         .access_key('a')
-        .key_equivalent(shortcut("mod+shift+s")),
+        .key_equivalent(shortcut(keys::SAVE_AS)),
         MenuItem::separator().menu("File"),
         MenuItem::new("Rename Tab…", |s: &mut LettersState, tx: &mut Tx| {
             s.rename_active_tab(tx)
@@ -81,12 +102,11 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .id("file-close-tab")
         .menu("File")
         .access_key('c')
-        .key_equivalent(shortcut("mod+w")),
+        .key_equivalent(shortcut(keys::CLOSE_TAB)),
     ];
 
-    // On macOS, `App::standard_menus()` provides the standard Undo/Redo/Cut/Copy/Paste/Select All
-    // items in the Edit menu; on Windows/Linux we explicitly populate them so the native Edit menu
-    // has full parity.
+    // On macOS, `App::standard_menus()` provides Undo/Redo/Cut/Copy/Paste/Select All;
+    // on Windows/Linux we populate them explicitly for native Edit menu parity.
     #[cfg(not(target_os = "macos"))]
     {
         items.extend([
@@ -138,7 +158,6 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
     }
 
     items.extend([
-        // --- Edit menu: Copy All & Find, across all platforms ---
         MenuItem::new("Copy All", |s: &mut LettersState, tx: &mut Tx| {
             s.copy_active_content(tx)
         })
@@ -146,7 +165,7 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .menu("Edit")
         .after(COPY_MENU_ANCHOR)
         .access_key('l')
-        .key_equivalent(shortcut("mod+shift+c")),
+        .key_equivalent(shortcut(keys::COPY_ALL)),
         MenuItem::separator().menu("Edit"),
         MenuItem::new("Find…", |s: &mut LettersState, tx: &mut Tx| {
             s.toggle_find(tx)
@@ -154,22 +173,21 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .id("edit-find")
         .menu("Edit")
         .access_key('f')
-        .key_equivalent(shortcut("mod+f")),
+        .key_equivalent(shortcut(keys::FIND)),
         MenuItem::new("Find Next", |s: &mut LettersState, tx: &mut Tx| {
             s.step_find(true, tx)
         })
         .id("edit-find-next")
         .menu("Edit")
         .access_key('n')
-        .key_equivalent(shortcut("mod+g")),
+        .key_equivalent(shortcut(keys::FIND_NEXT)),
         MenuItem::new("Find Previous", |s: &mut LettersState, tx: &mut Tx| {
             s.step_find(false, tx)
         })
         .id("edit-find-previous")
         .menu("Edit")
         .access_key('v')
-        .key_equivalent(shortcut("mod+shift+g")),
-        // --- View menu ---
+        .key_equivalent(shortcut(keys::FIND_PREV)),
         MenuItem::new("Increase Font Size", |s: &mut LettersState, tx: &mut Tx| {
             s.zoom_in(tx)
         })
@@ -177,21 +195,21 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .menu("View")
         .menu_access_key('v')
         .access_key('i')
-        .key_equivalent(shortcut("mod+=")),
+        .key_equivalent(shortcut(keys::ZOOM_IN)),
         MenuItem::new("Decrease Font Size", |s: &mut LettersState, tx: &mut Tx| {
             s.zoom_out(tx)
         })
         .id("view-zoom-out")
         .menu("View")
         .access_key('d')
-        .key_equivalent(shortcut("mod+-")),
+        .key_equivalent(shortcut(keys::ZOOM_OUT)),
         MenuItem::new("Reset Font Size", |s: &mut LettersState, tx: &mut Tx| {
             s.zoom_reset(tx)
         })
         .id("view-zoom-reset")
         .menu("View")
         .access_key('r')
-        .key_equivalent(shortcut("mod+0")),
+        .key_equivalent(shortcut(keys::ZOOM_RESET)),
         MenuItem::separator().menu("View"),
         MenuItem::new("Toggle Full Screen", |_: &mut LettersState, tx: &mut Tx| {
             tx.toggle_full_screen()
@@ -199,8 +217,7 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .id("view-full-screen")
         .menu("View")
         .access_key('f')
-        .key_equivalent(shortcut(FULL_SCREEN_KEYS)),
-        // --- Window menu ---
+        .key_equivalent(shortcut(keys::FULL_SCREEN)),
         MenuItem::new("Show Next Tab", |s: &mut LettersState, tx: &mut Tx| {
             s.cycle_tab(true, tx)
         })
@@ -208,14 +225,14 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
         .menu("Window")
         .menu_access_key('w')
         .access_key('n')
-        .key_equivalent(shortcut("ctrl+tab")),
+        .key_equivalent(shortcut(keys::NEXT_TAB)),
         MenuItem::new("Show Previous Tab", |s: &mut LettersState, tx: &mut Tx| {
             s.cycle_tab(false, tx)
         })
         .id("window-previous-tab")
         .menu("Window")
         .access_key('p')
-        .key_equivalent(shortcut("ctrl+shift+tab")),
+        .key_equivalent(shortcut(keys::PREV_TAB)),
     ]);
 
     items
@@ -225,11 +242,6 @@ pub fn native_menu_items() -> Vec<MenuItem<LettersState>> {
 const COPY_MENU_ANCHOR: &str = "copy:";
 #[cfg(not(target_os = "macos"))]
 const COPY_MENU_ANCHOR: &str = "edit-copy";
-
-#[cfg(target_os = "macos")]
-const FULL_SCREEN_KEYS: &str = "ctrl+cmd+f";
-#[cfg(not(target_os = "macos"))]
-const FULL_SCREEN_KEYS: &str = "f11";
 
 #[cfg(target_os = "macos")]
 pub(crate) const REVEAL_TITLE: &str = "Show in Finder";
