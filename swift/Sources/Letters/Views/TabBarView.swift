@@ -406,8 +406,12 @@ final class TabBarView: NSView {
         wantsLayer = true
         layer?.cornerRadius = TabBarView.height / 2
         layer?.cornerCurve = .continuous
+        // Tabs scrolled past an edge are cut by the track's (concentric) curve rather than a straight line.
+        layer?.masksToBounds = true
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.wantsLayer = true
+        scrollView.layer?.mask = edgeFade
         scrollView.drawsBackground = false
         scrollView.hasHorizontalScroller = false
         scrollView.hasVerticalScroller = false
@@ -421,18 +425,23 @@ final class TabBarView: NSView {
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
         stackView.spacing = 2
+        stackView.edgeInsets = NSEdgeInsets(top: 0, left: TabBarView.inset, bottom: 0, right: TabBarView.inset)
         scrollView.documentView = stackView
         addSubview(scrollView)
 
-        let inset = TabBarView.inset
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        stackView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: stackView)
+
         widthConstraint = widthAnchor.constraint(equalToConstant: 100)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabBarView.height),
             widthConstraint,
 
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
@@ -447,6 +456,39 @@ final class TabBarView: NSView {
     }
 
     override var wantsUpdateLayer: Bool { true }
+
+    override func layout() {
+        super.layout()
+        updateEdgeFade()
+    }
+
+    // MARK: Edge fade (hints that the strip scrolls)
+
+    private static let fadeWidth: CGFloat = 24
+    private let edgeFade: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1, y: 0.5)
+        return layer
+    }()
+
+    /// Fades a side only while there is more to scroll in that direction.
+    @objc private func updateEdgeFade() {
+        let width = scrollView.bounds.width
+        guard width > 0 else { return }
+        let offset = scrollView.contentView.bounds.minX
+        let maxOffset = stackView.frame.width - scrollView.contentView.bounds.width
+        let fadeLeft = offset > 0.5
+        let fadeRight = offset < maxOffset - 0.5
+        let fraction = min(0.5, TabBarView.fadeWidth / width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeFade.frame = scrollView.layer?.bounds ?? scrollView.bounds
+        let opaque = NSColor.black.cgColor
+        edgeFade.colors = [fadeLeft ? NSColor.clear.cgColor : opaque, opaque, opaque, fadeRight ? NSColor.clear.cgColor : opaque]
+        edgeFade.locations = [0, NSNumber(value: fraction), NSNumber(value: 1 - fraction), 1]
+        CATransaction.commit()
+    }
 
     func reload(tabs: [TabPresentation], activeID: UUID) {
         let newIDs = tabs.map(\.id)
@@ -495,7 +537,7 @@ final class TabBarView: NSView {
     }
 
     private var fittingWidth: CGFloat {
-        let content = stackView.fittingSize.width + TabBarView.inset * 2
+        let content = stackView.fittingSize.width
         return max(90, min(content, availableWidth)).rounded()
     }
 
@@ -532,7 +574,7 @@ final class TabBarView: NSView {
         let arranged = stackView.arrangedSubviews
         for view in inserted {
             guard let index = arranged.firstIndex(of: view) else { continue }
-            let x = index == 0 ? 0 : arranged[index - 1].frame.maxX + stackView.spacing
+            let x = index == 0 ? stackView.edgeInsets.left : arranged[index - 1].frame.maxX + stackView.spacing
             let size = view.fittingSize
             view.frame = NSRect(x: x, y: ((stackView.bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
             view.alphaValue = 0
@@ -623,8 +665,9 @@ final class TabBarView: NSView {
         func follow(_ event: NSEvent) {
             _ = stackView.autoscroll(with: event)
             let x = stackView.convert(event.locationInWindow, from: nil).x
-            let maxX = max(0, stackView.bounds.width - startFrame.width)
-            tabView.setFrameOrigin(NSPoint(x: min(max(0, x - grabOffset), maxX), y: startFrame.minY))
+            let minX = stackView.edgeInsets.left
+            let maxX = max(minX, stackView.bounds.width - stackView.edgeInsets.right - startFrame.width)
+            tabView.setFrameOrigin(NSPoint(x: min(max(minX, x - grabOffset), maxX), y: startFrame.minY))
 
             // The gap goes where the dragged tab's center falls among the other tabs.
             let others = stackView.arrangedSubviews.filter { $0 !== placeholder }
@@ -679,9 +722,9 @@ final class TabBarView: NSView {
         DispatchQueue.main.async { [weak self] in
             // When every tab fits there is nothing to scroll; the strip may still be growing towards its width.
             guard let self, let target = self.tabViews[id],
-                  self.stackView.fittingSize.width + TabBarView.inset * 2 > self.availableWidth else { return }
+                  self.stackView.fittingSize.width > self.availableWidth else { return }
             self.layoutSubtreeIfNeeded()
-            target.scrollToVisible(target.bounds.insetBy(dx: -6, dy: 0))
+            target.scrollToVisible(target.bounds.insetBy(dx: -TabBarView.fadeWidth, dy: 0))
         }
     }
 }
