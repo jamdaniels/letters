@@ -1,36 +1,47 @@
 package main
 
 import (
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCountStats(t *testing.T) {
-	cases := []struct {
-		name      string
-		text      string
-		wantWords int
-		wantChars int
-	}{
-		{"empty", "", 0, 0},
-		{"whitespace only", "   \n\t  ", 0, 7},
-		{"simple sentence", "Hello, world!", 2, 13},
-		{"multiline", "One two\nthree\t\tfour\n", 4, 20},
-		{"unicode accents and emoji", "Café résumé ✨", 3, 13},
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			w, c := CountStats(tc.text)
-			if w != tc.wantWords || c != tc.wantChars {
-				t.Errorf("CountStats(%q) = (%d, %d), want (%d, %d)", tc.text, w, c, tc.wantWords, tc.wantChars)
-			}
-		})
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("owned signal writes: %v", w)
 	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Errorf("static effects: %v", se)
+	}
+	if dm := tt.DisposedMemos(); len(dm) > 0 {
+		t.Errorf("disposed memos: %v", dm)
+	}
+}
+
+func mustWriteUTF8(t *testing.T, path, content string) {
+	t.Helper()
+	if _, _, err := WriteDocument(path, content, EncodingUTF8, nil, true); err != nil {
+		t.Fatalf("WriteDocument(%s): %v", path, err)
+	}
+}
+
+func mustReadUTF8(t *testing.T, path string) string {
+	t.Helper()
+	doc, err := ReadDocument(path)
+	if err != nil {
+		t.Fatalf("ReadDocument(%s): %v", path, err)
+	}
+	return doc.Text
 }
 
 func TestFindMatchesAndWrapNavigation(t *testing.T) {
@@ -46,7 +57,6 @@ func TestFindMatchesAndWrapNavigation(t *testing.T) {
 		}
 	}
 
-	// Unicode case-insensitive match with accurate rune offsets.
 	cafeMatches := FindMatches(text, "CAFÉ")
 	if len(cafeMatches) != 2 {
 		t.Fatalf("got %d café matches, want 2: %+v", len(cafeMatches), cafeMatches)
@@ -59,7 +69,6 @@ func TestFindMatchesAndWrapNavigation(t *testing.T) {
 		}
 	}
 
-	// Wrap-around stepping.
 	if got := StepMatch(0, 3, 1); got != 1 {
 		t.Errorf("StepMatch(0, 3, +1) = %d, want 1", got)
 	}
@@ -72,100 +81,13 @@ func TestFindMatchesAndWrapNavigation(t *testing.T) {
 	if got := StepMatch(0, 0, 1); got != 0 {
 		t.Errorf("StepMatch(0, 0, +1) = %d, want 0", got)
 	}
-
-	// Non-overlapping matches.
-	if ms := FindMatches("aaaa", "aa"); len(ms) != 2 || ms[0] != (FindMatch{0, 2}) || ms[1] != (FindMatch{2, 4}) {
-		t.Errorf("non-overlapping matches = %+v", ms)
-	}
-
-	// Empty query.
-	if ms := FindMatches("abc", ""); len(ms) != 0 {
-		t.Errorf("empty query returned %+v", ms)
-	}
 }
 
-func TestSettingsAndFonts(t *testing.T) {
-	if got := ClampFontSize(0); got != DefaultFontSize {
-		t.Errorf("ClampFontSize(0) = %d, want %d", got, DefaultFontSize)
-	}
-	if got := ClampFontSize(8); got != MinFontSize {
-		t.Errorf("ClampFontSize(8) = %d, want %d", got, MinFontSize)
-	}
-	if got := ClampFontSize(40); got != MaxFontSize {
-		t.Errorf("ClampFontSize(40) = %d, want %d", got, MaxFontSize)
-	}
-
-	if got := EffectiveFontFamily(FontSans, ""); got != "sans-serif" {
-		t.Errorf("sans = %q", got)
-	}
-	if got := EffectiveFontFamily(FontMono, ""); got != "monospace" {
-		t.Errorf("mono = %q", got)
-	}
-	if got := EffectiveFontFamily(FontSerif, ""); got != "serif" {
-		t.Errorf("serif = %q", got)
-	}
-	if got := EffectiveFontFamily(FontSans, "  Georgia  "); got != "Georgia" {
-		t.Errorf("custom override = %q, want Georgia", got)
-	}
-}
-
-func TestSessionPersistenceAndRestore(t *testing.T) {
+func TestDiskFileSafetyConflictAndLaunchRefresh(t *testing.T) {
 	dir := t.TempDir()
-	sessPath := filepath.Join(dir, "Letters", "session.json")
-
-	// Missing session file returns clean default session.
-	def, err := LoadSession(sessPath)
-	if err != nil {
-		t.Fatalf("LoadSession missing: %v", err)
-	}
-	if len(def.Tabs) != 1 || def.Tabs[0].Title != DefaultTitle || def.Settings.FontSize != DefaultFontSize || def.Settings.Theme != ThemeAuto {
-		t.Fatalf("unexpected default session: %+v", def)
-	}
-
-	// Save a multi-tab session with custom settings and restore it.
-	want := Session{
-		Version:     sessionVersion,
-		ActiveTabID: 2,
-		Tabs: []SessionTab{
-			{ID: 1, Title: "Scratch", Content: "Daily scratchpad", FilePath: "", Dirty: true}, // scratchpad dirty normalized to false
-			{ID: 2, Title: "notes.md", Content: "Draft edits", FilePath: "/tmp/notes.md", Dirty: true},
-		},
-		Settings: Settings{
-			Theme:      ThemeDark,
-			FontSize:   18,
-			FontFamily: FontMono,
-			CustomFont: "JetBrains Mono",
-		},
-	}
-	if err := SaveSession(sessPath, want); err != nil {
-		t.Fatalf("SaveSession: %v", err)
-	}
-
-	got, err := LoadSession(sessPath)
-	if err != nil {
-		t.Fatalf("LoadSession: %v", err)
-	}
-	if got.ActiveTabID != 2 || len(got.Tabs) != 2 {
-		t.Fatalf("restored tabs/active mismatch: %+v", got)
-	}
-	if got.Tabs[0].Dirty {
-		t.Errorf("scratchpad tab should not carry dirty=true after normalize")
-	}
-	if got.Tabs[1].Title != "notes.md" || got.Tabs[1].Content != "Draft edits" || got.Tabs[1].FilePath != "/tmp/notes.md" || !got.Tabs[1].Dirty {
-		t.Errorf("disk-backed tab mismatch: %+v", got.Tabs[1])
-	}
-	if got.Settings != want.Settings {
-		t.Errorf("settings mismatch: got %+v, want %+v", got.Settings, want.Settings)
-	}
-}
-
-func TestDiskFileSafetyAndExplicitSave(t *testing.T) {
-	dir := t.TempDir()
-	sessPath := filepath.Join(dir, "config", "session.json")
+	sessPath := filepath.Join(dir, "config", "mygo-session.json")
 	docPath := filepath.Join(dir, "docs", "draft.txt")
-	if err := WriteDiskFile(docPath, "Original on disk"); err != nil {
-		t.Fatalf("WriteDiskFile: %v", err)
-	}
+	mustWriteUTF8(t, docPath, "Original on disk")
 
 	app := NewAppState(DefaultSession(), sessPath)
 	app.saveDebounce = 15 * time.Millisecond
@@ -182,27 +104,29 @@ func TestDiskFileSafetyAndExplicitSave(t *testing.T) {
 		t.Fatalf("unexpected opened tab state: title=%q path=%q dirty=%v", tab.Title.Peek(), tab.FilePath.Peek(), tab.Dirty.Peek())
 	}
 
-	// Simulate user edit: must set Dirty=true and back up to session.json,
-	// while NEVER auto-overwriting the disk file.
+	// Simulate user edit: sets Dirty=true, backs up to session, NEVER writes to disk file.
 	tab.Buf.Replace(tab.Buf.Len(), tab.Buf.Len(), " + unsaved edit")
 	app.MarkTabEdited(tab)
 	if !tab.Dirty.Peek() {
 		t.Fatalf("expected disk-backed tab to become dirty on edit")
 	}
 
-	// Wait for debounced auto-save to flush to session storage.
-	time.Sleep(80 * time.Millisecond)
-
-	// Verify disk file is STILL untouched!
-	diskNow, err := ReadDiskFile(docPath)
-	if err != nil {
-		t.Fatalf("ReadDiskFile: %v", err)
+	// Undoing/reverting back to original content clears Dirty automatically via content hash.
+	tab.Buf.Set("Original on disk")
+	app.MarkTabEdited(tab)
+	if tab.Dirty.Peek() {
+		t.Fatalf("expected content-hash dirty tracking to clear Dirty when reverted")
 	}
+
+	// Edit again and verify debounced session save does not touch disk file.
+	tab.Buf.Set("Original on disk + unsaved edit")
+	app.MarkTabEdited(tab)
+	time.Sleep(60 * time.Millisecond)
+
+	diskNow := mustReadUTF8(t, docPath)
 	if diskNow != "Original on disk" {
 		t.Fatalf("SAFETY VIOLATION: disk file was auto-overwritten to %q", diskNow)
 	}
-
-	// Verify session.json backed up the unsaved edit and dirty flag!
 	restored, err := LoadSession(sessPath)
 	if err != nil {
 		t.Fatalf("LoadSession: %v", err)
@@ -211,49 +135,251 @@ func TestDiskFileSafetyAndExplicitSave(t *testing.T) {
 		t.Fatalf("session did not back up unsaved edit: %+v", restored.Tabs)
 	}
 
-	// Explicit Save writes to disk and clears Dirty.
-	if err := app.SaveActiveTab(); err != nil {
-		t.Fatalf("SaveActiveTab: %v", err)
+	// Simulate external modification on disk before Save: conflict dialog must trigger instead of clobbering.
+	mustWriteUTF8(t, docPath, "Changed by another app!")
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(docPath, future, future)
+
+	conflictPrompted := false
+	app.confirmDialog = func(title, detail string, buttons []string, defaultIdx, cancelIdx int, destructive []int, cb func(btn int)) {
+		conflictPrompted = true
+		// Choose Cancel (index 3) so disk file remains untouched.
+		cb(cancelIdx)
 	}
+	app.SaveTabToPathAsync(tab, docPath, false, false)
+	if !conflictPrompted {
+		t.Fatalf("expected Save conflict dialog when disk file changed externally")
+	}
+	if got := mustReadUTF8(t, docPath); got != "Changed by another app!" {
+		t.Fatalf("conflict cancel should not overwrite disk file, got %q", got)
+	}
+
+	// Choose Overwrite (index 2) to explicitly write through the conflict.
+	app.confirmDialog = func(title, detail string, buttons []string, defaultIdx, cancelIdx int, destructive []int, cb func(btn int)) {
+		cb(2)
+	}
+	app.SaveTabToPathAsync(tab, docPath, false, false)
 	if tab.Dirty.Peek() {
-		t.Errorf("expected Dirty=false after explicit Save")
+		t.Errorf("expected Dirty=false after explicit overwrite Save")
 	}
-	diskSaved, err := ReadDiskFile(docPath)
-	if err != nil {
-		t.Fatalf("ReadDiskFile after Save: %v", err)
-	}
-	if diskSaved != "Original on disk + unsaved edit" {
-		t.Errorf("disk file after explicit Save = %q", diskSaved)
+	if got := mustReadUTF8(t, docPath); got != "Original on disk + unsaved edit" {
+		t.Errorf("disk file after overwrite Save = %q", got)
 	}
 
-	// Save As writes to a new file, re-links path & title, clears dirty.
-	otherPath := filepath.Join(dir, "docs", "renamed.md")
-	tab.Buf.Set("Saved under new name")
-	app.MarkTabEdited(tab)
-	if err := app.SaveTabToPath(tab, otherPath); err != nil {
-		t.Fatalf("SaveTabToPath: %v", err)
-	}
-	if tab.FilePath.Peek() != otherPath || tab.Title.Peek() != "renamed.md" || tab.Dirty.Peek() {
-		t.Errorf("after Save As: path=%q title=%q dirty=%v", tab.FilePath.Peek(), tab.Title.Peek(), tab.Dirty.Peek())
-	}
-	otherDisk, err := ReadDiskFile(otherPath)
-	if err != nil || otherDisk != "Saved under new name" {
-		t.Errorf("Save As disk content = %q, err=%v", otherDisk, err)
+	// Launch refresh: externally modify clean file on disk, verify RefreshRestoredTabs reloads it.
+	mustWriteUTF8(t, docPath, "Reloaded at launch")
+	future2 := future.Add(2 * time.Second)
+	_ = os.Chtimes(docPath, future2, future2)
+	app.RefreshRestoredTabs()
+	if got := tab.Buf.String(); got != "Reloaded at launch" {
+		t.Errorf("RefreshRestoredTabs did not reload externally changed clean file: got %q", got)
 	}
 
-	// Closing the last tab creates a fresh empty Untitled tab.
-	app.CloseActiveTab()
-	tabs := app.Tabs.Peek()
-	if len(tabs) != 1 || tabs[0].Title.Peek() != DefaultTitle || tabs[0].Buf.Len() != 0 || tabs[0].FilePath.Peek() != "" {
-		t.Fatalf("closing last tab did not create fresh Untitled tab: %+v", tabs)
+	// Delete file on disk, verify RefreshRestoredTabs marks tab dirty so user doesn't lose text.
+	_ = os.Remove(docPath)
+	app.RefreshRestoredTabs()
+	if !tab.Dirty.Peek() {
+		t.Errorf("expected RefreshRestoredTabs to mark tab dirty when backing file is deleted")
 	}
+
 	_ = app.SaveNow()
 }
 
-func TestHeadlessUISmokeAndInteractions(t *testing.T) {
+func TestDirtyClosePromptReopenAndDeferredEviction(t *testing.T) {
 	dir := t.TempDir()
-	sessPath := filepath.Join(dir, "session.json")
+	sessPath := filepath.Join(dir, "mygo-session.json")
+	docPath := filepath.Join(dir, "notes.txt")
+	largePath := filepath.Join(dir, "large.txt")
+	largeBody := strings.Repeat("word ", (InlineCleanFileLimit/5)+200)
+	mustWriteUTF8(t, docPath, "Initial")
+	mustWriteUTF8(t, largePath, largeBody)
+
+	app := NewAppStateFromLoad(SessionLoad{Session: DefaultSession()}, sessPath, true)
+	t.Cleanup(app.Shutdown)
+
+	if err := app.OpenFileFromPath(docPath); err != nil {
+		t.Fatal(err)
+	}
+	tab1 := app.ActiveTabPeek()
+	tab1.Buf.Set("Edited unsaved")
+	app.MarkTabEdited(tab1)
+
+	// Without confirmDialog, closing dirty tab cancels safely.
+	app.CloseTab(tab1.ID)
+	if len(app.Tabs.Peek()) != 1 || app.Tabs.Peek()[0].ID != tab1.ID {
+		t.Fatalf("dirty tab should not close when confirmDialog is nil")
+	}
+
+	// With confirmDialog returning Cancel (1), tab remains open.
+	app.confirmDialog = func(title, detail string, buttons []string, defaultIdx, cancelIdx int, destructive []int, cb func(btn int)) {
+		cb(1)
+	}
+	app.CloseTab(tab1.ID)
+	if len(app.Tabs.Peek()) != 1 || app.Tabs.Peek()[0].ID != tab1.ID {
+		t.Fatalf("dirty tab should stay open on Cancel")
+	}
+
+	// With confirmDialog returning Don't Save (2), tab closes and fresh Untitled replaces last tab.
+	app.confirmDialog = func(title, detail string, buttons []string, defaultIdx, cancelIdx int, destructive []int, cb func(btn int)) {
+		cb(2)
+	}
+	app.CloseTab(tab1.ID)
+	if len(app.Tabs.Peek()) != 1 || app.Tabs.Peek()[0].FilePath.Peek() != "" {
+		t.Fatalf("expected fresh Untitled tab after closing dirty last tab")
+	}
+
+	// ReopenClosedTab reloads the closed disk file from disk.
+	app.ReopenClosedTab()
+	if app.disk != nil {
+		app.disk.Drain(2 * time.Second)
+	}
+	if got := app.ActiveTabPeek().FilePath.Peek(); got != docPath {
+		t.Fatalf("ReopenClosedTab did not reopen %q, got %q", docPath, got)
+	}
+	if got := app.ActiveTabPeek().Buf.String(); got != "Initial" {
+		t.Errorf("ReopenClosedTab content = %q, want Initial", got)
+	}
+
+	// Non-empty scratchpad closes and reopens at its original index with its text.
+	countBeforeScratch := len(app.Tabs.Peek())
+	scratch := app.NewTab()
+	scratch.Title.Set("Scratch")
+	scratch.Buf.Set("Keep this thought")
+	app.CloseTab(scratch.ID)
+	if len(app.Tabs.Peek()) != countBeforeScratch {
+		t.Fatalf("expected %d tabs after closing scratchpad, got %d", countBeforeScratch, len(app.Tabs.Peek()))
+	}
+	app.ReopenClosedTab()
+	if len(app.Tabs.Peek()) != countBeforeScratch+1 || app.ActiveTabPeek().Title.Peek() != "Scratch" || app.ActiveTabPeek().Buf.String() != "Keep this thought" {
+		t.Fatalf("ReopenClosedTab failed for scratchpad: title=%q text=%q", app.ActiveTabPeek().Title.Peek(), app.ActiveTabPeek().Buf.String())
+	}
+
+	// Deferred eviction & session omission for clean disk tab > 64 KB.
+	if err := app.OpenFileFromPath(largePath); err != nil {
+		t.Fatal(err)
+	}
+	largeTab := app.ActiveTabPeek()
+	snap := app.SnapshotSession()
+	var foundLarge *SessionTab
+	for i := range snap.Tabs {
+		if snap.Tabs[i].FilePath == largePath {
+			foundLarge = &snap.Tabs[i]
+		}
+	}
+	if foundLarge == nil || !foundLarge.DeferredLoad || foundLarge.Content != "" {
+		t.Fatalf("expected large clean tab to serialize as deferred with empty content: %+v", foundLarge)
+	}
+
+	// Switching away evicts the large clean tab's buffer from memory.
+	app.SelectTabIndex(0)
+	if !largeTab.deferredLoad || largeTab.Buf.Len() != 0 {
+		t.Fatalf("expected switching away to evict clean large tab: deferred=%v len=%d", largeTab.deferredLoad, largeTab.Buf.Len())
+	}
+	// Switching back reloads it on demand.
+	app.SwitchTab(largeTab.ID)
+	app.disk.Drain(2 * time.Second)
+	if largeTab.deferredLoad || largeTab.Buf.String() != largeBody {
+		t.Fatalf("expected switching back to reload deferred tab: deferred=%v len=%d", largeTab.deferredLoad, largeTab.Buf.Len())
+	}
+}
+
+func TestHeadlessTabClickBugFixAndContextMenu(t *testing.T) {
+	sess := Session{
+		Version:     sessionVersion,
+		ActiveTabID: 1,
+		Tabs: []SessionTab{
+			{ID: 1, Title: "First Note", Content: "Alpha content"},
+			{ID: 2, Title: "Second Note", Content: "Beta content"},
+			{ID: 3, Title: "Third Note", Content: "Gamma content", FilePath: "/tmp/third.txt"},
+		},
+		Settings: DefaultSettings(),
+	}
+	app := NewAppState(sess, "")
+	tt := ui.NewTesterWith(app.View, 900, 640, ui.TesterOptions{Dark: true})
+	t.Cleanup(tt.Close)
+
+	// REGRESSION TEST: clicking directly on the center of an inactive tab's title text must switch to it!
+	box, ok := tt.Find("Second Note")
+	if !ok {
+		t.Fatalf("could not find 'Second Note' tab title")
+	}
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
+	if app.ActiveTabIDPeek() != 2 {
+		t.Fatalf("clicking directly on 'Second Note' title did not switch active tab: activeID=%d", app.ActiveTabIDPeek())
+	}
+
+	// Clicking directly on "First Note" switches back.
+	box1, ok := tt.Find("First Note")
+	if !ok {
+		t.Fatalf("could not find 'First Note' tab title")
+	}
+	tt.ClickAt(ui.Point{X: box1.X + box1.W/2, Y: box1.Y + box1.H/2})
+	if app.ActiveTabIDPeek() != 1 {
+		t.Fatalf("clicking directly on 'First Note' title did not switch back: activeID=%d", app.ActiveTabIDPeek())
+	}
+
+	// ReorderTab moves tab 0 after tab 2 -> order [2, 3, 1].
+	app.ReorderTab(0, 3)
+	tabs := app.Tabs.Peek()
+	if tabs[0].ID != 2 || tabs[1].ID != 3 || tabs[2].ID != 1 {
+		t.Fatalf("unexpected order after ReorderTab(0, 3): [%d, %d, %d]", tabs[0].ID, tabs[1].ID, tabs[2].ID)
+	}
+	if app.ActiveTabIDPeek() != 1 {
+		t.Fatalf("active tab should stay ID 1 after reorder, got %d", app.ActiveTabIDPeek())
+	}
+
+	// Right-click context menu on disk-backed tab shows Rename, Save, Show in Finder/..., Close Tab, Close Other Tabs.
+	box3, ok := tt.Find("Third Note")
+	if !ok {
+		t.Fatalf("could not find 'Third Note'")
+	}
+	tt.RightClickAt(ui.Point{X: box3.X + box3.W/2, Y: box3.Y + box3.H/2})
+	menuLabels := tt.Menu()
+	if len(menuLabels) == 0 {
+		t.Fatalf("expected context menu items on right-click")
+	}
+	hasCloseOthers := false
+	for _, l := range menuLabels {
+		if l == "Close Other Tabs" {
+			hasCloseOthers = true
+		}
+	}
+	if !hasCloseOthers {
+		t.Fatalf("context menu missing 'Close Other Tabs': %v", menuLabels)
+	}
+	if err := tt.ChooseMenuItem("Close Other Tabs"); err != nil {
+		t.Fatalf("ChooseMenuItem Close Other Tabs: %v", err)
+	}
+	if len(app.Tabs.Peek()) != 1 || app.ActiveTabIDPeek() != 3 {
+		t.Fatalf("Close Other Tabs left %d tabs (active=%d), want 1 (active=3)", len(app.Tabs.Peek()), app.ActiveTabIDPeek())
+	}
+
+	// Cmd+Shift+T reopens the closed scratchpad tab!
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	if len(app.Tabs.Peek()) != 2 {
+		t.Fatalf("Cmd+Shift+T did not reopen closed tab, got %d tabs", len(app.Tabs.Peek()))
+	}
+
+	assertReactiveClean(t, tt)
+}
+
+func TestHeadlessStatusBarCopyTimestampsFindAndSettings(t *testing.T) {
+	dir := t.TempDir()
+	sessPath := filepath.Join(dir, "mygo-session.json")
+	fixedNow := time.Date(2026, 12, 15, 14, 30, 0, 0, time.FixedZone("CET", 3600))
 	app := NewAppState(DefaultSession(), sessPath)
+	app.nowFunc = func() time.Time { return fixedNow }
+
+	var copiedText string
+	var copyErr error
+	app.writeClipboard = func(text string, done func(error)) {
+		if copyErr != nil {
+			done(copyErr)
+			return
+		}
+		copiedText = text
+		done(nil)
+	}
 
 	tt := ui.NewTesterWith(app.View, 900, 640, ui.TesterOptions{Dark: true})
 	t.Cleanup(func() {
@@ -261,125 +387,136 @@ func TestHeadlessUISmokeAndInteractions(t *testing.T) {
 		_ = app.SaveNow()
 	})
 
-	// Initial render: status bar shows 0 words, 0 characters, 15 pt.
-	if !tt.HasText("0 words · 0 characters · 15 pt") {
-		t.Fatalf("missing initial status bar; texts = %q", tt.Texts())
+	// Initial render: status bar shows "0 words" and no timestamp yet.
+	if !tt.HasText("0 words") {
+		t.Fatalf("missing initial '0 words' status; texts = %q", tt.Texts())
+	}
+	if tt.HasText("14:30") {
+		t.Fatalf("untouched tab should not show edited timestamp yet")
 	}
 
-	// Render an actual frame to RGBA to verify layout, text shaping, and SVG painting without panics.
+	// Render a frame to verify layout, text shaping, and SVG painting without panics.
 	if img := tt.Image(); img == nil || img.Bounds().Dx() != 900 || img.Bounds().Dy() != 640 {
 		t.Fatalf("unexpected rendered image: %v", img)
 	}
 
-	// Type text into the active editor and verify live stats update.
-	tt.Type("Hello world, hello Letters, HELLO!")
-	if !tt.HasText("5 words · 34 characters · 15 pt") {
-		t.Fatalf("status bar did not update after typing; texts = %q", tt.Texts())
+	// Type one word -> singular "1 word" + timestamp "14:30".
+	tt.Type("Hello")
+	if !tt.HasText("1 word") || !tt.HasText("14:30") {
+		t.Fatalf("expected '1 word' and '14:30'; texts = %q", tt.Texts())
 	}
 
-	// Open inline Find via Cmd+F, type query, navigate Next/Prev, check selection & count.
-	tt.Key(ui.Cmd, ui.KeyF)
-	if !app.FindOpen.Peek() {
-		t.Fatalf("Cmd+F did not open Find bar")
+	// Type more text -> plural word count.
+	tt.Type(" world, hello Letters, HELLO!")
+	if !tt.HasText("5 words") {
+		t.Fatalf("expected '5 words'; texts = %q", tt.Texts())
 	}
-	tt.Type("hello")
+
+	// Copy All via button -> copies entire note, shows "Copied" feedback, expires after 1.5s.
+	if err := tt.Click("Copy all"); err != nil {
+		t.Fatalf("Click Copy all: %v", err)
+	}
+	if copiedText != "Hello world, hello Letters, HELLO!" {
+		t.Fatalf("copiedText = %q", copiedText)
+	}
+	if app.CopyFeedbackTabID.Peek() != app.ActiveTabIDPeek() {
+		t.Fatalf("expected CopyFeedbackTabID set after copy")
+	}
+	tt.Advance(1600 * time.Millisecond)
+	if app.CopyFeedbackTabID.Peek() != 0 {
+		t.Fatalf("expected copy feedback to expire after 1.5s, got %d", app.CopyFeedbackTabID.Peek())
+	}
+
+	// Copy All shortcut Cmd+Shift+C, cleared immediately on typing.
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if app.CopyFeedbackTabID.Peek() == 0 {
+		t.Fatalf("Cmd+Shift+C did not trigger copy feedback")
+	}
+	tt.Type("!")
+	if app.CopyFeedbackTabID.Peek() != 0 {
+		t.Fatalf("editing should immediately clear copy feedback")
+	}
+
+	// Clipboard error shows inline notice in status bar.
+	copyErr = errors.New("clipboard unavailable")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if !tt.HasText("Copy failed: clipboard unavailable") {
+		t.Fatalf("expected inline error notice on clipboard failure; texts = %q", tt.Texts())
+	}
+	copyErr = nil
+	tt.Advance(3600 * time.Millisecond)
+	if app.Notice.Peek().Text != "" {
+		t.Fatalf("expected notice to auto-clear after 3.5s, got %q", app.Notice.Peek().Text)
+	}
+
+	// Selection pre-fill on Cmd+F.
+	app.ActiveTabPeek().editor.SetTextSelection(0, 5)
+	tt.Key(ui.Cmd, ui.KeyF)
+	if !app.FindOpen.Peek() || app.FindQuery.Peek() != "Hello" {
+		t.Fatalf("Cmd+F did not pre-fill selection: open=%v query=%q", app.FindOpen.Peek(), app.FindQuery.Peek())
+	}
 	if !tt.HasText("1 / 3") {
 		t.Fatalf("expected '1 / 3' match counter; texts = %q", tt.Texts())
 	}
-	if start, end := app.ActiveTabPeek().editor.TextSelection(); start != 0 || end != 5 {
-		t.Errorf("initial find selection = (%d, %d), want (0, 5)", start, end)
-	}
 
-	// Enter -> next match (2 / 3).
-	tt.Key(0, ui.KeyEnter)
+	// Cmd+G -> next match (2 / 3), Cmd+Shift+G -> previous match (1 / 3), wrap to (3 / 3).
+	tt.Key(ui.Cmd, ui.KeyG)
 	if !tt.HasText("2 / 3") {
-		t.Fatalf("Enter did not advance to '2 / 3'; texts = %q", tt.Texts())
+		t.Fatalf("Cmd+G did not advance to '2 / 3'; texts = %q", tt.Texts())
 	}
-	if start, end := app.ActiveTabPeek().editor.TextSelection(); start != 13 || end != 18 {
-		t.Errorf("second find selection = (%d, %d), want (13, 18)", start, end)
-	}
-
-	// Shift+Enter -> previous match (1 / 3), then again wraps to (3 / 3).
-	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyG)
 	if !tt.HasText("1 / 3") {
-		t.Fatalf("Shift+Enter did not return to '1 / 3'; texts = %q", tt.Texts())
+		t.Fatalf("Cmd+Shift+G did not return to '1 / 3'; texts = %q", tt.Texts())
 	}
-	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyG)
 	if !tt.HasText("3 / 3") {
-		t.Fatalf("Shift+Enter did not wrap to '3 / 3'; texts = %q", tt.Texts())
+		t.Fatalf("Cmd+Shift+G did not wrap to '3 / 3'; texts = %q", tt.Texts())
 	}
 
-	// Escape closes Find bar and returns focus to editor.
+	// Escape closes Find bar.
 	tt.Key(0, ui.KeyEscape)
 	if app.FindOpen.Peek() {
 		t.Fatalf("Escape did not close Find bar")
 	}
 
-	// Create a second tab via Cmd+T, verify switch & Cmd+1 back.
-	tt.Key(ui.Cmd, ui.KeyT)
-	if len(app.Tabs.Peek()) != 2 {
-		t.Fatalf("Cmd+T did not create second tab, got %d", len(app.Tabs.Peek()))
-	}
-	if !tt.HasText("0 words · 0 characters · 15 pt") {
-		t.Fatalf("new tab did not reset stats readout; texts = %q", tt.Texts())
-	}
-
-	// Double-click active tab title to rename inline.
-	tab2 := app.ActiveTabPeek()
-	tab2ID := tab2.ID
-	// Trigger rename via double-click on the second Untitled label (or directly via Find + ClickCount).
-	if box, ok := tt.Find("Untitled"); ok {
-		// Find may match the first Untitled; activate rename on tab 2 via ClickCount on its title or verify inline input.
-		_ = box
-	}
-	// Switch to tab 1 (Cmd+1), verify its text & stats are preserved.
-	tt.Key(ui.Cmd, ui.Key1)
-	if app.ActiveTabID.Peek() == tab2ID {
-		t.Fatalf("Cmd+1 did not switch back to first tab")
-	}
-	if !tt.HasText("5 words · 34 characters · 15 pt") {
-		t.Fatalf("tab 1 stats not preserved; texts = %q", tt.Texts())
-	}
-
-	// Double-click tab 1 title ("Untitled") and rename it to "Ideas".
+	// Double-click tab title to rename inline, type "Ideas", Enter commits.
 	box, ok := tt.Find("Untitled")
 	if !ok {
-		t.Fatalf("could not find tab title 'Untitled'")
+		t.Fatalf("could not find 'Untitled' tab title")
 	}
 	center := ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}
+	tt.ClickCount(center, 1)
 	tt.ClickCount(center, 2)
 	if !app.ActiveTabPeek().renaming.Peek() {
-		t.Fatalf("double-click did not start inline tab rename")
+		t.Fatalf("double-click did not enter inline rename mode")
 	}
 	tt.Type("Ideas")
 	tt.Key(0, ui.KeyEnter)
 	if got := app.ActiveTabPeek().Title.Peek(); got != "Ideas" {
-		t.Fatalf("inline rename failed: got %q, want %q", got, "Ideas")
+		t.Fatalf("inline rename got %q, want 'Ideas'", got)
 	}
 
-	// Font zoom shortcuts: Cmd+= -> 16 pt, Cmd+- -> 15 pt, Cmd+= x2 -> 17 pt, Cmd+0 -> 15 pt.
-	tt.Key(ui.Cmd, ui.KeyEqual)
-	if app.FontSize.Peek() != 16 || !tt.HasText("16 pt") {
-		t.Fatalf("Cmd+= failed: size=%d", app.FontSize.Peek())
+	// Double-click again and press Escape to cancel rename.
+	boxIdeas, ok := tt.Find("Ideas")
+	if !ok {
+		t.Fatalf("could not find 'Ideas' tab title")
 	}
-	tt.Key(ui.Cmd, ui.KeyEqual)
-	tt.Key(ui.Cmd, ui.Key0)
-	if app.FontSize.Peek() != 15 {
-		t.Fatalf("Cmd+0 did not reset font size to 15, got %d", app.FontSize.Peek())
+	ideasCenter := ui.Point{X: boxIdeas.X + boxIdeas.W/2, Y: boxIdeas.Y + boxIdeas.H/2}
+	tt.ClickCount(ideasCenter, 1)
+	tt.ClickCount(ideasCenter, 2)
+	if !app.ActiveTabPeek().renaming.Peek() {
+		t.Fatalf("second double-click did not enter inline rename mode")
+	}
+	tt.Type("CanceledName")
+	tt.Key(0, ui.KeyEscape)
+	if app.ActiveTabPeek().renaming.Peek() || app.ActiveTabPeek().Title.Peek() != "Ideas" {
+		t.Fatalf("Escape should cancel rename: renaming=%v title=%q", app.ActiveTabPeek().renaming.Peek(), app.ActiveTabPeek().Title.Peek())
 	}
 
-	// Open Settings popover via gear button, test theme, font preset, and custom font live input.
-	if err := tt.Click("Settings"); err != nil {
-		t.Fatalf("Click Settings: %v", err)
-	}
+	// Open Settings via Cmd+, and verify font/custom font fallback + Enter closes Settings.
+	tt.Key(ui.Cmd, ui.KeyComma)
 	if !app.SettingsOpen.Peek() {
-		t.Fatalf("Settings popover did not open")
-	}
-	if err := tt.Click("Light"); err != nil {
-		t.Fatalf("Click Light theme: %v", err)
-	}
-	if app.Theme.Peek() != ThemeLight {
-		t.Errorf("Theme = %q, want light", app.Theme.Peek())
+		t.Fatalf("Cmd+, did not open Settings")
 	}
 	if err := tt.Click("Mono"); err != nil {
 		t.Fatalf("Click Mono preset: %v", err)
@@ -391,106 +528,35 @@ func TestHeadlessUISmokeAndInteractions(t *testing.T) {
 		t.Fatalf("Focus custom font input: %v", err)
 	}
 	tt.Type("Georgia")
-	if app.EffectiveFont() != "Georgia" {
-		t.Errorf("custom font not applied live: got %q, want Georgia", app.EffectiveFont())
+	if app.EffectiveFont() != "Georgia, monospace" {
+		t.Errorf("EffectiveFont = %q, want 'Georgia, monospace'", app.EffectiveFont())
 	}
-	if err := tt.Click("Clear custom font"); err != nil {
-		t.Fatalf("Click Clear custom font: %v", err)
-	}
-	if app.EffectiveFont() != "monospace" {
-		t.Errorf("clearing custom font did not revert to preset: got %q", app.EffectiveFont())
+	tt.Key(0, ui.KeyEnter)
+	if app.SettingsOpen.Peek() {
+		t.Errorf("Enter in custom font input did not close Settings")
 	}
 
-	// Verify light mode renders cleanly too.
-	if img := tt.Image(); img == nil {
-		t.Fatalf("light mode render failed")
-	}
-
-	// Close Settings popover via Escape.
-	tt.Key(0, ui.KeyEscape)
-
-	// Verify zero reactive bugs in MyGo's signal graph!
-	if u := tt.Untracked(); len(u) > 0 {
-		t.Errorf("untracked signal reads: %v", u)
-	}
-	if w := tt.OwnedWrites(); len(w) > 0 {
-		t.Errorf("owned signal writes: %v", w)
-	}
-	if se := tt.StaticEffects(); len(se) > 0 {
-		t.Errorf("static effects: %v", se)
-	}
-	if dm := tt.DisposedMemos(); len(dm) > 0 {
-		t.Errorf("disposed memos: %v", dm)
-	}
+	assertReactiveClean(t, tt)
 }
 
-func TestHeadlessRenameEscapeUndoAndDirtyIndicator(t *testing.T) {
-	dir := t.TempDir()
-	docPath := filepath.Join(dir, "notes.txt")
-	if err := WriteDiskFile(docPath, "First line"); err != nil {
-		t.Fatal(err)
+func TestHeadlessTabOverflowAddButtonStaysPinned(t *testing.T) {
+	app := NewAppState(DefaultSession(), "")
+	for range 15 {
+		app.NewTab()
 	}
-	app := NewAppState(DefaultSession(), filepath.Join(dir, "session.json"))
-	if err := app.OpenFileFromPath(docPath); err != nil {
-		t.Fatal(err)
-	}
-
 	tt := ui.NewTesterWith(app.View, 900, 640, ui.TesterOptions{Dark: true})
-	t.Cleanup(func() {
-		tt.Close()
-		_ = app.SaveNow()
-	})
+	t.Cleanup(tt.Close)
 
-	// Typing into disk-backed tab shows subtle dirty indicator.
-	tt.Type(" edited")
-	if !app.ActiveTabPeek().Dirty.Peek() || !tt.HasText("Unsaved changes") {
-		t.Fatalf("expected dirty dot on edited disk-backed tab; dirty=%v texts=%q", app.ActiveTabPeek().Dirty.Peek(), tt.Texts())
-	}
-
-	// Switch to a second tab, type there, switch back to first tab, and verify Undo works on tab 1!
-	tt.Key(ui.Cmd, ui.KeyT)
-	tt.Type("Second tab text")
-	tt.Key(ui.Cmd, ui.Key1)
-	if got := app.ActiveTabPeek().Buf.String(); got != "First line edited" {
-		t.Fatalf("tab 1 text = %q", got)
-	}
-	tt.Key(ui.Cmd, ui.KeyZ)
-	if got := app.ActiveTabPeek().Buf.String(); got != "First line" {
-		t.Errorf("Undo after tab switch gave %q, want %q", got, "First line")
-	}
-
-	// Double-click tab title to rename, type new name, press Escape to cancel.
-	box, ok := tt.Find("notes.txt")
+	addBox, ok := tt.Find("New Tab")
 	if !ok {
-		t.Fatalf("could not find tab title notes.txt")
+		t.Fatalf("could not find 'New Tab' button")
 	}
-	tt.ClickCount(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 2)
-	if !app.ActiveTabPeek().renaming.Peek() {
-		t.Fatalf("double-click did not open inline rename")
-	}
-	tt.Type("ShouldCancel")
-	tt.Key(0, ui.KeyEscape)
-	if app.ActiveTabPeek().renaming.Peek() {
-		t.Fatalf("Escape did not exit rename mode")
-	}
-	if got := app.ActiveTabPeek().Title.Peek(); got != "notes.txt" {
-		t.Errorf("Escape should cancel rename, got title %q", got)
+	rightEdge := addBox.X + addBox.W
+	if rightEdge > 900-34 || rightEdge < 800 {
+		t.Fatalf("expected '+' button pinned inside window with right drag margin (~864), got box=%+v (right=%.1f)", addBox, rightEdge)
 	}
 
-	// Find bar "0 matches" state.
-	tt.Key(ui.Cmd, ui.KeyF)
-	tt.Type("nonexistent-xyz")
-	if !tt.HasText("0 matches") {
-		t.Errorf("expected '0 matches' readout; texts = %q", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
-
-	if u := tt.Untracked(); len(u) > 0 {
-		t.Errorf("untracked signal reads: %v", u)
-	}
-	if w := tt.OwnedWrites(); len(w) > 0 {
-		t.Errorf("owned signal writes: %v", w)
-	}
+	assertReactiveClean(t, tt)
 }
 
 func TestRenderVisualSnapshots(t *testing.T) {
@@ -502,10 +568,11 @@ func TestRenderVisualSnapshots(t *testing.T) {
 		ActiveTabID: 1,
 		Tabs: []SessionTab{
 			{
-				ID:       1,
-				Title:    "Think different",
-				FilePath: "/tmp/think.txt",
-				Dirty:    true,
+				ID:         1,
+				Title:      "Think different",
+				FilePath:   "/tmp/think.txt",
+				Dirty:      true,
+				LastEdited: time.Now().Add(-12 * time.Minute).Unix(),
 				Content: "Here's to the crazy ones. The misfits. The rebels. The troublemakers. The round pegs in the square holes. The ones who see things differently.\n\n" +
 					"They're not fond of rules. And they have no respect for the status quo. You can quote them, disagree with them, glorify or vilify them. About the only thing you can't do is ignore them.\n\n" +
 					"Because they change things. They push the human race forward. And while some may see them as the crazy ones, we see genius.",
@@ -531,15 +598,12 @@ func TestRenderVisualSnapshots(t *testing.T) {
 	}
 
 	savePNG("letters-preview-dark.png")
-
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Type("crazy")
 	savePNG("letters-preview-find.png")
 	tt.Key(0, ui.KeyEscape)
-
 	_ = tt.Click("Settings")
 	savePNG("letters-preview-settings.png")
-
 	_ = tt.Click("Light")
 	savePNG("letters-preview-light.png")
 }

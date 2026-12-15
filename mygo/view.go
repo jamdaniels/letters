@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"slices"
+	"runtime"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,11 +12,14 @@ import (
 
 // Crisp minimal Lucide-style SVGs rendered via ui.Icon (inherit TextColor).
 var (
-	iconPlus = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
-	iconX    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
-	iconGear = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`))
-	iconUp   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`))
-	iconDown = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
+	iconPlus   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
+	iconX      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
+	iconGear   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`))
+	iconUp     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`))
+	iconDown   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
+	iconSearch = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
+	iconCopy   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`))
+	iconCheck  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`))
 )
 
 var (
@@ -25,11 +29,15 @@ var (
 		s.Background(colorCanvas),
 	)
 
+	styleRootDropHover = s.Of(
+		s.BorderWidth(2),
+		s.BorderColor(colorDropBorder),
+	)
+
 	styleTabBar = s.Of(
 		s.Direction(s.Horizontal),
 		s.Width(s.Fill),
 		s.Align(s.Center),
-		s.Gap(4),
 		s.NoShrink(true),
 	)
 
@@ -37,10 +45,16 @@ var (
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
 		s.Height(s.Fill),
-		s.Gap(4),
-		s.Grow(1),
+		s.Shrink(1),
 		s.MinWidth(0),
 		s.Overflow(s.ScrollX),
+	)
+
+	styleTabList = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(4),
+		s.NoShrink(true),
 	)
 
 	styleTabPill = s.Of(
@@ -59,7 +73,6 @@ var (
 	styleTabPillActive = s.Of(
 		s.Background(colorTabActiveBg),
 		s.TextColor(colorTabText),
-		s.Hover(s.Background(colorTabActiveBg), s.TextColor(colorTabText)),
 	)
 
 	styleTabTitle = s.Of(
@@ -112,6 +125,7 @@ var (
 	styleAddTabBtn = s.Of(
 		s.Width(28),
 		s.Height(28),
+		s.Margin(0, 0, 0, 4),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(7),
@@ -130,17 +144,32 @@ var (
 		s.NoShrink(true),
 	)
 
-	styleFindInput = s.Of(
+	styleFindSearchBox = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(6),
 		s.Grow(1),
 		s.MinWidth(140),
 		s.MaxWidth(320),
-		s.FontSize(13),
-		s.Padding(5, 10),
 		s.MinHeight(28),
+		s.Padding(0, 10),
 		s.Radius(7),
 		s.Background(colorFindInputBg),
 		s.BorderWidth(1),
 		s.BorderColor(colorChromeHair),
+		s.TextColor(colorIconMuted),
+		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+	)
+
+	styleFindInput = s.Of(
+		s.Grow(1),
+		s.MinWidth(0),
+		s.FontSize(13),
+		s.Padding(4, 0),
+		s.MinHeight(0),
+		s.Background(s.Transparent),
+		s.BorderWidth(0),
+		s.Focused(s.BorderColor(s.Transparent)),
 	)
 
 	styleFindCount = s.Of(
@@ -185,7 +214,23 @@ var (
 		s.Width(s.Fill),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
+		s.Gap(12),
 		s.Padding(10, 22, 14, 22),
+		s.NoShrink(true),
+	)
+
+	styleStatusLeft = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(10),
+		s.Shrink(1),
+		s.MinWidth(0),
+	)
+
+	styleStatusRight = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(4),
 		s.NoShrink(true),
 	)
 
@@ -196,7 +241,22 @@ var (
 		s.NoWrap(true),
 	)
 
-	styleGearBtn = s.Of(
+	styleStatusEditedPill = s.Of(
+		s.Padding(2, 6),
+		s.Radius(5),
+		s.NoShrink(true),
+		s.Hover(s.Background(colorTabHoverBg)),
+	)
+
+	styleStatusNotice = s.Of(
+		s.FontSize(12),
+		s.TextColor(colorStatusText),
+		s.SingleLine(true),
+		s.Shrink(1),
+		s.MinWidth(0),
+	)
+
+	styleStatusIconBtn = s.Of(
 		s.Width(28),
 		s.Height(28),
 		s.Align(s.Center),
@@ -205,6 +265,7 @@ var (
 		s.NoShrink(true),
 		s.TextColor(colorIconMuted),
 		s.Hover(s.Background(colorTabHoverBg), s.TextColor(colorTabText)),
+		s.Disabled(s.Opacity(0.35)),
 	)
 
 	styleGearBtnOpen = s.Of(
@@ -258,10 +319,29 @@ var (
 	)
 )
 
+func revealMenuLabel() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Show in Finder"
+	case "windows":
+		return "Show in Explorer"
+	default:
+		return "Show in Folder"
+	}
+}
+
 // View constructs the retained MyGo Native UI view tree once for the window.
 func (a *AppState) View() {
 	c := ui.Current()
-	isSelected := ui.NewSelector(a.ActiveTabID)
+	if a.scheduleAfter == nil {
+		a.scheduleAfter = c.After
+	}
+	if a.writeClipboard == nil {
+		a.writeClipboard = c.WriteClipboardThen
+	}
+
+	activeTabID := ui.NewMemo(a.ActiveTabID)
+	isSelected := ui.NewSelector(activeTabID)
 
 	// Apply calibrated Light/Dark/Auto theme and track live changes.
 	ui.Watch(a.Theme.Get, func(mode, _ ThemeMode) {
@@ -271,64 +351,25 @@ func (a *AppState) View() {
 		}
 	})
 
-	// Keep OS window title & macOS document-edited dot synchronized with the active tab.
-	ui.Watch(func() [2]string {
+	// Keep OS window title, represented file, and macOS document-edited dot synchronized with the active tab.
+	type windowMeta struct {
+		title    string
+		filePath string
+		dirty    bool
+	}
+	ui.Watch(func() windowMeta {
 		tab := a.ActiveTab()
 		if tab == nil {
-			return [2]string{"Letters", ""}
+			return windowMeta{title: "Letters"}
 		}
-		dirty := ""
-		if tab.Dirty.Get() {
-			dirty = "1"
+		return windowMeta{
+			title:    tab.Title.Get(),
+			filePath: tab.FilePath.Get(),
+			dirty:    tab.Dirty.Get(),
 		}
-		return [2]string{tab.Title.Get(), dirty}
-	}, func(v, _ [2]string) {
-		if a.syncWindowTitle != nil {
-			a.syncWindowTitle(v[0], v[1] == "1")
-		}
-	})
-
-	// Reactive list of find matches for the active tab.
-	activeMatches := ui.NewMemoFunc(func() []FindMatch {
-		if !a.FindOpen.Get() {
-			return nil
-		}
-		q := a.FindQuery.Get()
-		if q == "" {
-			return nil
-		}
-		tab := a.ActiveTab()
-		if tab == nil {
-			return nil
-		}
-		tab.Buf.Edits()
-		return FindMatches(tab.Buf.String(), q)
-	}, slices.Equal)
-
-	// Keep FindIndex in range and reveal the current match as query/matches/index change.
-	ui.Watch(func() [3]int {
-		if !a.FindOpen.Get() {
-			return [3]int{0, 0, -1}
-		}
-		ms := activeMatches.Get()
-		idx := a.FindIndex.Get()
-		tabID := a.ActiveTabID.Get()
-		return [3]int{len(ms), idx, tabID}
-	}, func(st, _ [3]int) {
-		n, idx := st[0], st[1]
-		if st[2] < 0 || n == 0 {
-			if idx != 0 {
-				a.FindIndex.Set(0)
-			}
-			return
-		}
-		clamped := ClampMatchIndex(idx, n)
-		if clamped != idx {
-			a.FindIndex.Set(clamped)
-		}
-		ms := activeMatches.Peek()
-		if clamped < len(ms) {
-			a.RevealMatch(ms[clamped])
+	}, func(m, _ windowMeta) {
+		if a.syncWindowMeta != nil {
+			a.syncWindowMeta(m.title, m.filePath, m.dirty)
 		}
 	})
 
@@ -336,16 +377,19 @@ func (a *AppState) View() {
 	a.registerShortcuts()
 
 	// Root window column.
-	ui.Column().Style(styleRoot).OnFileDrop(func(files []string) {
-		for _, f := range files {
-			_ = a.OpenFileFromPath(f)
-		}
-	}).Children(func() {
-		a.tabBar(isSelected)
-		a.findBar(activeMatches)
-		a.editorArea(isSelected, activeMatches)
-		a.statusBar()
-	})
+	ui.Column().
+		Style(styleRoot, s.When(a.DropHover, styleRootDropHover)).
+		OnFileDragOver(a.DropHover.Set).
+		OnFileDrop(func(files []string) {
+			a.DropHover.Set(false)
+			a.OpenPaths(files)
+		}).
+		Children(func() {
+			a.tabBar(isSelected)
+			a.findBar()
+			a.editorArea(isSelected)
+			a.statusBar(c)
+		})
 
 	// Focus the active editor right away on mount.
 	a.FocusActiveEditor()
@@ -356,23 +400,37 @@ func (a *AppState) registerShortcuts() {
 		a.NewTab()
 		a.FocusActiveEditor()
 	})
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+		a.ReopenClosedTab()
+	})
 	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
 		a.CloseActiveTab()
-		a.FocusActiveEditor()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		a.ToggleFind()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyG, func() {
+		a.StepFind(1)
+	})
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyG, func() {
+		a.StepFind(-1)
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
 		a.RequestOpenFile()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
-		if err := a.SaveActiveTab(); err != nil && a.showError != nil {
-			a.showError("Could not save file", err.Error())
+		if err := a.SaveActiveTab(); err != nil && a.Notice.Peek().Text == "" {
+			a.SetNotice(err.Error(), true)
 		}
 	})
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyS, func() {
 		a.SaveAsActiveTab()
+	})
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyC, func() {
+		a.CopyActiveContent()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		a.OpenSettings()
 	})
 
 	// Font zoom shortcuts: Cmd/Ctrl + (= or Shift+=), -, 0.
@@ -413,101 +471,143 @@ func (a *AppState) tabBar(isSelected *ui.Selector[int]) {
 			if b.Left > 0 {
 				left = b.Left + 14
 			}
-			right := float32(20)
-			if b.Right > 0 {
+			right := float32(36)
+			if b.Right > 0 && b.Right+14 > right {
 				right = b.Right + 14
 			}
 			h := max(b.Height, 44)
 			return s.Of(s.Height(h), s.Padding(0, right, 0, left))
 		})).
-		Role(ui.RoleTabList).
-		Label("Tabs").
 		Children(func() {
+			// Shrinking horizontal scroll box containing the reorderable tab list.
 			ui.Row().DragWindow().Style(styleTabScroll).Children(func() {
-			ui.For(a.Tabs, func(t *Tab) int { return t.ID }, func(tab *Tab) {
-				active := func() bool { return isSelected.Is(tab.ID) }
-
-				ui.Row().
-					Group().
-					Role(ui.RoleTab).
-					Checked(active).
-					Style(styleTabPill, s.When(active, styleTabPillActive)).
-					OnClick(func() {
-						if !tab.renaming.Peek() {
-							a.SwitchTab(tab.ID)
-							a.FocusActiveEditor()
-						}
+				tabs := ui.TabsBase(a.ActiveIndex)
+				tabs.Reorder(func(from, to int) { a.ReorderTab(from, to) })
+				tabs.List.
+					Label("Tabs").
+					Style(styleTabList).
+					OnChange(func() {
+						a.OnTabsSelectedFromUI()
 					}).
 					Children(func() {
-						// Subtle dirty indicator for disk-backed tabs with unsaved edits.
-						ui.Show(func() bool {
-							return tab.FilePath.Get() != "" && tab.Dirty.Get()
-						}, func() {
-							ui.Box().Label("Unsaved changes").Style(styleDirtyDot)
-						})
+						ui.For(a.Tabs, func(t *Tab) int { return t.ID }, func(tab *Tab) {
+							active := func() bool { return isSelected.Is(tab.ID) }
+							dragging := ui.NewSignal(false)
 
-						// Tab title or inline rename field.
-						ui.Show(tab.renaming, func() {
-							draft := ui.NewSignal(tab.Title.Peek())
-							committed := false
-							finish := func(save bool) {
-								if committed || !tab.renaming.Peek() {
-									return
+							pill := tabs.Tab()
+							pill.Ref(&tab.pill)
+							ui.OnCleanup(func() {
+								if tab.pill == pill {
+									tab.pill = ui.Element{}
 								}
-								committed = true
-								if save {
-									a.RenameTab(tab.ID, draft.Peek())
-								}
-								tab.renaming.Set(false)
-								a.FocusActiveEditor()
-							}
-							in := ui.TextInputBase(draft).
-								OnSubmit(func() { finish(true) }).
-								OnTextKey(func(k ui.TextKey) bool {
-									if k.Key == ui.KeyEscape && k.Mods == 0 {
-										finish(false)
-										return true
-									}
-									return false
-								})
-							in.Label("Rename tab").
-								Style(styleTabRenameInput).
-								OnFocus(func(focused bool) {
-									if !focused {
-										finish(true)
-									}
-								})
-							in.SetTextSelection(0, len([]rune(draft.Peek())))
-							in.Focus()
-						}, func() {
-							ui.Box().
+							})
+
+							pendingRename := false
+							pill.
+								Group().
+								Label(tab.Title).
+								Tooltip(func() string { return tab.FilePath.Get() }).
+								Style(
+									styleTabPill,
+									s.Checked(styleTabPillActive),
+									s.When(dragging, s.Opacity(0.5)),
+								).
+								OnDragging(dragging.Set).
 								OnPointer(func(ev ui.PointerEvent) {
-									if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
-										a.SwitchTab(tab.ID)
-										tab.renaming.Set(true)
+									switch ev.Kind {
+									case ui.PointerPress:
+										if ev.Button == 0 && ev.Clicks == 2 && !tab.renaming.Peek() {
+											pendingRename = true
+											return
+										}
+										if ev.Button == 2 {
+											a.CloseTab(tab.ID)
+										}
+									case ui.PointerRelease:
+										if pendingRename {
+											pendingRename = false
+											a.StartRename(tab.ID)
+										}
+									case ui.PointerCancel:
+										pendingRename = false
 									}
 								}).
+								ContextMenu(func(m *ui.Menu) {
+									m.Item("Rename").OnClick(func() { a.StartRename(tab.ID) })
+									m.Item("Save").
+										Disabled(!tab.Dirty.Peek() && tab.FilePath.Peek() != "").
+										OnClick(func() { a.SaveTabByID(tab.ID) })
+									if tab.FilePath.Peek() != "" {
+										m.Item(revealMenuLabel()).OnClick(func() { a.RevealTabByID(tab.ID) })
+									}
+									m.Separator()
+									m.Item("Close Tab").OnClick(func() { a.CloseTab(tab.ID) })
+									m.Item("Close Other Tabs").
+										Disabled(len(a.Tabs.Peek()) <= 1).
+										OnClick(func() { a.CloseOtherTabs(tab.ID) })
+								}).
 								Children(func() {
-									ui.Text(tab.Title).Style(styleTabTitle)
+									// Subtle dirty indicator for disk-backed tabs with unsaved edits.
+									ui.Show(func() bool {
+										return tab.FilePath.Get() != "" && tab.Dirty.Get()
+									}, func() {
+										ui.Box().Label("Unsaved changes").Style(styleDirtyDot)
+									})
+
+									// Tab title or inline rename field.
+									ui.Show(tab.renaming, func() {
+										draft := ui.NewSignal(tab.Title.Peek())
+										committed := false
+										finish := func(save bool) {
+											if committed || !tab.renaming.Peek() {
+												return
+											}
+											committed = true
+											if save {
+												a.CommitRename(tab.ID, draft.Peek())
+											} else {
+												a.CancelRename(tab.ID)
+											}
+										}
+										in := ui.TextInputBase(draft).
+											OnSubmit(func() { finish(true) }).
+											OnTextKey(func(k ui.TextKey) bool {
+												if k.Key == ui.KeyEscape && k.Mods == 0 {
+													finish(false)
+													return true
+												}
+												return false
+											})
+										in.Label("Rename tab").
+											Style(styleTabRenameInput).
+											OnFocus(func(focused bool) {
+												if !focused {
+													finish(true)
+												}
+											})
+										in.SetTextSelection(0, len([]rune(draft.Peek())))
+										in.Focus()
+									}, func() {
+										ui.Text(tab.Title).Style(styleTabTitle)
+									})
+
+									// Close button (×).
+									ui.Box().
+										Role(ui.RoleButton).
+										Label(func() string { return "Close " + tab.Title.Get() }).
+										Style(styleTabCloseBtn, s.When(active, styleTabCloseBtnVisible)).
+										OnClick(func() {
+											a.CloseTab(tab.ID)
+										}).
+										Children(func() {
+											ui.Icon(iconX).Style(s.Width(10.5), s.Height(10.5))
+										})
 								})
 						})
-
-						// Close button (×).
-						ui.Box().
-							Role(ui.RoleButton).
-							Label(func() string { return "Close " + tab.Title.Get() }).
-							Style(styleTabCloseBtn, s.When(active, styleTabCloseBtnVisible)).
-							OnClick(func() {
-								a.CloseTab(tab.ID)
-								a.FocusActiveEditor()
-							}).
-							Children(func() {
-								ui.Icon(iconX).Style(s.Width(10.5), s.Height(10.5))
-							})
 					})
 			})
 
-			// New tab (+) button right beside the tab pills.
+			// New tab (+) button pinned immediately after the tab scroll box.
 			ui.Box().
 				Role(ui.RoleButton).
 				Label("New Tab").
@@ -521,11 +621,13 @@ func (a *AppState) tabBar(isSelected *ui.Selector[int]) {
 				Children(func() {
 					ui.Icon(iconPlus).Style(s.Width(14), s.Height(14))
 				})
+
+			// Flexible drag spacer filling remaining title-bar width.
+			ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
 		})
-	})
 }
 
-func (a *AppState) findBar(activeMatches *ui.Memo[[]FindMatch]) {
+func (a *AppState) findBar() {
 	ui.Show(a.FindOpen, func() {
 		ui.Row().
 			Style(styleFindBar).
@@ -539,63 +641,70 @@ func (a *AppState) findBar(activeMatches *ui.Memo[[]FindMatch]) {
 				return false
 			}).
 			Children(func() {
-				in := ui.TextInput(a.FindQuery).
-					Placeholder("Find in note...").
-					OnChange(func() {
-						a.FindIndex.Set(0)
-					}).
-					OnSubmit(func() {
-						if ui.Current().Modifiers()&ui.Shift != 0 {
-							a.StepFind(-1)
-						} else {
-							a.StepFind(1)
+				// Search box row with leading search icon and query input.
+				ui.Row().Style(styleFindSearchBox).Children(func() {
+					ui.Icon(iconSearch).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+
+					in := ui.TextInput(a.FindQuery).
+						Placeholder("Find in note...").
+						OnChange(a.OnFindQueryChanged).
+						OnSubmit(func() {
+							if ui.Current().Modifiers()&ui.Shift != 0 {
+								a.StepFind(-1)
+							} else {
+								a.StepFind(1)
+							}
+						}).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEscape && k.Mods == 0 {
+								a.CloseFind()
+								return true
+							}
+							if k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0 {
+								a.StepFind(-1)
+								return true
+							}
+							return false
+						})
+					in.Label("Find query").FocusRing(false).Style(styleFindInput)
+					a.findInput = in
+					ui.OnCleanup(func() {
+						if a.findInput == in {
+							a.findInput = nil
 						}
-					}).
-					OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEscape && k.Mods == 0 {
-							a.CloseFind()
-							return true
-						}
-						if k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0 {
-							a.StepFind(-1)
-							return true
-						}
-						return false
 					})
-				in.Label("Find query").Style(styleFindInput)
-				a.findInput = in
-				ui.OnCleanup(func() {
-					if a.findInput == in {
-						a.findInput = nil
-					}
+
+					// Select existing query and focus on open.
+					in.SetTextSelection(0, len([]rune(a.FindQuery.Peek())))
+					in.Focus()
 				})
 
-				// Select existing query and focus on open.
-				in.SetTextSelection(0, len([]rune(a.FindQuery.Peek())))
-				in.Focus()
+				isNoMatch := func() bool {
+					return a.FindQuery.Get() != "" && len(a.FindMatches.Get()) == 0
+				}
 
 				// Live match count: "2 / 5" or "0 matches".
 				ui.Text(func() string {
 					if a.FindQuery.Get() == "" {
 						return ""
 					}
-					n := len(activeMatches.Get())
+					n := len(a.FindMatches.Get())
 					if n == 0 {
 						return "0 matches"
 					}
 					idx := ClampMatchIndex(a.FindIndex.Get(), n)
 					return fmt.Sprintf("%d / %d", idx+1, n)
-				}).Style(styleFindCount).Role(ui.RoleStatus)
+				}).Style(styleFindCount, s.When(isNoMatch, s.TextColor(colorDangerText))).Role(ui.RoleStatus)
 
-				hasMatches := func() bool { return len(activeMatches.Get()) == 0 }
+				noMatches := func() bool { return len(a.FindMatches.Get()) == 0 }
 
 				// Previous match button.
 				ui.Box().
 					Role(ui.RoleButton).
 					Label("Previous match").
 					Tooltip("Previous (Shift+Enter)").
-					Focusable().
-					Disabled(hasMatches).
+					KeepFocus().
+					Disabled(noMatches).
 					Style(styleFindIconBtn).
 					OnClick(func() { a.StepFind(-1) }).
 					Children(func() {
@@ -607,8 +716,8 @@ func (a *AppState) findBar(activeMatches *ui.Memo[[]FindMatch]) {
 					Role(ui.RoleButton).
 					Label("Next match").
 					Tooltip("Next (Enter)").
-					Focusable().
-					Disabled(hasMatches).
+					KeepFocus().
+					Disabled(noMatches).
 					Style(styleFindIconBtn).
 					OnClick(func() { a.StepFind(1) }).
 					Children(func() {
@@ -632,7 +741,7 @@ func (a *AppState) findBar(activeMatches *ui.Memo[[]FindMatch]) {
 	})
 }
 
-func (a *AppState) editorArea(isSelected *ui.Selector[int], activeMatches *ui.Memo[[]FindMatch]) {
+func (a *AppState) editorArea(isSelected *ui.Selector[int]) {
 	ui.Box().Style(styleEditorWrap).Children(func() {
 		ui.For(a.Tabs, func(t *Tab) int { return t.ID }, func(tab *Tab) {
 			area := ui.TextAreaBufferBase(tab.Buf).
@@ -644,26 +753,28 @@ func (a *AppState) editorArea(isSelected *ui.Selector[int], activeMatches *ui.Me
 					if !a.FindOpen.Get() || !isSelected.Is(tab.ID) {
 						return nil
 					}
-					ms := activeMatches.Get()
+					ms := a.FindMatches.Get()
 					if len(ms) == 0 {
 						return nil
 					}
 					curIdx := ClampMatchIndex(a.FindIndex.Get(), len(ms))
-					ranges := make([]ui.TextRange, len(ms))
-					for i, m := range ms {
+					start, end := HighlightWindow(len(ms), curIdx, MaxFindHighlights)
+					ranges := make([]ui.TextRange, 0, end-start)
+					for i := start; i < end; i++ {
+						m := ms[i]
 						bg := colorFindMatchBg
 						var fg s.Color
 						if i == curIdx {
 							bg = colorFindCurrentBg
 							fg = colorFindCurrentFg
 						}
-						ranges[i] = ui.TextRange{
+						ranges = append(ranges, ui.TextRange{
 							Start:      m.Start,
 							End:        m.End,
 							Background: bg,
 							Color:      fg,
 							Radius:     3,
-						}
+						})
 					}
 					return ranges
 				})
@@ -687,38 +798,148 @@ func (a *AppState) editorArea(isSelected *ui.Selector[int], activeMatches *ui.Me
 	})
 }
 
-func (a *AppState) statusBar() {
-	ui.Row().Style(styleStatusBar).Children(func() {
-		// Bottom-left monospace stats readout.
-		ui.Text(func() string {
-			tab := a.ActiveTab()
-			size := a.FontSize.Get()
-			if tab == nil {
-				return fmt.Sprintf("0 words · 0 characters · %d pt", size)
+func (a *AppState) statusBar(c *ui.Context) {
+	// Roll relative last-edited dates over cleanly at local midnight without polling.
+	dayTick := ui.NewSignal(0)
+	disposed := false
+	var cancelMidnight func()
+	var scheduleMidnight func()
+	scheduleMidnight = func() {
+		if disposed {
+			return
+		}
+		cancelMidnight = c.After(NextLocalMidnight(a.Now()), func() {
+			if disposed {
+				return
 			}
-			tab.Buf.Edits()
-			words, chars := CountStats(tab.Buf.String())
-			return fmt.Sprintf("%d words · %d characters · %d pt", words, chars, size)
-		}).Style(styleStatusText)
+			dayTick.Set(dayTick.Peek() + 1)
+			scheduleMidnight()
+		})
+	}
+	scheduleMidnight()
+	ui.OnCleanup(func() {
+		disposed = true
+		if cancelMidnight != nil {
+			cancelMidnight()
+			cancelMidnight = nil
+		}
+	})
 
-		// Bottom-right Settings (⚙) button + popover.
-		gearBtn := ui.Box().
-			Role(ui.RoleButton).
-			Label("Settings").
-			Tooltip("Settings").
-			Focusable().
-			Style(styleGearBtn, s.When(a.SettingsOpen, styleGearBtnOpen)).
-			OnClick(func() {
-				a.SettingsOpen.Set(!a.SettingsOpen.Peek())
+	ui.Row().Style(styleStatusBar).Children(func() {
+		// Left side: word count, last-edited timestamp, and inline status notice.
+		ui.Row().Style(styleStatusLeft).Children(func() {
+			ui.Text(func() string {
+				tab := a.ActiveTab()
+				if tab == nil {
+					return FormatWordCount(0)
+				}
+				tab.Buf.Edits()
+				return FormatWordCount(CountWordsSnapshot(tab.Buf.Snapshot()))
+			}).Style(styleStatusText)
+
+			ui.Show(func() bool {
+				tab := a.ActiveTab()
+				return tab != nil && tab.LastEdited.Get() > 0
+			}, func() {
+				ui.Text("·").Style(styleStatusText)
+				ui.Box().
+					Style(styleStatusEditedPill).
+					Tooltip(func() string {
+						tab := a.ActiveTab()
+						if tab == nil {
+							return ""
+						}
+						ts := tab.LastEdited.Get()
+						if ts <= 0 {
+							return ""
+						}
+						return FormatEditedFull(time.Unix(ts, 0).In(a.Now().Location()))
+					}).
+					Children(func() {
+						ui.Text(func() string {
+							dayTick.Get()
+							tab := a.ActiveTab()
+							if tab == nil {
+								return ""
+							}
+							ts := tab.LastEdited.Get()
+							if ts <= 0 {
+								return ""
+							}
+							return FormatEditedShort(time.Unix(ts, 0), a.Now())
+						}).Style(styleStatusText)
+					})
 			})
-		gearBtn.Children(func() {
-			ui.Icon(iconGear).Style(s.Width(16), s.Height(16))
+
+			ui.Show(func() bool { return a.Notice.Get().Text != "" }, func() {
+				ui.Text(func() string {
+					return a.Notice.Get().Text
+				}).
+					Role(ui.RoleStatus).
+					Style(
+						styleStatusNotice,
+						s.When(func() bool { return a.Notice.Get().IsError }, s.TextColor(colorDangerText)),
+					)
+			})
 		})
 
-		ui.Popover(gearBtn, a.SettingsOpen, func(panel ui.Element) {
-			panel.Style(stylePopoverPanel)
-			a.settingsPanel()
-		}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 8})
+		// Right side: Copy All button and Settings (⚙) button + popover.
+		ui.Row().Style(styleStatusRight).Children(func() {
+			isEmpty := func() bool {
+				tab := a.ActiveTab()
+				if tab == nil {
+					return true
+				}
+				tab.Buf.Edits()
+				return tab.Buf.Len() == 0
+			}
+			isCopied := func() bool {
+				id := a.ActiveTabID()
+				return id > 0 && a.CopyFeedbackTabID.Get() == id
+			}
+
+			ui.Box().
+				Role(ui.RoleButton).
+				Label(func() string {
+					if isCopied() {
+						return "Copied"
+					}
+					return "Copy all"
+				}).
+				Tooltip(func() string {
+					if isCopied() {
+						return "Copied"
+					}
+					return "Copy all"
+				}).
+				KeepFocus().
+				Disabled(isEmpty).
+				Style(styleStatusIconBtn).
+				OnClick(a.CopyActiveContent).
+				Children(func() {
+					ui.Show(isCopied, func() {
+						ui.Icon(iconCheck).Style(s.Width(14), s.Height(14))
+					}, func() {
+						ui.Icon(iconCopy).Style(s.Width(14), s.Height(14))
+					})
+				})
+
+			gearBtn := ui.Box().
+				Role(ui.RoleButton).
+				Label("Settings").
+				Tooltip("Settings").
+				Focusable().
+				Style(styleStatusIconBtn, s.When(a.SettingsOpen, styleGearBtnOpen)).
+				OnClick(a.ToggleSettings)
+			gearBtn.Children(func() {
+				ui.Icon(iconGear).Style(s.Width(16), s.Height(16))
+			})
+
+			ui.Popover(gearBtn, a.SettingsOpen, func(panel ui.Element) {
+				panel.Style(stylePopoverPanel)
+				a.settingsPanel()
+			}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 8})
+		})
 	})
 }
 
@@ -780,11 +1001,19 @@ func (a *AppState) settingsPanel() {
 	})
 
 	// Font Family presets: Sans / Mono / Serif.
+	// When a custom font override is active, no preset segment appears selected (-1).
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Text("Font family").Style(styleSettingLabel)
-		fontIdx := ui.NewSignal(FontPresetIndex(a.FontFamily.Peek()))
-		ui.Watch(a.FontFamily.Get, func(p, _ FontPreset) {
-			idx := FontPresetIndex(p)
+		fontIdxFor := func(p FontPreset, custom string) int {
+			if strings.TrimSpace(custom) != "" {
+				return -1
+			}
+			return FontPresetIndex(p)
+		}
+		fontIdx := ui.NewSignal(fontIdxFor(a.FontFamily.Peek(), a.CustomFont.Peek()))
+		ui.Watch(func() int {
+			return fontIdxFor(a.FontFamily.Get(), a.CustomFont.Get())
+		}, func(idx, _ int) {
 			if fontIdx.Peek() != idx {
 				fontIdx.Set(idx)
 			}
@@ -812,12 +1041,15 @@ func (a *AppState) settingsPanel() {
 					})
 			})
 		})
-		ui.TextInput(a.CustomFont).
+		customIn := ui.TextInput(a.CustomFont).
 			Placeholder("e.g. Georgia, JetBrains Mono").
-			Label("Custom font family").
-			Style(s.Width(s.Fill), s.FontSize(13)).
 			OnChange(func() {
 				a.ScheduleSave()
+			}).
+			OnSubmit(func() {
+				a.CloseSettings()
 			})
+		customIn.Label("Custom font family").
+			Style(s.Width(s.Fill), s.FontSize(13))
 	})
 }

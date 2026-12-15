@@ -24,6 +24,8 @@ var (
 	colorPopoverBorder = s.LightDark(s.RGBA(0, 0, 0, 0.09), s.RGBA(255, 255, 255, 0.09))
 	colorStatusText    = s.LightDark(s.Hex("#868990"), s.Hex("#7b7f88"))
 	colorIconMuted     = s.LightDark(s.Hex("#787b82"), s.Hex("#8a8e96"))
+	colorDangerText    = s.LightDark(s.Hex("#dc2626"), s.Hex("#f87171"))
+	colorDropBorder    = s.LightDark(s.RGBA(37, 99, 235, 0.70), s.RGBA(76, 141, 255, 0.75))
 )
 
 // lettersLightTheme returns the calibrated light paper theme for Letters.
