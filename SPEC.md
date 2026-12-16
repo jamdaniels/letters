@@ -28,7 +28,7 @@
   - Top bar: Lightweight horizontal tab strip (`+` button to add a tab, `×` on tabs to close).
   - Main area: Full-bleed padded plain-text editing canvas.
   - Inline Find bar: Appears cleanly when triggered (`Cmd/Ctrl+F`), hidden by default.
-  - Bottom status bar: Monospace stats on the left (`X words · Y characters · 15 pt`), settings cog (`⚙`) on the right.
+  - Bottom status bar: Monospace stats on the left (`X words · <last edited>`), settings cog (`⚙`) on the right.
 
 ### 2. Tabs
 - Support multiple open tabs in a single window.
@@ -56,7 +56,7 @@
 - Match counter (e.g., `2 / 5` or `0 matches`) with Next (`Enter` / button) and Previous (`Shift+Enter` / button) navigation that moves focus/selection/scroll to the matched occurrence.
 
 ### 5. Status Bar & Settings (`⚙`)
-- Bottom-left monospace readout: `<words> words · <characters> characters · <size> pt` (updates live as you type or switch tabs).
+- Bottom-left monospace readout: `<words> words` plus `· <last edited>` once edited (compact relative/short time, with full date and time on hover; updates live as you type or switch tabs).
 - Bottom-right `⚙` button toggles a compact settings popover/panel containing:
   - **Theme:** `Auto` (default) / `Dark` / `Light`
   - **Font size:** stepper/controls (`12–28 pt`)

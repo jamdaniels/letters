@@ -1,13 +1,20 @@
 import Cocoa
 
-/// Minimal native menu bar for Letters Core.
+/// Main menu. Window commands have no target and travel the responder chain to `MainWindowController`;
+/// New Tab, Open, and Settings target the app delegate so they also work while the window is closed.
 @MainActor
 enum MainMenu {
     static func make(appDelegate: AppDelegate) -> NSMenu {
         let main = NSMenu()
 
         let app = main.addSubmenu("Letters Core")
+        app.add("About Letters Core", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        app.addItem(.separator())
         app.add("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: appDelegate)
+        app.addItem(.separator())
+        let services = NSMenu(title: "Services")
+        app.addItem(withTitle: "Services", action: nil, keyEquivalent: "").submenu = services
+        NSApp.servicesMenu = services
         app.addItem(.separator())
         app.add("Hide Letters Core", #selector(NSApplication.hide(_:)), "h")
         app.add("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
@@ -17,6 +24,14 @@ enum MainMenu {
 
         let file = main.addSubmenu("File")
         file.add("New Tab", #selector(AppDelegate.newTab(_:)), "t", target: appDelegate)
+        file.add("Open…", #selector(AppDelegate.openDocument(_:)), "o", target: appDelegate)
+        file.add("Reopen Closed Tab", #selector(MainWindowController.reopenClosedTab(_:)), "t", [.command, .shift])
+        file.addItem(.separator())
+        file.add("Save", #selector(MainWindowController.saveDocument(_:)), "s")
+        file.add("Save As…", #selector(MainWindowController.saveDocumentAs(_:)), "s", [.command, .shift])
+        file.add("Rename Tab…", #selector(MainWindowController.renameTab(_:)))
+        file.add("Show in Finder", #selector(MainWindowController.showInFinder(_:)))
+        file.addItem(.separator())
         file.add("Close Tab", #selector(MainWindowController.closeTab(_:)), "w")
 
         let edit = main.addSubmenu("Edit")
@@ -25,18 +40,36 @@ enum MainMenu {
         edit.addItem(.separator())
         edit.add("Cut", #selector(NSText.cut(_:)), "x")
         edit.add("Copy", #selector(NSText.copy(_:)), "c")
+        edit.add("Copy All", #selector(MainWindowController.copyAll(_:)), "c", [.command, .shift])
         edit.add("Paste", #selector(NSText.paste(_:)), "v")
         edit.add("Select All", #selector(NSText.selectAll(_:)), "a")
+        edit.addItem(.separator())
+        edit.add("Find…", #selector(MainWindowController.toggleFindBar(_:)), "f")
+        edit.add("Find Next", #selector(MainWindowController.findNextMatch(_:)), "g")
+        edit.add("Find Previous", #selector(MainWindowController.findPreviousMatch(_:)), "g", [.command, .shift])
 
         let view = main.addSubmenu("View")
-        view.add("Zoom In", #selector(MainWindowController.zoomIn(_:)), "+")
-        view.add("Zoom In", #selector(MainWindowController.zoomIn(_:)), "=", hidden: true)
-        view.add("Zoom Out", #selector(MainWindowController.zoomOut(_:)), "-")
-        view.add("Actual Size", #selector(MainWindowController.zoomReset(_:)), "0")
+        view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "+")
+        view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "=", hidden: true)
+        view.add("Decrease Font Size", #selector(MainWindowController.decreaseTextSize(_:)), "-")
+        view.add("Reset Font Size", #selector(MainWindowController.resetTextSize(_:)), "0")
+        view.addItem(.separator())
+        view.add("Toggle Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+
+        let window = main.addSubmenu("Window")
+        window.add("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+        window.add("Zoom", #selector(NSWindow.performZoom(_:)))
+        window.addItem(.separator())
+        window.add("Show Next Tab", #selector(MainWindowController.showNextTab(_:)), "\t", .control)
+        // Shift+Tab arrives as a back-tab character, so a "\t" equivalent would never match.
+        window.add("Show Previous Tab", #selector(MainWindowController.showPreviousTab(_:)), "\u{19}", [.control, .shift])
         for number in 1...9 {
             let title = number == 9 ? "Select Last Tab" : "Select Tab \(number)"
-            view.add(title, #selector(MainWindowController.selectTabByNumber(_:)), "\(number)", hidden: true).tag = number
+            window.add(title, #selector(MainWindowController.selectTabByNumber(_:)), "\(number)", hidden: true).tag = number
         }
+        window.addItem(.separator())
+        window.add("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        NSApp.windowsMenu = window
 
         return main
     }

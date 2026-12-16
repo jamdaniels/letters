@@ -12,6 +12,47 @@ use crate::model::SessionData;
 const SESSION_FILENAME: &str = "core-session.json";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Load status matching `LETTERS_LOAD_*` in `letters_core.h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SessionLoadStatus {
+    Fresh = 0,
+    Loaded = 1,
+    Recovered = 2,
+    Failed = 3,
+}
+
+impl SessionLoadStatus {
+    pub const fn to_u8(self) -> u8 {
+        self as u8
+    }
+}
+
+/// Detailed outcome of loading a session file at launch.
+#[derive(Debug)]
+pub struct SessionLoadOutcome {
+    pub data: Option<SessionData>,
+    pub status: SessionLoadStatus,
+    pub skipped_entries: usize,
+    pub damaged_copy_path: Option<PathBuf>,
+    pub error_message: Option<String>,
+    /// True if a damaged session file could not be copied aside, so autosave must not overwrite it.
+    pub read_only: bool,
+}
+
+impl SessionLoadOutcome {
+    pub fn fresh() -> Self {
+        Self {
+            data: None,
+            status: SessionLoadStatus::Fresh,
+            skipped_entries: 0,
+            damaged_copy_path: None,
+            error_message: None,
+            read_only: false,
+        }
+    }
+}
+
 /// Resolves the OS-standard session file path without external dependencies:
 /// - macOS: `$HOME/Library/Application Support/Letters/core-session.json`
 /// - Windows: `%APPDATA%\Letters\core-session.json`
@@ -71,18 +112,9 @@ pub fn backup_path(path: &Path) -> PathBuf {
     sibling(path, "backup")
 }
 
-/// Outcome of loading a session file at launch.
-#[derive(Debug, Default)]
-pub struct SessionLoad {
-    pub data: Option<SessionData>,
-    /// Raw bytes of a session that loaded cleanly (also persisted to `backup_path`).
-    pub backup: Option<Vec<u8>>,
-    /// True if a damaged session could not be copied aside, so autosave must not overwrite it.
-    pub read_only: bool,
-}
-
-fn read_session(path: &Path) -> Option<SessionData> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+fn read_session_file(path: &Path) -> Result<SessionData, String> {
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    SessionData::from_json_bytes(&raw)
 }
 
 fn unix_secs_now() -> u64 {
@@ -91,7 +123,7 @@ fn unix_secs_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Copies a damaged session aside as `core-session.damaged-<timestamp>.json`.
+/// Copies a damaged session aside as `core-session.damaged-<timestamp>[-N].json`.
 fn preserve_damaged(path: &Path) -> io::Result<PathBuf> {
     let stamp = unix_secs_now();
     let mut copy = sibling(path, &format!("damaged-{stamp}"));
@@ -104,54 +136,124 @@ fn preserve_damaged(path: &Path) -> io::Result<PathBuf> {
     Ok(copy)
 }
 
-/// Loads the session from `path`.
+/// Loads the session from `path` with full backup and damaged-file recovery:
 ///
-/// - If `path` is valid JSON, updates the backup atomically (when missing or changed) and returns
-///   the parsed `SessionData` along with the raw backup bytes.
-/// - If `path` is missing, falls back to `backup_path(path)`.
-/// - If `path` is damaged, copies it aside as `core-session.damaged-<timestamp>.json` and falls
-///   back to `backup_path(path)`. If copying aside fails, marks `read_only = true` so subsequent
-///   saves do not overwrite the unreadable/damaged file.
-pub fn load_session(path: &Path) -> SessionLoad {
+/// 1. Main file missing -> tries backup (`Recovered`) else `Fresh`.
+/// 2. Main file read/parse error -> copies damaged file aside; if copy succeeds and backup parses ->
+///    `Recovered` with `damaged_copy_path`; else `Failed` (`read_only = damaged_copy_path.is_none()`).
+/// 3. Main file parses with `skipped_entries > 0` -> copies damaged file aside; if copy succeeds ->
+///    `Recovered`; else `Failed` (`read_only = true`, keeps partial `data`).
+/// 4. Main file parses cleanly (`skipped_entries == 0`) -> atomically updates backup if changed,
+///    returns `Loaded`.
+pub fn load_session(path: &Path) -> SessionLoadOutcome {
     let backup = backup_path(path);
+
     let raw = match fs::read(path) {
-        Ok(raw) => Some(raw),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(_) => Some(Vec::new()),
-    };
-
-    let Some(raw) = raw else {
-        return SessionLoad {
-            data: read_session(&backup),
-            ..SessionLoad::default()
-        };
-    };
-
-    if let Ok(data) = serde_json::from_slice::<SessionData>(&raw) {
-        let existing_matches = fs::read(&backup)
-            .ok()
-            .is_some_and(|existing| existing == raw);
-        if !existing_matches {
-            let _ = write_atomic(&backup, &raw);
+        Ok(raw) => raw,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Ok(backup_data) = read_session_file(&backup) {
+                let skipped = backup_data.skipped_entries;
+                return SessionLoadOutcome {
+                    data: Some(backup_data),
+                    status: SessionLoadStatus::Recovered,
+                    skipped_entries: skipped,
+                    damaged_copy_path: None,
+                    error_message: None,
+                    read_only: false,
+                };
+            }
+            return SessionLoadOutcome::fresh();
         }
-        return SessionLoad {
-            data: Some(data),
-            backup: Some(raw),
-            read_only: false,
+        Err(e) => {
+            let err_msg = e.to_string();
+            let copy = preserve_damaged(path).ok();
+            if copy.is_some()
+                && let Ok(backup_data) = read_session_file(&backup)
+            {
+                let skipped = backup_data.skipped_entries;
+                return SessionLoadOutcome {
+                    data: Some(backup_data),
+                    status: SessionLoadStatus::Recovered,
+                    skipped_entries: skipped,
+                    damaged_copy_path: copy,
+                    error_message: None,
+                    read_only: false,
+                };
+            }
+            return SessionLoadOutcome {
+                data: None,
+                status: SessionLoadStatus::Failed,
+                skipped_entries: 0,
+                read_only: copy.is_none(),
+                damaged_copy_path: copy,
+                error_message: Some(err_msg),
+            };
+        }
+    };
+
+    let data = match SessionData::from_json_bytes(&raw) {
+        Ok(data) => data,
+        Err(err_msg) => {
+            let copy = preserve_damaged(path).ok();
+            if copy.is_some()
+                && let Ok(backup_data) = read_session_file(&backup)
+            {
+                let skipped = backup_data.skipped_entries;
+                return SessionLoadOutcome {
+                    data: Some(backup_data),
+                    status: SessionLoadStatus::Recovered,
+                    skipped_entries: skipped,
+                    damaged_copy_path: copy,
+                    error_message: None,
+                    read_only: false,
+                };
+            }
+            return SessionLoadOutcome {
+                data: None,
+                status: SessionLoadStatus::Failed,
+                skipped_entries: 0,
+                read_only: copy.is_none(),
+                damaged_copy_path: copy,
+                error_message: Some(err_msg),
+            };
+        }
+    };
+
+    if data.skipped_entries > 0 {
+        let skipped = data.skipped_entries;
+        return match preserve_damaged(path) {
+            Ok(copy) => SessionLoadOutcome {
+                data: Some(data),
+                status: SessionLoadStatus::Recovered,
+                skipped_entries: skipped,
+                damaged_copy_path: Some(copy),
+                error_message: None,
+                read_only: false,
+            },
+            Err(err) => SessionLoadOutcome {
+                data: Some(data),
+                status: SessionLoadStatus::Failed,
+                skipped_entries: skipped,
+                damaged_copy_path: None,
+                error_message: Some(err.to_string()),
+                read_only: true,
+            },
         };
     }
 
-    if preserve_damaged(path).is_err() {
-        return SessionLoad {
-            data: None,
-            backup: None,
-            read_only: true,
-        };
+    let existing_matches = fs::read(&backup)
+        .ok()
+        .is_some_and(|existing| existing == raw);
+    if !existing_matches {
+        let _ = write_atomic(&backup, &raw);
     }
 
-    SessionLoad {
-        data: read_session(&backup),
-        backup: None,
+    SessionLoadOutcome {
+        data: Some(data),
+        status: SessionLoadStatus::Loaded,
+        skipped_entries: 0,
+        damaged_copy_path: None,
+        error_message: None,
         read_only: false,
     }
 }
@@ -199,7 +301,7 @@ fn write_atomic_with(
     })
 }
 
-/// Atomically persists `session` to `path` via a sibling temp file and rename.
+/// Atomically persists `session` to `path` via a sibling temp file, `sync_all`, and rename.
 pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String> {
     write_atomic_with(path, |file| {
         let mut writer = BufWriter::new(file);
@@ -207,16 +309,28 @@ pub fn save_session_to(path: &Path, session: &SessionData) -> Result<(), String>
             .map_err(|e| format!("Could not serialize session: {e}"))?;
         writer
             .flush()
-            .map_err(|e| format!("Could not flush session temp file: {e}"))
+            .map_err(|e| format!("Could not flush session temp file: {e}"))?;
+        let file = writer
+            .into_inner()
+            .map_err(|e| format!("Could not finalize session temp file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("Could not sync session temp file: {e}"))
     })
 }
 
-/// Atomically writes raw `bytes` to `path` via a sibling temp file and rename.
+/// Atomically exports a copy of `data` to `path` (safe to use even when the primary session is read-only).
+pub fn save_session_copy(path: &Path, data: &SessionData) -> Result<(), String> {
+    save_session_to(path, data)
+}
+
+/// Atomically writes raw `bytes` to `path` via a sibling temp file, `sync_all`, and rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic_with(path, |mut file| {
         file.write_all(bytes)
             .map_err(|e| format!("Could not write session temp file: {e}"))?;
         file.flush()
-            .map_err(|e| format!("Could not flush session temp file: {e}"))
+            .map_err(|e| format!("Could not flush session temp file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("Could not sync session temp file: {e}"))
     })
 }

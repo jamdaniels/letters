@@ -24,7 +24,12 @@ private final class CaretFittingLayoutManager: NSLayoutManager {
 }
 
 final class LettersTextView: NSTextView {
+    var onFileDrop: (([URL]) -> Void)?
+
     private var appliedFont: NSFont?
+    private var findResult = FindResult(query: "", matches: [], activeIndex: nil)
+    /// False once the text, appearance or highlights changed since the last full highlight pass.
+    private var findHighlightsAreCurrent = false
 
     static let paragraphStyle: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()
@@ -37,7 +42,7 @@ final class LettersTextView: NSTextView {
         configureDefaults()
     }
 
-    /// TextKit 1 stack with non-contiguous layout: fast for plain text and large notes.
+    /// TextKit 1 stack with non-contiguous layout: fast for plain text and large files.
     convenience init() {
         let storage = NSTextStorage()
         let layoutManager = CaretFittingLayoutManager()
@@ -64,17 +69,18 @@ final class LettersTextView: NSTextView {
         isVerticallyResizable = true
         autoresizingMask = [.width]
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textContainerInset = NSSize(width: 26, height: 14)
+        textContainerInset = NSSize(width: 26, height: 10)
         defaultParagraphStyle = LettersTextView.paragraphStyle
 
-        // Plain-text defaults: keep native IME/accents, disable unsolicited substitutions.
+        // Plain-text ergonomics: keep native IME/accents, avoid unsolicited smart substitutions.
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         isAutomaticDataDetectionEnabled = false
         isAutomaticLinkDetectionEnabled = false
         isGrammarCheckingEnabled = false
-        isContinuousSpellCheckingEnabled = false
+
+        registerForDraggedTypes([.fileURL])
     }
 
     private func textAttributes(font: NSFont) -> [NSAttributedString.Key: Any] {
@@ -104,15 +110,77 @@ final class LettersTextView: NSTextView {
         needsDisplay = true
     }
 
-    func setPlainText(_ text: String, font: NSFont) {
+    func apply(spellcheck: Bool) {
+        if isContinuousSpellCheckingEnabled != spellcheck {
+            isContinuousSpellCheckingEnabled = spellcheck
+        }
+    }
+
+    func apply(font: NSFont, spellcheck: Bool) {
+        apply(font: font)
+        apply(spellcheck: spellcheck)
+    }
+
+    func setPlainText(_ text: String, font: NSFont, spellcheck: Bool) {
         let attrs = adopt(font: font)
         self.font = font
         textColor = Palette.text
+        apply(spellcheck: spellcheck)
         textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
         typingAttributes = attrs
+        findResult = FindResult(query: "", matches: [], activeIndex: nil)
+        findHighlightsAreCurrent = false
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
         needsDisplay = true
+    }
+
+    // MARK: - Find Highlights
+
+    /// Navigating within an unchanged result restyles only the previous and new active match;
+    /// any other change (query, text, appearance) rebuilds all highlights.
+    func updateFindHighlights(_ result: FindResult, selectAndScroll: Bool) {
+        let previous = findResult
+        findResult = result
+        guard let lm = layoutManager, let storage = textStorage else { return }
+        let length = storage.length
+
+        if findHighlightsAreCurrent, previous.query == result.query, previous.matches == result.matches {
+            if previous.activeIndex != result.activeIndex {
+                for (index, color) in [(previous.activeIndex, Palette.findMatch), (result.activeIndex, Palette.findActive)] {
+                    guard let index, index < result.matches.count, NSMaxRange(result.matches[index]) <= length else { continue }
+                    lm.addTemporaryAttribute(.backgroundColor, value: Palette.resolvedColor(color, for: effectiveAppearance), forCharacterRange: result.matches[index])
+                }
+            }
+        } else {
+            if length > 0 {
+                lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+            }
+            let matchColor = Palette.resolvedColor(Palette.findMatch, for: effectiveAppearance)
+            let activeColor = Palette.resolvedColor(Palette.findActive, for: effectiveAppearance)
+            for (index, range) in result.matches.enumerated() where NSMaxRange(range) <= length {
+                lm.addTemporaryAttribute(.backgroundColor, value: index == result.activeIndex ? activeColor : matchColor, forCharacterRange: range)
+            }
+            findHighlightsAreCurrent = true
+        }
+
+        if selectAndScroll, let active = result.activeRange, NSMaxRange(active) <= length {
+            setSelectedRange(active)
+            scrollRangeToVisible(active)
+        }
+    }
+
+    func clearFindHighlights() {
+        findResult = FindResult(query: "", matches: [], activeIndex: nil)
+        findHighlightsAreCurrent = false
+        guard let lm = layoutManager, let storage = textStorage, storage.length > 0 else { return }
+        lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+    }
+
+    private func rebuildFindHighlights() {
+        findHighlightsAreCurrent = false
+        guard !findResult.matches.isEmpty else { return }
+        updateFindHighlights(findResult, selectAndScroll: false)
     }
 
     // MARK: - Placeholder
@@ -121,7 +189,7 @@ final class LettersTextView: NSTextView {
         super.draw(dirtyRect)
         guard textStorage?.length == 0, !hasMarkedText() else { return }
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: CGFloat(EditorDefaults.defaultFontSize)),
+            .font: font ?? NSFont.systemFont(ofSize: CGFloat(EditorDefaults.fontSize)),
             .foregroundColor: Palette.placeholder,
             .paragraphStyle: LettersTextView.paragraphStyle,
         ]
@@ -134,14 +202,41 @@ final class LettersTextView: NSTextView {
     }
 
     override func didChangeText() {
+        // Before super: its text-change notification reruns Find, which then rebuilds valid highlights.
+        findHighlightsAreCurrent = false
         super.didChangeText()
-        if (textStorage?.length ?? 0) <= 1 {
-            needsDisplay = true
-        }
+        // Only the empty <-> non-empty transition affects the placeholder.
+        if (textStorage?.length ?? 0) <= 1 { needsDisplay = true }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        rebuildFindHighlights()
         needsDisplay = true
+    }
+
+    // MARK: - Drag & Drop File Opening
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if !FileDrop.fileURLs(from: sender).isEmpty { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = FileDrop.fileURLs(from: sender)
+        if !urls.isEmpty {
+            onFileDrop?(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+}
+
+@MainActor
+enum FileDrop {
+    static func fileURLs(from info: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        return urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
     }
 }

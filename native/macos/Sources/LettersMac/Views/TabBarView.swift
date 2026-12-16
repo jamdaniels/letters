@@ -3,137 +3,235 @@ import Cocoa
 @MainActor
 protocol TabBarViewDelegate: AnyObject {
     func tabBarDidSelectTab(id: UInt64)
-    func tabBarDidRequestCloseTab(id: UInt64)
     func tabBarDidRequestNewTab()
+    func tabBarDidRequestCloseTab(id: UInt64)
+    func tabBarDidRequestCloseOtherTabs(keepingID: UInt64)
+    func tabBarDidRenameTab(id: UInt64, to title: String)
+    func tabBarDidEndRenaming()
+    func tabBarDidRequestSaveTab(id: UInt64)
+    func tabBarDidRequestRevealTab(id: UInt64)
+    func tabBarDidMoveTab(id: UInt64, to index: Int)
 }
 
 // MARK: - Single Tab
 
-private final class TabItemView: NSView {
+private final class TabItemView: NSView, NSTextFieldDelegate {
     static let height: CGFloat = 26
 
     private var tab: TabPresentation
     private var isActive: Bool
-    private var isHovered = false
+    private var totalTabCount: Int
 
     weak var delegate: TabBarViewDelegate?
+    /// Strip-level behavior; everything else goes straight to `delegate`.
+    var onLayoutChange: (() -> Void)?
+    var onDrag: ((NSEvent) -> Void)?
+    var onMove: ((Int) -> Void)?
 
     private let titleField = NSTextField(labelWithString: "")
-    private lazy var closeButton = CrispButton(
+    private lazy var closeButton = NSButton.makeSymbolButton(
         symbolName: "xmark",
         pointSize: 9,
         weight: .semibold,
-        accessibilityLabel: "Close Tab",
-        size: NSSize(width: 18, height: 18),
+        tooltip: "Close Tab (⌘W)",
         target: self,
         action: #selector(closeClicked)
     )
+    private var renameMinWidth: NSLayoutConstraint!
 
-    init(tab: TabPresentation, isActive: Bool) {
+    private var isHovered = false
+    private(set) var isRenaming = false
+    private var cancelRename = false
+
+    private static let closeImage = NSImage.symbol("xmark", pointSize: 9, weight: .semibold, label: "Close Tab")
+    private static let dirtyImage = NSImage.symbol("circle.fill", pointSize: 6.5, weight: .regular, label: "Unsaved Changes")
+
+    init(tab: TabPresentation, isActive: Bool, totalTabCount: Int) {
         self.tab = tab
         self.isActive = isActive
+        self.totalTabCount = totalTabCount
         super.init(frame: .zero)
         setupViews()
-        configure(tab: tab, isActive: isActive)
+        configure(tab: tab, isActive: isActive, totalTabCount: totalTabCount)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
     override var mouseDownCanMoveWindow: Bool { false }
-    override var wantsUpdateLayer: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 2
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                owner: self
-            )
-        )
+        layer?.cornerRadius = TabItemView.height / 2
+        layer?.cornerCurve = .continuous
+        layer?.shadowColor = NSColor(white: 0, alpha: 0.06).cgColor
+        layer?.shadowRadius = 1.5
+        layer?.shadowOffset = CGSize(width: 0, height: -0.5)
+        focusRingType = .default
+        // `.inVisibleRect` keeps the area in sync with the view, so it never needs replacing.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
 
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         setAccessibilitySubrole(.tabButtonSubrole)
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Close Tab") { [weak self] in self?.closeClicked(); return true },
+            NSAccessibilityCustomAction(name: "Rename") { [weak self] in self?.beginRename(); return true },
+            NSAccessibilityCustomAction(name: "Move Left") { [weak self] in self?.onMove?(-1); return true },
+            NSAccessibilityCustomAction(name: "Move Right") { [weak self] in self?.onMove?(1); return true },
+        ])
 
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = .systemFont(ofSize: 12, weight: .medium)
+        titleField.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleField.lineBreakMode = .byTruncatingTail
         titleField.usesSingleLineMode = true
         titleField.cell?.isScrollable = false
+        titleField.focusRingType = .none
         titleField.cell?.setAccessibilityElement(false)
+        titleField.delegate = self
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(titleField)
 
         addSubview(closeButton)
 
+        renameMinWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
+
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabItemView.height),
             widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 180),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 190),
 
-            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
+            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
 
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
-    func configure(tab: TabPresentation, isActive: Bool) {
+    func configure(tab: TabPresentation, isActive: Bool, totalTabCount: Int) {
+        let selectionChanged = isActive != self.isActive
         self.tab = tab
         self.isActive = isActive
-        if titleField.stringValue != tab.title {
+        self.totalTabCount = totalTabCount
+        if !isRenaming, titleField.stringValue != tab.title {
             titleField.stringValue = tab.title
         }
+        toolTip = tab.filePath ?? tab.title
         setAccessibilityLabel(tab.title)
+        setAccessibilityHelp(tab.filePath)
+        setAccessibilityValue(NSNumber(value: isActive))
         setAccessibilitySelected(isActive)
-        titleField.textColor = isActive ? Palette.text : Palette.textSecondary
-        closeButton.isHidden = !(isActive || isHovered)
-        needsDisplay = true
+        closeButton.setAccessibilityLabel(tab.isDirty ? "Close \(tab.title), unsaved changes" : "Close \(tab.title)")
+        refreshVisuals()
+        if selectionChanged { NSAccessibility.post(element: self, notification: .valueChanged) }
     }
 
-    override func updateLayer() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+    // MARK: Inline rename (double-click / context menu)
 
-        let bg: NSColor = isActive ? Palette.tabActive : (isHovered ? Palette.hoverFill : .clear)
-        layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
-        layer?.borderWidth = isActive ? 1 : 0
-        layer?.borderColor = isActive ? Palette.cgColor(Palette.tabActiveBorder, for: effectiveAppearance) : nil
+    private func select() {
+        delegate?.tabBarDidSelectTab(id: tab.id)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+    func beginRename() {
+        guard !isRenaming, let window else { return }
+        select()
+        isRenaming = true
+        cancelRename = false
+        titleField.isEditable = true
+        titleField.isSelectable = true
+        titleField.cell?.isScrollable = true
+        titleField.cell?.setAccessibilityElement(true)
+        renameMinWidth.isActive = true
+        onLayoutChange?()
+        refreshVisuals()
+        if window.makeFirstResponder(titleField) {
+            titleField.currentEditor()?.selectAll(nil)
+        } else {
+            finishRename()
+        }
     }
+
+    func commitRenameIfNeeded() {
+        guard isRenaming else { return }
+        if let window, titleField.isBeingEdited {
+            window.makeFirstResponder(nil)
+        } else {
+            finishRename()
+        }
+    }
+
+    private func finishRename() {
+        guard isRenaming else { return }
+        isRenaming = false
+        let newTitle = titleField.stringValue
+        let commit = !cancelRename
+        titleField.isEditable = false
+        titleField.isSelectable = false
+        titleField.cell?.isScrollable = false
+        titleField.cell?.setAccessibilityElement(false)
+        titleField.stringValue = tab.title
+        renameMinWidth.isActive = false
+        onLayoutChange?()
+        refreshVisuals()
+        // Defer model updates until AppKit has finished tearing down the field editor.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if commit {
+                self.delegate?.tabBarDidRenameTab(id: self.tab.id, to: newTitle)
+            }
+            self.delegate?.tabBarDidEndRenaming()
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)):
+            window?.makeFirstResponder(nil)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            cancelRename = true
+            window?.makeFirstResponder(nil)
+            return true
+        default:
+            return false
+        }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        finishRename()
+    }
+
+    // MARK: Mouse
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit === closeButton { return hit }
+        if hit === closeButton || isRenaming { return hit }
         return self
     }
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        closeButton.isHidden = false
-        needsDisplay = true
+        refreshVisuals()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        closeButton.isHidden = !isActive
-        needsDisplay = true
+        refreshVisuals()
     }
 
     override func mouseDown(with event: NSEvent) {
-        delegate?.tabBarDidSelectTab(id: tab.id)
+        if event.clickCount == 2 {
+            beginRename()
+        } else if event.clickCount == 1 {
+            select()
+            onDrag?(event)
+        }
     }
 
     override func otherMouseUp(with event: NSEvent) {
@@ -144,17 +242,115 @@ private final class TabItemView: NSView {
         super.otherMouseUp(with: event)
     }
 
-    override func accessibilityPerformPress() -> Bool {
-        delegate?.tabBarDidSelectTab(id: tab.id)
-        return true
-    }
-
     @objc private func closeClicked() {
         delegate?.tabBarDidRequestCloseTab(id: tab.id)
     }
+
+    // MARK: Keyboard (Full Keyboard Access) & accessibility
+
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: TabItemView.height / 2, yRadius: TabItemView.height / 2).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        scrollToVisible(bounds)
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .leftArrow?: focusSibling(offset: -1)
+        case .rightArrow?: focusSibling(offset: 1)
+        case .carriageReturn?, .enter?: select()
+        default:
+            if event.charactersIgnoringModifiers == " " { select() } else { super.keyDown(with: event) }
+        }
+    }
+
+    private func focusSibling(offset: Int) {
+        guard let tabs = (superview as? NSStackView)?.arrangedSubviews,
+              let index = tabs.firstIndex(of: self), tabs.indices.contains(index + offset) else { return }
+        window?.makeFirstResponder(tabs[index + offset])
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        select()
+        return true
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        contextMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
+        return true
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
+
+    private func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        menu.autoenablesItems = false
+        add("Rename", #selector(menuRename))
+        add("Save", #selector(menuSave))
+        add("Reveal in Finder", #selector(menuReveal), enabled: tab.filePath != nil)
+        menu.addItem(.separator())
+        add("Close Tab", #selector(closeClicked))
+        add("Close Other Tabs", #selector(menuCloseOthers), enabled: totalTabCount > 1)
+        return menu
+    }
+
+    @objc private func menuRename() { beginRename() }
+    @objc private func menuSave() { delegate?.tabBarDidRequestSaveTab(id: tab.id) }
+    @objc private func menuReveal() { delegate?.tabBarDidRequestRevealTab(id: tab.id) }
+    @objc private func menuCloseOthers() { delegate?.tabBarDidRequestCloseOtherTabs(keepingID: tab.id) }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshVisuals()
+    }
+
+    func refreshVisuals() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let raised = isActive || isRenaming
+        let bg: NSColor = raised ? Palette.tabRaised : (isHovered ? Palette.tabHover : .clear)
+        layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
+        if isRenaming {
+            layer?.borderWidth = 1.5
+            layer?.borderColor = Palette.cgColor(Palette.accent, for: effectiveAppearance)
+        } else {
+            layer?.borderWidth = raised ? 0.5 : 0
+            layer?.borderColor = raised ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
+        }
+        layer?.shadowOpacity = raised ? 1 : 0
+
+        titleField.textColor = isActive ? Palette.text : Palette.textSecondary
+
+        // The close button shows on the active/hovered tab; a dirty disk-backed tab shows a dot instead
+        // until hovered (same convention as Xcode / VS Code).
+        if isRenaming {
+            closeButton.isHidden = true
+        } else if tab.isDirty && !isHovered {
+            closeButton.isHidden = false
+            closeButton.image = TabItemView.dirtyImage
+        } else {
+            closeButton.isHidden = !(isActive || isHovered)
+            closeButton.image = TabItemView.closeImage
+        }
+    }
 }
 
-// MARK: - Horizontal Tab Scroll View
+// MARK: - Horizontal scroll view (vertical wheel scrolls tabs sideways)
 
 private final class TabScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
@@ -162,6 +358,7 @@ private final class TabScrollView: NSScrollView {
         let maxX = max(0, docView.frame.width - contentView.bounds.width)
         guard maxX > 0 else { return }
         var delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        // Mouse wheels report lines, not points (trackpads are precise); scale like NSScrollView does.
         if !event.hasPreciseScrollingDeltas { delta *= horizontalLineScroll }
         var origin = contentView.bounds.origin
         origin.x = min(max(0, origin.x - delta), maxX)
@@ -170,37 +367,12 @@ private final class TabScrollView: NSScrollView {
     }
 }
 
-// MARK: - Hairline Divider
-
-final class HairlineDividerView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.backgroundColor = Palette.cgColor(Palette.border, for: effectiveAppearance)
-        CATransaction.commit()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-}
-
-// MARK: - Flat Top Tab Bar
+// MARK: - Tab Strip (hosted in a borderless toolbar item; draws its own flat track with zero animations)
 
 final class TabBarView: NSView {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 32
+    /// Equals the tabs' vertical gap ((height - tab height) / 2), so their corners stay concentric with the track.
+    private static let inset: CGFloat = 3
 
     weak var delegate: TabBarViewDelegate? {
         didSet { tabViews.values.forEach { $0.delegate = delegate } }
@@ -208,21 +380,20 @@ final class TabBarView: NSView {
 
     private let scrollView = TabScrollView()
     private let stackView = NSStackView()
-    private let bottomBorder = HairlineDividerView()
-    private lazy var newTabButton = CrispButton(
-        symbolName: "plus",
-        pointSize: 11.5,
-        weight: .medium,
-        accessibilityLabel: "New Tab",
-        size: NSSize(width: 26, height: 26),
-        target: self,
-        action: #selector(newTabClicked)
-    )
-
     private var tabViews: [UInt64: TabItemView] = [:]
     private var orderedIDs: [UInt64] = []
     private var activeID: UInt64?
-    private var scrollWidthConstraint: NSLayoutConstraint!
+    private var widthConstraint: NSLayoutConstraint!
+
+    /// Width the toolbar can give the strip. The strip hugs its tabs up to this and scrolls beyond it
+    /// (a toolbar would otherwise move the whole item into its overflow menu).
+    var availableWidth: CGFloat = 600 {
+        didSet { if availableWidth != oldValue { updateWidth() } }
+    }
+
+    var isRenaming: Bool {
+        tabViews.values.contains(where: \.isRenaming)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -232,19 +403,29 @@ final class TabBarView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    override var wantsUpdateLayer: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+
+    // The toolbar is outside the content view, so pass Escape on to it; NSWindow would swallow it.
+    override func cancelOperation(_ sender: Any?) {
+        window?.contentView?.cancelOperation(sender)
+    }
 
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
+        wantsLayer = true
+        layer?.cornerRadius = TabBarView.height / 2
+        layer?.cornerCurve = .continuous
+        // Tabs scrolled past an edge are cut by the track's (concentric) curve rather than a straight line.
+        layer?.masksToBounds = true
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.wantsLayer = true
+        scrollView.layer?.mask = edgeFade
         scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
         scrollView.hasHorizontalScroller = false
         scrollView.hasVerticalScroller = false
         scrollView.verticalScrollElasticity = .none
@@ -256,43 +437,37 @@ final class TabBarView: NSView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
-        stackView.spacing = 4
+        stackView.spacing = 2
+        stackView.edgeInsets = NSEdgeInsets(top: 0, left: TabBarView.inset, bottom: 0, right: TabBarView.inset)
         scrollView.documentView = stackView
-
         addSubview(scrollView)
-        addSubview(newTabButton)
-        addSubview(bottomBorder)
 
-        scrollWidthConstraint = scrollView.widthAnchor.constraint(equalToConstant: 80)
-        scrollWidthConstraint.priority = .defaultHigh
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        stackView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: stackView)
+
+        widthConstraint = widthAnchor.constraint(equalToConstant: 100)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabBarView.height),
+            widthConstraint,
 
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            scrollView.bottomAnchor.constraint(equalTo: bottomBorder.topAnchor, constant: -3),
-            scrollWidthConstraint,
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             stackView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
-
-            newTabButton.leadingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: 4),
-            newTabButton.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-            newTabButton.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-
-            bottomBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bottomBorder.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bottomBorder.heightAnchor.constraint(equalToConstant: 1),
         ])
     }
 
     override func updateLayer() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.backgroundColor = Palette.cgColor(Palette.chromeBg, for: effectiveAppearance)
+        layer?.backgroundColor = Palette.cgColor(Palette.tabTrack, for: effectiveAppearance)
         CATransaction.commit()
     }
 
@@ -301,51 +476,234 @@ final class TabBarView: NSView {
         needsDisplay = true
     }
 
-    func reload(tabs: [TabPresentation], activeID: UInt64) {
+    override func layout() {
+        super.layout()
+        updateEdgeFade()
+    }
+
+    // MARK: Edge fade (hints that the strip scrolls)
+
+    private static let fadeWidth: CGFloat = 24
+    private let edgeFade: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1, y: 0.5)
+        return layer
+    }()
+
+    /// Fades a side only while there is more to scroll in that direction.
+    @objc private func updateEdgeFade() {
+        let width = scrollView.bounds.width
+        guard width > 0 else { return }
+        let offset = scrollView.contentView.bounds.minX
+        let maxOffset = stackView.frame.width - scrollView.contentView.bounds.width
+        let fadeLeft = offset > 0.5
+        let fadeRight = offset < maxOffset - 0.5
+        let fraction = min(0.5, TabBarView.fadeWidth / width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeFade.frame = scrollView.layer?.bounds ?? scrollView.bounds
+        let opaque = NSColor.black.cgColor
+        edgeFade.colors = [fadeLeft ? NSColor.clear.cgColor : opaque, opaque, opaque, fadeRight ? NSColor.clear.cgColor : opaque]
+        edgeFade.locations = [0, NSNumber(value: fraction), NSNumber(value: 1 - fraction), 1]
+        CATransaction.commit()
+    }
+
+    // MARK: Public API
+
+    func updateAvailableWidth(_ width: CGFloat) {
+        availableWidth = width
+    }
+
+    func reload(tabs: [TabPresentation], activeTabID: UInt64?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
         let newIDs = tabs.map(\.id)
         if newIDs != orderedIDs {
+            // Touch only what changed: re-adding a tab view makes it skip a frame.
             let remaining = Set(newIDs)
-            for oldID in orderedIDs where !remaining.contains(oldID) {
-                if let view = tabViews.removeValue(forKey: oldID) {
-                    stackView.removeArrangedSubview(view)
-                    view.removeFromSuperview()
-                }
+            let removed = orderedIDs.filter { !remaining.contains($0) }.compactMap { tabViews[$0] }
+            for view in removed {
+                view.delegate = nil
+                stackView.removeArrangedSubview(view)
+                view.removeFromSuperview()
             }
-
+            let kept = newIDs.compactMap { tabViews[$0] }
+            if kept != stackView.arrangedSubviews {
+                stackView.arrangedSubviews.forEach(stackView.removeArrangedSubview)
+                kept.forEach(stackView.addArrangedSubview)
+            }
+            var next: [UInt64: TabItemView] = [:]
             for (index, tab) in tabs.enumerated() {
-                if let existing = tabViews[tab.id] {
-                    if stackView.arrangedSubviews.count > index, stackView.arrangedSubviews[index] !== existing {
-                        stackView.removeArrangedSubview(existing)
-                        stackView.insertArrangedSubview(existing, at: index)
-                    }
+                if let view = tabViews[tab.id] {
+                    next[tab.id] = view
                 } else {
-                    let view = TabItemView(tab: tab, isActive: tab.id == activeID)
-                    view.delegate = delegate
+                    let view = makeTabItemView(tab: tab, isActive: tab.id == activeTabID, totalTabCount: tabs.count)
                     stackView.insertArrangedSubview(view, at: index)
-                    tabViews[tab.id] = view
+                    next[tab.id] = view
                 }
             }
+            tabViews = next
             orderedIDs = newIDs
             setAccessibilityTabs(stackView.arrangedSubviews)
         }
 
         for tab in tabs {
-            tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID)
+            tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeTabID, totalTabCount: tabs.count)
         }
-
+        updateWidth()
         stackView.layoutSubtreeIfNeeded()
-        scrollWidthConstraint.constant = max(76, ceil(stackView.fittingSize.width))
+        updateEdgeFade()
+        CATransaction.commit()
 
-        if self.activeID != activeID {
-            self.activeID = activeID
-            if let target = tabViews[activeID] {
-                layoutSubtreeIfNeeded()
-                target.scrollToVisible(target.bounds)
+        if self.activeID != activeTabID {
+            self.activeID = activeTabID
+            if let activeTabID {
+                scrollTabIntoView(id: activeTabID)
             }
         }
     }
 
-    @objc private func newTabClicked() {
-        delegate?.tabBarDidRequestNewTab()
+    /// Updates a single tab (e.g. its dirty state) without touching the rest of the strip.
+    func update(tab: TabPresentation) {
+        tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID, totalTabCount: orderedIDs.count)
+    }
+
+    func beginRename(tabID: UInt64) {
+        tabViews[tabID]?.beginRename()
+    }
+
+    func commitRenameIfNeeded() {
+        tabViews.values.first(where: \.isRenaming)?.commitRenameIfNeeded()
+    }
+
+    private var fittingWidth: CGFloat {
+        let content = stackView.fittingSize.width
+        return max(90, min(content, availableWidth)).rounded()
+    }
+
+    private func updateWidth() {
+        let width = fittingWidth
+        if widthConstraint.constant != width {
+            widthConstraint.constant = width
+        }
+    }
+
+    private func makeTabItemView(tab: TabPresentation, isActive: Bool, totalTabCount: Int) -> TabItemView {
+        let view = TabItemView(tab: tab, isActive: isActive, totalTabCount: totalTabCount)
+        let id = tab.id
+        view.delegate = delegate
+        view.onLayoutChange = { [weak self] in self?.updateWidth() }
+        view.onDrag = { [weak self, weak view] event in
+            guard let self, let view else { return }
+            self.trackReorderDrag(of: view, id: id, mouseDown: event)
+        }
+        view.onMove = { [weak self] offset in
+            guard let self, let index = self.orderedIDs.firstIndex(of: id) else { return }
+            let target = index + offset
+            guard self.orderedIDs.indices.contains(target) else { return }
+            self.delegate?.tabBarDidMoveTab(id: id, to: target)
+        }
+        return view
+    }
+
+    // MARK: Drag to reorder (instant swap, zero animations)
+
+    /// Runs a mouse-tracking loop after a tab is pressed. Once the pointer moves past a small threshold the tab
+    /// lifts out of the strip and follows the pointer while its neighbors swap instantaneously; on release it snaps
+    /// into the gap and the move is committed.
+    private func trackReorderDrag(of tabView: TabItemView, id: UInt64, mouseDown: NSEvent) {
+        guard let window, orderedIDs.count > 1,
+              let fromIndex = stackView.arrangedSubviews.firstIndex(of: tabView) else { return }
+
+        let startX = stackView.convert(mouseDown.locationInWindow, from: nil).x
+        let placeholder = NSView()
+        var startFrame = NSRect.zero
+        var grabOffset: CGFloat = 0
+        var targetIndex = fromIndex
+        var isDragging = false
+
+        func lift() {
+            isDragging = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layoutSubtreeIfNeeded()
+            startFrame = tabView.frame
+            grabOffset = startX - startFrame.minX
+            placeholder.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                placeholder.widthAnchor.constraint(equalToConstant: startFrame.width),
+                placeholder.heightAnchor.constraint(equalToConstant: startFrame.height),
+            ])
+            stackView.removeArrangedSubview(tabView) // stays a subview, now positioned by frame
+            stackView.insertArrangedSubview(placeholder, at: fromIndex)
+            tabView.translatesAutoresizingMaskIntoConstraints = true
+            tabView.frame = startFrame
+            stackView.addSubview(tabView, positioned: .above, relativeTo: nil)
+            stackView.layoutSubtreeIfNeeded()
+            CATransaction.commit()
+        }
+
+        func follow(_ event: NSEvent) {
+            _ = stackView.autoscroll(with: event)
+            let x = stackView.convert(event.locationInWindow, from: nil).x
+            let minX = stackView.edgeInsets.left
+            let maxX = max(minX, stackView.bounds.width - stackView.edgeInsets.right - startFrame.width)
+            tabView.setFrameOrigin(NSPoint(x: min(max(minX, x - grabOffset), maxX), y: startFrame.minY))
+
+            // The gap goes where the dragged tab's center falls among the other tabs.
+            let others = stackView.arrangedSubviews.filter { $0 !== placeholder }
+            let newIndex = others.count { $0.frame.midX < tabView.frame.midX }
+            guard newIndex != targetIndex else { return }
+            targetIndex = newIndex
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            stackView.removeArrangedSubview(placeholder)
+            stackView.insertArrangedSubview(placeholder, at: newIndex)
+            stackView.layoutSubtreeIfNeeded()
+            CATransaction.commit()
+        }
+
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { event, stop in
+            guard let event else { return }
+            if event.type == .leftMouseUp {
+                stop.pointee = true
+                return
+            }
+            if !isDragging {
+                let x = stackView.convert(event.locationInWindow, from: nil).x
+                guard abs(x - startX) >= 4 else { return }
+                lift()
+            }
+            follow(event)
+        }
+        guard isDragging else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let index = stackView.arrangedSubviews.firstIndex(of: placeholder) ?? fromIndex
+        stackView.removeArrangedSubview(placeholder)
+        placeholder.removeFromSuperview()
+        tabView.translatesAutoresizingMaskIntoConstraints = false
+        stackView.insertArrangedSubview(tabView, at: index)
+        stackView.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+
+        guard index != fromIndex else { return }
+        orderedIDs.remove(at: fromIndex)
+        orderedIDs.insert(id, at: index)
+        setAccessibilityTabs(stackView.arrangedSubviews)
+        delegate?.tabBarDidMoveTab(id: id, to: index)
+    }
+
+    private func scrollTabIntoView(id: UInt64) {
+        DispatchQueue.main.async { [weak self] in
+            // When every tab fits there is nothing to scroll.
+            guard let self, let target = self.tabViews[id],
+                  self.stackView.fittingSize.width > self.availableWidth else { return }
+            self.layoutSubtreeIfNeeded()
+            target.scrollToVisible(target.bounds.insetBy(dx: -TabBarView.fadeWidth, dy: 0))
+        }
     }
 }
