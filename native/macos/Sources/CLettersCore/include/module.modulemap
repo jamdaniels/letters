@@ -1,0 +1,4 @@
+module CLettersCore {
+    header "CLettersCore.h"
+    export *
+}

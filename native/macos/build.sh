@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Builds "Letters Core.app" (Rust staticlib + SwiftPM release, stripped, ad-hoc signed).
+# Usage: ./build.sh [build|run|install|all]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+NATIVE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+ICON_SOURCE="$SCRIPT_DIR/../../swift/Resources/AppIcon.icon"
+cd "$SCRIPT_DIR"
+
+MIN_MACOS="26.0"
+VERSION="0.1.0"
+BUNDLE_ID="app.letters.core"
+APP_NAME="Letters Core"
+EXECUTABLE="LettersCore"
+BUILD_DIR="$SCRIPT_DIR/.build/app"
+APP_DIR="$BUILD_DIR/$APP_NAME.app"
+INSTALL_DIR="$HOME/Applications"
+SWIFT_FLAGS=(-Xswiftc -warnings-as-errors -Xswiftc -Osize)
+
+compile_icon() {
+  xcrun actool "$ICON_SOURCE" \
+    --compile "$APP_DIR/Contents/Resources" \
+    --app-icon AppIcon \
+    --platform macosx \
+    --minimum-deployment-target "$MIN_MACOS" \
+    --output-partial-info-plist "$BUILD_DIR/icon-partial.plist" >/dev/null
+}
+
+write_info_plist() {
+  cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>${APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+  <key>CFBundleExecutable</key><string>${EXECUTABLE}</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+}
+
+build_app() {
+  local start bin_dir exe
+  start=$(date +%s)
+
+  echo "==> Building Rust staticlib (letters-core)..."
+  (cd "$NATIVE_DIR" && cargo build --release)
+
+  echo "==> Building $APP_NAME.app (SwiftPM release, warnings-as-errors)..."
+  swift build -c release --product LettersCore "${SWIFT_FLAGS[@]}"
+  bin_dir="$(swift build -c release --show-bin-path)"
+
+  rm -rf "$APP_DIR"
+  mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+  exe="$APP_DIR/Contents/MacOS/$EXECUTABLE"
+  cp "$bin_dir/LettersCore" "$exe"
+  strip -u -r "$exe"
+  compile_icon
+  write_info_plist
+  plutil -lint -s "$APP_DIR/Contents/Info.plist"
+  codesign --force --sign - "$APP_DIR"
+  codesign --verify --strict "$APP_DIR"
+
+  echo "==> Built in $(($(date +%s) - start)) s:"
+  ls -lh "$exe"
+  du -sh "$APP_DIR"
+}
+
+is_running() {
+  [[ "$(osascript -e "application id \"$BUNDLE_ID\" is running" 2>/dev/null || true)" == "true" ]]
+}
+
+install_app() {
+  local target="$INSTALL_DIR/$APP_NAME.app"
+  if is_running; then
+    echo "==> Quitting the running $APP_NAME..."
+    osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null
+    for _ in {1..50}; do
+      is_running || break
+      sleep 0.1
+    done
+    if is_running; then
+      echo "$APP_NAME is still running; quit it and try again." >&2
+      exit 1
+    fi
+  fi
+  echo "==> Installing to $target..."
+  mkdir -p "$INSTALL_DIR"
+  rm -rf "$target"
+  ditto "$APP_DIR" "$target"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target"
+}
+
+case "${1:-all}" in
+  build|release) build_app ;;
+  run) build_app; open "$APP_DIR" ;;
+  install) build_app; install_app ;;
+  all) build_app ;;
+  *) echo "Usage: $0 [build|run|install|all]" >&2; exit 2 ;;
+esac
