@@ -123,9 +123,10 @@ public sealed partial class MainWindow
         tab.IsCrlf = file.IsCrlf;
         tab.FileStamp = file.Stamp;
         tab.IsDirty = false;
+        tab.NeedsDiskLoad = false;
         ApplyTitle(tab);
         UpdateWatchers();
-        SetTabContent(tab, NoteTab.ToEditorNewlines(file.Text));
+        SetTabContent(tab, file.Text);
         ActivateTab(tab, focusEditor: true);
         ScheduleSave();
     }
@@ -145,6 +146,13 @@ public sealed partial class MainWindow
         var isActive = ReferenceEquals(tab, _active);
         if ((_isPerTabEditor ? tab.Editor : isActive ? _editor : null) is { } editor)
         {
+            if (isActive)
+            {
+                _awaitingProgrammaticTextChanged = true;
+                _activeContentStale = false;
+                _contentSyncTimer?.Stop();
+            }
+
             editor.Text = content;
             editor.ClearUndoRedoHistory();
         }

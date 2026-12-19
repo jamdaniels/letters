@@ -79,7 +79,8 @@
     <ItemGroup>
       <_WasdkDrop Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.winmd'" />
       <_WasdkDrop Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.mui' and !$([System.String]::Copy('%(RelativePath)').StartsWith('en-us', System.StringComparison.OrdinalIgnoreCase))" />
-      <_WasdkDrop Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'RestartAgent.exe' or '%(Filename)%(Extension)' == 'map.html' or '%(Filename)' == 'Microsoft.WindowsAppRuntime.Bootstrap' or '%(Filename)' == 'PushNotificationsLongRunningTask.ProxyStub' or '%(Filename)' == 'Microsoft.Windows.ApplicationModel.Background.UniversalBGTask' or '%(Filename)' == 'Microsoft.UI.Designer' or '%(Filename)' == 'Microsoft.Web.WebView2.Core' or '%(Filename)' == 'WebView2Loader'" />
+      <_WasdkDrop Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pri' and '%(Filename)' != 'Letters'" />
+      <_WasdkDrop Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'RestartAgent.exe' or '%(Filename)%(Extension)' == 'map.html' or '%(Filename)' == 'Microsoft.WindowsAppRuntime.Bootstrap' or '%(Filename)' == 'PushNotificationsLongRunningTask.ProxyStub' or '%(Filename)' == 'Microsoft.Windows.ApplicationModel.Background.UniversalBGTask' or '%(Filename)' == 'Microsoft.UI.Designer' or '%(Filename)' == 'Microsoft.Web.WebView2.Core' or '%(Filename)' == 'WebView2Loader' or '%(Filename)' == 'DwmSceneI' or '%(Filename)' == 'Microsoft.UI.Xaml.Phone' or '%(Filename)%(Extension)' == 'Microsoft.UI.Xaml.Phone.dll.mui'" />
       <ResolvedFileToPublish Remove="@(_WasdkDrop)" />
     </ItemGroup>
   </Target>

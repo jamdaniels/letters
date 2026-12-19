@@ -70,6 +70,11 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (_activeContentStale && SyncActiveContent())
+        {
+            UpdateStats();
+        }
+
         _find.Search(_active?.Content ?? string.Empty, _findBar.Query, _editor.SelectionStart);
         _findBar.CounterText = _find.CounterLabel;
         if (select)
@@ -80,7 +85,7 @@ public sealed partial class MainWindow
 
     private void StepFind(bool forward)
     {
-        if (_find.Count == 0)
+        if (_activeContentStale || _find.Count == 0)
         {
             RefreshFind(select: true);
             return;

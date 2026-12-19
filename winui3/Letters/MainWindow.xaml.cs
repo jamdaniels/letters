@@ -283,11 +283,13 @@ public sealed partial class MainWindow : Window
 
         foreach (var tab in _tabs)
         {
+            // Clean disk-backed tabs are reloaded from FilePath on startup instead of duplicating their text in JSON.
+            var persistContent = tab.FilePath is null || tab.IsDirty ? tab.Content : string.Empty;
             data.Tabs.Add(new SessionTab
             {
                 Id = tab.Id,
                 Title = tab.Title,
-                Content = tab.Content,
+                Content = persistContent,
                 FilePath = tab.FilePath,
                 Dirty = tab.IsDirty,
                 Encoding = (int)tab.Encoding,
@@ -308,7 +310,7 @@ public sealed partial class MainWindow : Window
 
         _isClosing = true;
         _lineScrollTimer?.Stop();
-        _statsTimer?.Stop();
+        _contentSyncTimer?.Stop();
         DisposeWatchers();
         SaveNow(synchronous: true);
     }

@@ -35,6 +35,9 @@ public sealed class NoteTab(long id, string content)
 
     internal bool DisplayedDirty { get; set; }
 
+    /// <summary>True when a clean disk-backed tab restored from session has not yet been read from disk.</summary>
+    internal bool NeedsDiskLoad { get; set; }
+
     /// <summary>The linked disk file, or null for a scratch note.</summary>
     public string? FilePath { get; set; }
 

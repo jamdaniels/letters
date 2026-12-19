@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Letters.Services;
@@ -22,38 +23,140 @@ public sealed record TextFile(string Text, TextFileEncoding Encoding, bool IsCrl
     private static readonly UnicodeEncoding Utf16Le = new(bigEndian: false, byteOrderMark: true);
     private static readonly UnicodeEncoding Utf16Be = new(bigEndian: true, byteOrderMark: true);
 
-    /// <summary>Reads a file. Throws <see cref="InvalidDataException"/> when it is binary or too large to edit.</summary>
+    /// <summary>
+    /// Reads a file into editor-ready "\r" line breaks using pooled buffers (single string allocation).
+    /// Throws <see cref="InvalidDataException"/> when it is binary or larger than <see cref="MaxBytes"/>.
+    /// </summary>
     public static TextFile Read(string path)
     {
-        byte[] bytes;
-        long stamp;
-        using (var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            bufferSize: 16384,
-            FileOptions.SequentialScan))
+        byte[]? rentedBytes = null;
+        char[]? rentedChars = null;
+        try
         {
-            stamp = File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks;
-            if (stream.CanSeek && stream.Length > MaxBytes)
+            long stamp;
+            int byteCount;
+            using (var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 16384,
+                FileOptions.SequentialScan))
+            {
+                stamp = File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks;
+                if (stream.CanSeek && stream.Length > MaxBytes)
+                {
+                    throw new InvalidDataException();
+                }
+
+                (rentedBytes, byteCount) = ReadBoundedPooled(stream, MaxBytes);
+            }
+
+            var span = rentedBytes.AsSpan(0, byteCount);
+            var (bomLength, encoding) = DetectBom(span);
+            var body = span[bomLength..];
+            if (encoding is not (TextFileEncoding.Utf16Le or TextFileEncoding.Utf16Be) && body.Contains((byte)0))
             {
                 throw new InvalidDataException();
             }
 
-            bytes = ReadBoundedBytes(stream, MaxBytes);
-        }
+            if (body.IsEmpty)
+            {
+                return new TextFile(string.Empty, encoding, IsCrlf: true, stamp);
+            }
 
-        var (text, encoding) = Decode(bytes);
-        if (text.Contains('\0'))
+            var maxChars = encoding switch
+            {
+                TextFileEncoding.Utf16Le => Utf16Le.GetMaxCharCount(body.Length),
+                TextFileEncoding.Utf16Be => Utf16Be.GetMaxCharCount(body.Length),
+                _ => body.Length + 1,
+            };
+
+            rentedChars = ArrayPool<char>.Shared.Rent(maxChars);
+            int charCount;
+            switch (encoding)
+            {
+                case TextFileEncoding.Utf8Bom:
+                    charCount = Utf8NoBom.GetChars(body, rentedChars);
+                    break;
+                case TextFileEncoding.Utf16Le:
+                    charCount = Utf16Le.GetChars(body, rentedChars);
+                    break;
+                case TextFileEncoding.Utf16Be:
+                    charCount = Utf16Be.GetChars(body, rentedChars);
+                    break;
+                default:
+                    try
+                    {
+                        charCount = StrictUtf8.GetChars(body, rentedChars);
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        // Not UTF-8: Latin-1 maps every byte to one character, so saving gives back the same bytes.
+                        encoding = TextFileEncoding.Latin1;
+                        charCount = System.Text.Encoding.Latin1.GetChars(body, rentedChars);
+                    }
+
+                    break;
+            }
+
+            // Single in-place pass: reject NUL bytes, detect CRLF from the first LF, and normalize to editor "\r".
+            var seenLf = false;
+            var isCrlf = true;
+            var write = 0;
+            for (var read = 0; read < charCount; read++)
+            {
+                var ch = rentedChars[read];
+                if (ch == '\0')
+                {
+                    throw new InvalidDataException();
+                }
+
+                if (ch == '\r')
+                {
+                    rentedChars[write++] = '\r';
+                    if (read + 1 < charCount && rentedChars[read + 1] == '\n')
+                    {
+                        if (!seenLf)
+                        {
+                            seenLf = true;
+                            isCrlf = true;
+                        }
+
+                        read++;
+                    }
+                }
+                else if (ch == '\n')
+                {
+                    if (!seenLf)
+                    {
+                        seenLf = true;
+                        isCrlf = false;
+                    }
+
+                    rentedChars[write++] = '\r';
+                }
+                else
+                {
+                    rentedChars[write++] = ch;
+                }
+            }
+
+            var text = new string(rentedChars, 0, write);
+            return new TextFile(text, encoding, isCrlf, stamp);
+        }
+        finally
         {
-            throw new InvalidDataException();
-        }
+            if (rentedChars is not null)
+            {
+                ArrayPool<char>.Shared.Return(rentedChars);
+            }
 
-        // New lines follow the file's first line break; a file without any gets the Windows default.
-        var lineFeed = text.IndexOf('\n');
-        var isCrlf = lineFeed < 0 || (lineFeed > 0 && text[lineFeed - 1] == '\r');
-        return new TextFile(text, encoding, isCrlf, stamp);
+            if (rentedBytes is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedBytes);
+            }
+        }
     }
 
     /// <summary>Writes text (accepting "\r", "\n", or "\r\n" line breaks) streamed directly without extra full-file copies.</summary>
@@ -107,93 +210,69 @@ public sealed record TextFile(string Text, TextFileEncoding Encoding, bool IsCrl
         }
     }
 
-    private static byte[] ReadBoundedBytes(FileStream stream, int maxBytes)
+    private static (byte[] Buffer, int Count) ReadBoundedPooled(FileStream stream, int maxBytes)
     {
-        var expected = stream.CanSeek ? (int)Math.Min(stream.Length, maxBytes) : 0;
-        var buffer = new byte[expected];
+        var initial = stream.CanSeek ? (int)Math.Min(stream.Length, maxBytes) : 4096;
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(initial, 1));
         var offset = 0;
-        while (offset < buffer.Length)
+        try
         {
-            var read = stream.Read(buffer, offset, buffer.Length - offset);
-            if (read == 0)
+            while (true)
             {
-                return offset == buffer.Length ? buffer : buffer[..offset];
+                if (offset >= maxBytes)
+                {
+                    Span<byte> probe = stackalloc byte[1];
+                    if (stream.Read(probe) > 0)
+                    {
+                        throw new InvalidDataException();
+                    }
+
+                    return (buffer, offset);
+                }
+
+                if (offset == buffer.Length)
+                {
+                    var nextSize = (int)Math.Min((long)buffer.Length * 2, maxBytes);
+                    var grown = ArrayPool<byte>.Shared.Rent(nextSize);
+                    Buffer.BlockCopy(buffer, 0, grown, 0, offset);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = grown;
+                }
+
+                var toRead = Math.Min(buffer.Length - offset, maxBytes - offset);
+                var read = stream.Read(buffer, offset, toRead);
+                if (read == 0)
+                {
+                    return (buffer, offset);
+                }
+
+                offset += read;
             }
-
-            offset += read;
         }
-
-        // Check if the file grew past its initial length while reading.
-        Span<byte> extra = stackalloc byte[4096];
-        var firstExtra = stream.Read(extra);
-        if (firstExtra == 0)
+        catch
         {
-            return buffer;
-        }
-
-        var total = offset + firstExtra;
-        if (total > maxBytes)
-        {
-            throw new InvalidDataException();
-        }
-
-        using var ms = new MemoryStream(total);
-        ms.Write(buffer, 0, offset);
-        ms.Write(extra[..firstExtra]);
-        while (true)
-        {
-            var read = stream.Read(extra);
-            if (read == 0)
-            {
-                return ms.ToArray();
-            }
-
-            total += read;
-            if (total > maxBytes)
-            {
-                throw new InvalidDataException();
-            }
-
-            ms.Write(extra[..read]);
+            ArrayPool<byte>.Shared.Return(buffer);
+            throw;
         }
     }
 
-    private static (string Text, TextFileEncoding Encoding) Decode(ReadOnlySpan<byte> span)
+    private static (int BomLength, TextFileEncoding Encoding) DetectBom(ReadOnlySpan<byte> span)
     {
         if (span.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
         {
-            var body = span[3..];
-            if (body.Contains((byte)0))
-            {
-                throw new InvalidDataException();
-            }
-
-            return (Utf8NoBom.GetString(body), TextFileEncoding.Utf8Bom);
+            return (3, TextFileEncoding.Utf8Bom);
         }
 
         if (span.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
         {
-            return (Utf16Le.GetString(span[2..]), TextFileEncoding.Utf16Le);
+            return (2, TextFileEncoding.Utf16Le);
         }
 
         if (span.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
         {
-            return (Utf16Be.GetString(span[2..]), TextFileEncoding.Utf16Be);
+            return (2, TextFileEncoding.Utf16Be);
         }
 
-        if (span.Contains((byte)0))
-        {
-            throw new InvalidDataException();
-        }
-
-        try
-        {
-            return (StrictUtf8.GetString(span), TextFileEncoding.Utf8);
-        }
-        catch (DecoderFallbackException)
-        {
-            // Not UTF-8: Latin-1 maps every byte to one character, so saving gives back the same bytes.
-            return (System.Text.Encoding.Latin1.GetString(span), TextFileEncoding.Latin1);
-        }
+        return (0, TextFileEncoding.Utf8);
     }
 }

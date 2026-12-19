@@ -16,7 +16,7 @@ namespace Letters;
 public sealed partial class MainWindow
 {
     private const double EditorInset = 32;
-    private const int LargeNoteStatsDebounceThreshold = 32_768;
+    private const int LargeNoteThreshold = 32_768;
 
     private readonly List<NoteTab> _tabs = [];
     private NoteTab? _active;
@@ -25,9 +25,11 @@ public sealed partial class MainWindow
     private ScrollViewer? _editorScrollViewer;
     private bool _isSyncing;
     private bool _bringTabQueued;
+    private bool _activeContentStale;
+    private bool _awaitingProgrammaticTextChanged;
     private long _viewRestoreToken;
     private int _lastWordCount = -1;
-    private DispatcherQueueTimer? _statsTimer;
+    private DispatcherQueueTimer? _contentSyncTimer;
     private ListView? _tabListView;
     private PointerEventHandler? _tabPointerPressedHandler;
     private PointerEventHandler? _tabPointerReleasedHandler;
@@ -39,14 +41,17 @@ public sealed partial class MainWindow
         {
             foreach (var saved in session.Tabs)
             {
-                var tab = new NoteTab(saved.Id, NoteTab.ToEditorNewlines(saved.Content));
-                if (!string.IsNullOrEmpty(saved.FilePath))
+                var hasFile = !string.IsNullOrEmpty(saved.FilePath);
+                var needsDiskLoad = hasFile && !saved.Dirty && saved.Content.Length == 0;
+                var tab = new NoteTab(saved.Id, needsDiskLoad ? string.Empty : NoteTab.ToEditorNewlines(saved.Content));
+                if (hasFile)
                 {
                     tab.FilePath = saved.FilePath;
                     tab.IsDirty = saved.Dirty;
                     tab.Encoding = Enum.IsDefined((TextFileEncoding)saved.Encoding) ? (TextFileEncoding)saved.Encoding : TextFileEncoding.Utf8;
                     tab.IsCrlf = saved.Crlf;
                     tab.FileStamp = saved.FileStamp;
+                    tab.NeedsDiskLoad = needsDiskLoad;
                 }
 
                 AddTabCore(tab, _tabs.Count);
@@ -59,6 +64,36 @@ public sealed partial class MainWindow
 
         ActivateTab(_tabs[session.ActiveTab]);
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, UpdateWatchers);
+    }
+
+    /// <summary>Loads a clean disk-backed tab's content on first activation so inactive files cost zero startup RAM.</summary>
+    private static void EnsureTabLoaded(NoteTab tab)
+    {
+        if (!tab.NeedsDiskLoad)
+        {
+            return;
+        }
+
+        tab.NeedsDiskLoad = false;
+        if (tab.FilePath is not { Length: > 0 } path)
+        {
+            return;
+        }
+
+        try
+        {
+            var file = TextFile.Read(path);
+            tab.Content = file.Text;
+            tab.Encoding = file.Encoding;
+            tab.IsCrlf = file.IsCrlf;
+            tab.FileStamp = file.Stamp;
+        }
+        catch (Exception ex)
+        {
+            // File was missing or unreadable: clear FileStamp so Save warns if the file reappears on disk.
+            tab.FileStamp = 0;
+            System.Diagnostics.Debug.WriteLine($"Could not reload {path}: {ex.Message}");
+        }
     }
 
     private NoteTab? FindTab(object? item)
@@ -221,7 +256,11 @@ public sealed partial class MainWindow
                 CaptureViewState(_active);
             }
 
+            EnsureTabLoaded(tab);
             _active = tab;
+            _activeContentStale = false;
+            _awaitingProgrammaticTextChanged = false;
+            _contentSyncTimer?.Stop();
             if (_isPerTabEditor)
             {
                 tab.Editor ??= CreateEditor(tab.Content);
@@ -230,6 +269,7 @@ public sealed partial class MainWindow
             }
             else
             {
+                _awaitingProgrammaticTextChanged = true;
                 _editor.Text = tab.Content;
             }
 
@@ -539,21 +579,46 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (_awaitingProgrammaticTextChanged)
+        {
+            _awaitingProgrammaticTextChanged = false;
+            if (!SyncActiveContent())
+            {
+                return;
+            }
+
+            UpdateStats();
+            if (IsFindOpen)
+            {
+                RefreshFind(select: false);
+            }
+
+            ScheduleSave();
+            return;
+        }
+
+        // Large notes: avoid copying megabytes out of WinUIEdit on every keystroke; mark dirty immediately and pull once typing pauses.
+        if (_active.Content.Length > LargeNoteThreshold)
+        {
+            _activeContentStale = true;
+            if (_active.FilePath is not null && !_active.IsDirty)
+            {
+                _active.IsDirty = true;
+                ApplyTitle(_active);
+            }
+
+            ScheduleContentSync();
+            ScheduleSave();
+            return;
+        }
+
         // Unchanged text means a programmatic swap, or an edit SyncActiveContent already picked up and saved.
         if (!SyncActiveContent())
         {
             return;
         }
 
-        if (_active.Content.Length > LargeNoteStatsDebounceThreshold)
-        {
-            ScheduleStatsUpdate();
-        }
-        else
-        {
-            UpdateStats();
-        }
-
+        UpdateStats();
         if (IsFindOpen)
         {
             RefreshFind(select: false);
@@ -568,6 +633,8 @@ public sealed partial class MainWindow
     /// </summary>
     private bool SyncActiveContent()
     {
+        _activeContentStale = false;
+        _contentSyncTimer?.Stop();
         if (_active is null || _editor is null)
         {
             return false;
@@ -586,28 +653,37 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private void ScheduleStatsUpdate()
+    private void ScheduleContentSync()
     {
-        if (!_settings.StatusBar || _isClosing)
+        if (_isClosing)
         {
             return;
         }
 
-        if (_statsTimer is null)
+        if (_contentSyncTimer is null)
         {
-            _statsTimer = DispatcherQueue.CreateTimer();
-            _statsTimer.Interval = TimeSpan.FromMilliseconds(120);
-            _statsTimer.IsRepeating = false;
-            _statsTimer.Tick += (_, _) => UpdateStats();
+            _contentSyncTimer = DispatcherQueue.CreateTimer();
+            _contentSyncTimer.Interval = TimeSpan.FromMilliseconds(200);
+            _contentSyncTimer.IsRepeating = false;
+            _contentSyncTimer.Tick += (_, _) =>
+            {
+                if (_activeContentStale && SyncActiveContent())
+                {
+                    UpdateStats();
+                    if (IsFindOpen)
+                    {
+                        RefreshFind(select: false);
+                    }
+                }
+            };
         }
 
-        _statsTimer.Stop();
-        _statsTimer.Start();
+        _contentSyncTimer.Stop();
+        _contentSyncTimer.Start();
     }
 
     private void UpdateStats()
     {
-        _statsTimer?.Stop();
         if (!_settings.StatusBar)
         {
             return;
@@ -716,7 +792,7 @@ public sealed partial class MainWindow
 
         var title = tab.Title;
         var tip = tab.FilePath ?? title;
-        if (item.Header is TextBlock existing
+        if (item.Header is TextBlock
             && tab.DisplayedDirty == tab.IsDirty
             && string.Equals(tab.DisplayedTitle, title, StringComparison.Ordinal)
             && string.Equals(tab.DisplayedTip, tip, StringComparison.Ordinal))
