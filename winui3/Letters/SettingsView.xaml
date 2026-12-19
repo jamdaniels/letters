@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Letters.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    PointerPressed="OnPointerPressed">
+    <!--  Full-window settings page, created in code on first open (keeps startup memory low)  -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="47" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <VisualStateManager.VisualStateGroups>
+            <!--  Narrow windows (down to the 580 DIP minimum): slimmer side margins so the cards keep room for their text  -->
+            <VisualStateGroup>
+                <VisualState x:Name="Wide">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="700" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <VisualState x:Name="Narrow">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="ContentPanel.Padding" Value="24,20,24,28" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <!--  Title bar row, same height as the tab strip (48 with the stroke below it); the back button has the menu button's size and place. The back button stays interactive; DragArea becomes the window's drag region  -->
+        <Grid x:Name="TitleBarRow">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="BackButton"
+                Margin="8,8,0,7"
+                AutomationProperties.AutomationId="SettingsBack"
+                AutomationProperties.Name="Back"
+                Click="OnBackClick"
+                Style="{StaticResource IconButtonStyle}"
+                ToolTipService.ToolTip="Back (Esc)">
+                <FontIcon FontSize="12" Glyph="&#xE72B;" />
+            </Button>
+            <Grid
+                x:Name="DragArea"
+                Grid.Column="1"
+                Margin="0,0,136,0"
+                Background="Transparent" />
+        </Grid>
+
+        <!--  Same content surface and top stroke as the editor below the tab strip  -->
+        <Border
+            Grid.Row="1"
+            Background="{ThemeResource TabViewItemHeaderBackgroundSelected}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0">
+            <ScrollViewer AutomationProperties.Name="Settings">
+                <!--  The Grid centers the capped-width panel; directly in the ScrollViewer it gets shifted off the right edge  -->
+                <Grid>
+                    <StackPanel
+                        x:Name="ContentPanel"
+                        MaxWidth="1000"
+                        Padding="56,24,56,36"
+                        Spacing="4">
+                        <TextBlock
+                            Margin="0,0,0,20"
+                            AutomationProperties.HeadingLevel="Level1"
+                            Style="{StaticResource TitleTextBlockStyle}"
+                            Text="Settings" />
+                        <TextBlock
+                            Margin="1,0,0,4"
+                            AutomationProperties.HeadingLevel="Level2"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="Appearance" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="4,0,4,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="20"
+                                    Glyph="&#xE790;" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="App theme" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="Auto follows your Windows setting"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox
+                                    x:Name="ThemeCombo"
+                                    Grid.Column="2"
+                                    MinWidth="160"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="ThemeCombo"
+                                    AutomationProperties.Name="App theme"
+                                    SelectionChanged="OnThemeComboSelectionChanged">
+                                    <ComboBoxItem Content="Auto" />
+                                    <ComboBoxItem Content="Light" />
+                                    <ComboBoxItem Content="Dark" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="4,0,4,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="20"
+                                    Glyph="&#xE8BC;" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Status bar" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="Show word count"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="StatusBarToggle"
+                                    Grid.Column="2"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="StatusBarToggle"
+                                    AutomationProperties.Name="Status bar"
+                                    OffContent="Off"
+                                    OnContent="On"
+                                    Toggled="OnStatusBarToggled" />
+                            </Grid>
+                        </Border>
+                        <TextBlock
+                            Margin="1,24,0,4"
+                            AutomationProperties.HeadingLevel="Level2"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="Text" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="4,0,4,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="20"
+                                    Glyph="&#xE8D2;" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Font size" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="12 to 28 pt. Ctrl+Plus, Ctrl+Minus, Ctrl+0 to reset"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <NumberBox
+                                    x:Name="FontSizeBox"
+                                    Grid.Column="2"
+                                    MinWidth="160"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="FontSizeBox"
+                                    AutomationProperties.Name="Font size"
+                                    LargeChange="2"
+                                    Maximum="28"
+                                    Minimum="12"
+                                    SmallChange="1"
+                                    SpinButtonPlacementMode="Inline"
+                                    ValueChanged="OnFontSizeBoxValueChanged" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="4,0,4,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="20"
+                                    Glyph="&#xF87B;" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Spell check" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="Underline misspelled words"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="SpellcheckToggle"
+                                    Grid.Column="2"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="SpellcheckToggle"
+                                    AutomationProperties.Name="Spell check"
+                                    OffContent="Off"
+                                    OnContent="On"
+                                    Toggled="OnSpellcheckToggled" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Border>
+    </Grid>
+</UserControl>
