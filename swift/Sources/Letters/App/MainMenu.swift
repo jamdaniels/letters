@@ -29,7 +29,6 @@ enum MainMenu {
         file.addItem(.separator())
         file.add("Save", #selector(MainWindowController.saveDocument(_:)), "s")
         file.add("Save As…", #selector(MainWindowController.saveDocumentAs(_:)), "s", [.command, .shift])
-        file.add("Rename Tab…", #selector(MainWindowController.renameTab(_:)))
         file.add("Show in Finder", #selector(MainWindowController.showInFinder(_:)))
         file.addItem(.separator())
         file.add("Close Tab", #selector(MainWindowController.closeTab(_:)), "w")

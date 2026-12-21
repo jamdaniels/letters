@@ -2,6 +2,7 @@ import Foundation
 
 public enum LettersDefaults {
     public static let tabTitle = "Untitled"
+    public static let maxTitleLength = 60
     public static let placeholder = "Start writing..."
     public static let fontSize = 15
     public static let minFontSize = 12

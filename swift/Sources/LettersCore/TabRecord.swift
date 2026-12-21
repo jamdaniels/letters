@@ -23,7 +23,6 @@ public enum FileIdentity {
 
 public struct TabRecord: Equatable, Identifiable, Sendable {
     public let id: UUID
-    public var title: String
     public private(set) var content: String
     public private(set) var filePath: String?
     /// Only disk-backed tabs can be dirty; scratchpads live in the session.
@@ -39,7 +38,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID = UUID(),
-        title: String = LettersDefaults.tabTitle,
         content: String = "",
         filePath: String? = nil,
         dirty: Bool = false,
@@ -49,7 +47,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         editedAt: Date? = nil
     ) {
         self.id = id
-        self.title = TabRecord.sanitizeTitle(title)
         self.content = content
         self.filePath = filePath?.isEmpty == false ? filePath : nil
         self.dirty = self.filePath != nil && dirty
@@ -63,7 +60,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public init(url: URL, document: LoadedDocument, id: UUID = UUID()) {
         self.init(
             id: id,
-            title: url.lastPathComponent,
             content: document.text,
             filePath: url.standardizedFileURL.path,
             diskSnapshot: document.text,
@@ -73,17 +69,29 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         )
     }
 
-    /// Display title only; never used for file identity.
-    public static func sanitizeTitle(_ raw: String) -> String {
-        let cleaned = raw
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? LettersDefaults.tabTitle : cleaned
+    /// The file's name, or for a scratchpad the start of its first line with text. Display only; never used for
+    /// file identity.
+    public var title: String {
+        filePath.map { ($0 as NSString).lastPathComponent } ?? Self.firstLine(of: content) ?? LettersDefaults.tabTitle
+    }
+
+    private static let nonWhitespace = CharacterSet.whitespacesAndNewlines.inverted
+
+    /// Runs on every edit, so it only looks at the first `maxTitleLength` UTF-16 units after leading whitespace.
+    private static func firstLine(of content: String) -> String? {
+        let text = content as NSString
+        let start = text.rangeOfCharacter(from: nonWhitespace).location
+        guard start != NSNotFound else { return nil }
+        let length = min(LettersDefaults.maxTitleLength, text.length - start)
+        let range = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: length))
+        return text.substring(with: range)
+            .prefix { !$0.isNewline }
+            .replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: .whitespaces)
     }
 
     public var isUntouchedUntitled: Bool {
-        filePath == nil && title == LettersDefaults.tabTitle && content.isEmpty
+        filePath == nil && content.isEmpty
     }
 
     public var fileURL: URL? {
@@ -95,9 +103,11 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     }
 
     public var suggestedSaveFilename: String {
-        if let last = fileURL?.lastPathComponent, !last.isEmpty { return last }
-        let name = title.replacingOccurrences(of: "/", with: "-")
-        return (name as NSString).pathExtension.isEmpty ? "\(name).txt" : name
+        guard filePath == nil else { return title }
+        let name = title
+            .replacing(/[\/:]/, with: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return "\(name.isEmpty ? LettersDefaults.tabTitle : name).txt"
     }
 
     public mutating func updateContent(_ newContent: String) {
@@ -109,9 +119,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
 
     /// Records a successful write of `savedContent` (default: the current content). Later edits stay dirty.
     public mutating func markSaved(to url: URL, version: FileVersion?, encoding: TextEncoding, content savedContent: String? = nil) {
-        if !url.lastPathComponent.isEmpty {
-            title = TabRecord.sanitizeTitle(url.lastPathComponent)
-        }
         filePath = url.standardizedFileURL.path
         diskSnapshot = savedContent ?? content
         diskVersion = version

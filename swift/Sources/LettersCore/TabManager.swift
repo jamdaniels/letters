@@ -110,15 +110,6 @@ public final class TabManager {
         return removed
     }
 
-    @discardableResult
-    public func renameTab(id: UUID, to rawTitle: String) -> Bool {
-        guard let idx = index(of: id) else { return false }
-        let sanitized = TabRecord.sanitizeTitle(rawTitle)
-        guard tabs[idx].title != sanitized else { return false }
-        tabs[idx].title = sanitized
-        return true
-    }
-
     public func updateContent(id: UUID, content: String) {
         mutateTab(id: id) { $0.updateContent(content) }
     }

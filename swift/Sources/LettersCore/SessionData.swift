@@ -2,7 +2,6 @@ import Foundation
 
 public struct PersistedTab: Equatable, Sendable {
     public var id: UUID
-    public var title: String
     public var content: String
     /// Exact path; never trimmed.
     public var filePath: String?
@@ -13,7 +12,6 @@ public struct PersistedTab: Equatable, Sendable {
 
     public init(
         id: UUID = UUID(),
-        title: String = LettersDefaults.tabTitle,
         content: String = "",
         filePath: String? = nil,
         dirty: Bool = false,
@@ -22,7 +20,6 @@ public struct PersistedTab: Equatable, Sendable {
         editedAt: Date? = nil
     ) {
         self.id = id
-        self.title = TabRecord.sanitizeTitle(title)
         self.content = content
         self.filePath = filePath?.isEmpty == false ? filePath : nil
         self.dirty = self.filePath != nil && dirty
@@ -34,7 +31,6 @@ public struct PersistedTab: Equatable, Sendable {
     public init(_ tab: TabRecord) {
         self.init(
             id: tab.id,
-            title: tab.title,
             content: tab.content,
             filePath: tab.filePath,
             dirty: tab.dirty,
@@ -49,7 +45,6 @@ public struct PersistedTab: Equatable, Sendable {
     public func toTabRecord() -> TabRecord {
         TabRecord(
             id: id,
-            title: title,
             content: content,
             filePath: filePath,
             dirty: dirty,
@@ -65,7 +60,6 @@ public struct PersistedTab: Equatable, Sendable {
 extension PersistedTab: Codable {
     private enum CodingKeys: String, CodingKey {
         case id
-        case title
         case content
         case file_path
         case dirty
@@ -79,7 +73,6 @@ extension PersistedTab: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID(),
-            title: (try? c.decodeIfPresent(String.self, forKey: .title)) ?? LettersDefaults.tabTitle,
             content: try c.decode(String.self, forKey: .content),
             filePath: try c.decodeIfPresent(String.self, forKey: .file_path),
             dirty: (try? c.decodeIfPresent(Bool.self, forKey: .dirty)) ?? false,
@@ -92,7 +85,6 @@ extension PersistedTab: Codable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(title, forKey: .title)
         try c.encode(content, forKey: .content)
         try c.encodeIfPresent(filePath, forKey: .file_path)
         try c.encode(dirty, forKey: .dirty)

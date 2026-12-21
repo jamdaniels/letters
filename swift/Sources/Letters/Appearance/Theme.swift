@@ -36,12 +36,8 @@ enum Palette {
         highContrastLight: NSColor(white: 0, alpha: 0.18),
         highContrastDark: NSColor(white: 1, alpha: 0.2)
     )
-    static let tabRaised = dynamic(
-        light: srgb(0xFFFFFF, alpha: 0.95),
-        dark: NSColor(white: 1, alpha: 0.13),
-        highContrastLight: srgb(0xFFFFFF),
-        highContrastDark: NSColor(white: 1, alpha: 0.22)
-    )
+    /// Opaque, so the tabs under a dragged tab don't show through.
+    static let tabRaised = dynamic(light: srgb(0xFFFFFF), dark: srgb(0x4E5053), highContrastDark: srgb(0x6D6E71))
     static let tabRaisedBorder = dynamic(
         light: NSColor(white: 0, alpha: 0.1),
         dark: NSColor(white: 1, alpha: 0.1),

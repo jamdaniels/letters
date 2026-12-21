@@ -30,7 +30,7 @@ public struct ClosedTabHistory: Equatable, Sendable {
     public mutating func push(_ tab: TabRecord, index: Int) {
         let persisted: PersistedTab
         if let path = tab.filePath {
-            persisted = PersistedTab(id: tab.id, title: tab.title, content: "", filePath: path, encoding: tab.encoding)
+            persisted = PersistedTab(id: tab.id, content: "", filePath: path, encoding: tab.encoding)
         } else if !tab.content.isEmpty {
             persisted = PersistedTab(tab)
         } else {

@@ -100,11 +100,11 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let url = dir.appending(path: "swift-session.json")
         let version = FileVersion(modificationDate: Date(timeIntervalSinceReferenceDate: 812_345_678.123_456), size: 7)
         var history = ClosedTabHistory()
-        history.push(TabRecord(title: "Old", content: "closed draft"), index: 1)
+        history.push(TabRecord(content: "closed draft"), index: 1)
         let original = SessionData(
             tabs: [
-                PersistedTab(title: "Scratch", content: "Quick thought", dirty: true, editedAt: Date(timeIntervalSinceReferenceDate: 812_000_000.5)),
-                PersistedTab(title: "notes.md", content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
+                PersistedTab(content: "Quick thought", dirty: true, editedAt: Date(timeIntervalSinceReferenceDate: 812_000_000.5)),
+                PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
             settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false),
@@ -140,7 +140,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let url = dir.appending(path: "swift-session.json")
         try Data("""
         {
-          "tabs": [{ "title": "  Notes\\n", "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
+          "tabs": [{ "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
           "active_tab": 7,
           "settings": { "font_size": 999, "theme": "bogus" },
           "unknown_future_field": { "nested": [1, 2, 3] }
@@ -149,7 +149,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let result = SessionStore.load(from: url)
         guard case .loaded = result.status else { Issue.record("unexpected status \(result.status)"); return }
         let session = result.session
-        #expect(session.tabs[0].title == "Notes")
         #expect(session.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
         #expect(session.activeTab == 0)
         #expect(session.settings.fontSize == LettersDefaults.maxFontSize)
@@ -158,7 +157,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let fresh = SessionStore.load(from: dir.appending(path: "missing.json"))
         guard case .fresh = fresh.status else { Issue.record("unexpected status \(fresh.status)"); return }
         #expect(fresh.session.tabs.count == 1)
-        #expect(fresh.session.tabs[0].title == "Untitled")
+        #expect(fresh.session.tabs[0].content.isEmpty)
     }
 }
 
@@ -168,7 +167,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
         let json = """
-        {"tabs": [{"title": "Draft", "content": "precious"}, null, {"title": "Bad", "content": 5}, {"title": "No content"}], "active_tab": 0}
+        {"tabs": [{"content": "precious"}, null, {"content": 5}, {"dirty": false}], "active_tab": 0}
         """
         try Data(json.utf8).write(to: url)
 
@@ -367,8 +366,9 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 }
 
 @Test func suggestedSaveFilenames() {
-    let names = ["Notes", "todo.md", "v1.2 notes", "12/21"].map { TabRecord(title: $0).suggestedSaveFilename }
-    #expect(names == ["Notes.txt", "todo.md", "v1.2 notes.txt", "12-21.txt"])
+    let names = ["", "Notes\nmore", "Version 1.2", "12/21 at 10:30", "Buy milk.", "..."].map { TabRecord(content: $0).suggestedSaveFilename }
+    #expect(names == ["Untitled.txt", "Notes.txt", "Version 1.2.txt", "12-21 at 10-30.txt", "Buy milk.txt", "Untitled.txt"])
+    #expect(TabRecord(content: "x", filePath: "/tmp/todo.md").suggestedSaveFilename == "todo.md")
 }
 
 @Test func savingIntoARemovedFolderFails() throws {
@@ -501,7 +501,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(history.isEmpty, "empty scratchpads are not remembered")
 
     for i in 0..<25 {
-        history.push(TabRecord(title: "Note \(i)", content: "text \(i)"), index: i)
+        history.push(TabRecord(content: "text \(i)"), index: i)
     }
     #expect(history.entries.count == 25, "closed drafts are only kept here, so they are never evicted")
 
@@ -563,7 +563,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(!manager.moveTab(id: tabs[1].id, to: 3))
 }
 
-@Test func tabManagerLifecycleOpenRenameClose() {
+@Test func tabManagerLifecycleOpenClose() {
     let mgr = TabManager()
     #expect(mgr.tabs.count == 1)
     #expect(mgr.activeTab.title == "Untitled")
@@ -585,11 +585,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(mgr.tabs.count == 3)
     #expect(mgr.activeIndex == 2)
 
-    #expect(mgr.renameTab(id: tab2.id, to: "  Daily\nNotes  "))
-    #expect(mgr.tabs[1].title == "Daily Notes")
-    #expect(mgr.renameTab(id: tab2.id, to: "   "))
-    #expect(mgr.tabs[1].title == "Untitled")
-
     #expect(mgr.selectTabShortcut(number: 1))
     #expect(mgr.activeIndex == 0)
     #expect(mgr.selectTabShortcut(number: 9))
@@ -609,6 +604,31 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(mgr.activeTab.title == "Untitled")
     #expect(mgr.activeTab.content == "")
     #expect(mgr.activeTabID != tab2.id && mgr.activeTabID != tab3.id)
+}
+
+@Test func unsavedTabsAreTitledByTheirFirstLine() {
+    func title(_ content: String) -> String { TabRecord(content: content).title }
+    #expect(title("Groceries\n\nmilk") == "Groceries")
+    #expect(title("\n  \r\n\tMy\tday \r\nrest") == "My day", "leading blank lines are skipped")
+    #expect(title(" \n\t ") == "Untitled")
+    #expect(title("👋🏽 Hi") == "👋🏽 Hi")
+    #expect(title(String(repeating: "a", count: 500)).count == LettersDefaults.maxTitleLength)
+    let cut = title(String(repeating: "a", count: LettersDefaults.maxTitleLength - 1) + "👋🏽b")
+    #expect(cut.hasSuffix("a👋🏽"), "an emoji at the limit is not split")
+}
+
+@Test func savingAnUnsavedTabTurnsItIntoTheFile() {
+    let manager = TabManager()
+    let id = manager.activeTabID
+    manager.updateContent(id: id, content: "First line\nbody")
+    #expect(manager.activeTab.title == "First line")
+
+    manager.markTabSaved(id: id, url: URL(fileURLWithPath: "/tmp/journal.txt"), version: nil, encoding: .utf8)
+    #expect(manager.activeTabID == id)
+    #expect(manager.activeTab.title == "journal.txt")
+    manager.updateContent(id: id, content: "Changed line\nbody")
+    #expect(manager.activeTab.title == "journal.txt", "a file keeps its name while its text changes")
+    #expect(manager.activeTab.dirty)
 }
 
 @Test func missingFileKeepsTheSessionCopyAsUnsaved() {

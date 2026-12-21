@@ -330,11 +330,11 @@ final class MainWindowController: NSWindowController,
     }
 
     private func editorTextDidChange(tabID: UUID) {
-        guard let pane = editorPanes[tabID], let wasDirty = tabManager.tab(id: tabID)?.dirty else { return }
+        guard let pane = editorPanes[tabID], let old = tabManager.tab(id: tabID) else { return }
         tabManager.updateContent(id: tabID, content: pane.text)
         guard let tab = tabManager.tab(id: tabID) else { return }
 
-        if tab.dirty != wasDirty {
+        if tab.dirty != old.dirty || tab.title != old.title {
             tabBarView.update(tab: TabPresentation(tab))
         }
         if tabID == tabManager.activeTabID {
@@ -393,10 +393,6 @@ final class MainWindowController: NSWindowController,
 
     @objc func closeTab(_ sender: Any?) {
         close([tabManager.activeTabID])
-    }
-
-    @objc func renameTab(_ sender: Any?) {
-        tabBarView.beginRenaming(tabID: tabManager.activeTabID)
     }
 
     @objc func showInFinder(_ sender: Any?) {
@@ -675,19 +671,6 @@ final class MainWindowController: NSWindowController,
 
     func tabBarDidRequestCloseOtherTabs(keepingID: UUID) {
         close(tabManager.tabs.map(\.id).filter { $0 != keepingID })
-    }
-
-    func tabBarDidRenameTab(id: UUID, newTitle: String) {
-        guard tabManager.renameTab(id: id, to: newTitle) else { return }
-        tabsDidChange()
-    }
-
-    func tabBarDidEndRenaming() {
-        // Return focus to the editor unless the user already clicked somewhere else.
-        guard let window else { return }
-        if window.firstResponder === window || window.firstResponder == nil {
-            window.makeFirstResponder(activeEditorPane.textView)
-        }
     }
 
     func tabBarDidRequestSaveTab(id: UUID) {

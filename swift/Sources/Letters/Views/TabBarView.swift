@@ -1,4 +1,5 @@
 import Cocoa
+import LettersCore
 
 /// Everything the tab strip needs to draw a tab; deliberately excludes document contents.
 struct TabPresentation {
@@ -13,8 +14,6 @@ protocol TabBarViewDelegate: AnyObject {
     func tabBarDidSelectTab(id: UUID)
     func tabBarDidRequestCloseTab(id: UUID)
     func tabBarDidRequestCloseOtherTabs(keepingID: UUID)
-    func tabBarDidRenameTab(id: UUID, newTitle: String)
-    func tabBarDidEndRenaming()
     func tabBarDidRequestSaveTab(id: UUID)
     func tabBarDidRequestRevealInFinder(id: UUID)
     func tabBarDidMoveTab(id: UUID, toIndex index: Int)
@@ -22,7 +21,7 @@ protocol TabBarViewDelegate: AnyObject {
 
 // MARK: - Single Tab
 
-private final class TabItemView: NSView, NSTextFieldDelegate {
+private final class TabItemView: NSView {
     static let height: CGFloat = 26
 
     private var tab: TabPresentation
@@ -31,7 +30,6 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
 
     weak var delegate: TabBarViewDelegate?
     /// Strip-level behavior; everything else goes straight to `delegate`.
-    var onLayoutChange: (() -> Void)?
     var onDrag: ((NSEvent) -> Void)?
     var onMove: ((Int) -> Void)?
 
@@ -48,12 +46,16 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         button.isGhost = true
         return button
     }()
-    private var renameMinWidth: NSLayoutConstraint!
 
     private var isHovered = false
-    private var isRenaming = false
-    private var cancelRename = false
 
+    private static let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    /// Titles are never narrower than "Untitled", so a new tab doesn't shrink when typing starts.
+    private static let minTitleWidth: CGFloat = {
+        let label = NSTextField(labelWithString: LettersDefaults.tabTitle)
+        label.font = titleFont
+        return label.intrinsicContentSize.width
+    }()
     private static let closeButtonSize: CGFloat = 18
     private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize, label: "Close Tab")
     private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize, label: "Unsaved Changes")
@@ -90,31 +92,26 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         setAccessibilitySubrole(.tabButtonSubrole)
         setAccessibilityCustomActions([
             NSAccessibilityCustomAction(name: "Close Tab") { [weak self] in self?.closeClicked(); return true },
-            NSAccessibilityCustomAction(name: "Rename") { [weak self] in self?.beginRename(); return true },
             NSAccessibilityCustomAction(name: "Move Left") { [weak self] in self?.onMove?(-1); return true },
             NSAccessibilityCustomAction(name: "Move Right") { [weak self] in self?.onMove?(1); return true },
         ])
 
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = .systemFont(ofSize: 12.5, weight: .medium)
+        titleField.font = TabItemView.titleFont
         titleField.lineBreakMode = .byTruncatingTail
         titleField.usesSingleLineMode = true
         titleField.cell?.isScrollable = false
-        titleField.focusRingType = .none
         titleField.cell?.setAccessibilityElement(false)
-        titleField.delegate = self
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(titleField)
 
         addSubview(closeButton)
 
-        renameMinWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
-
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabItemView.height),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
             widthAnchor.constraint(lessThanOrEqualToConstant: 190),
 
+            titleField.widthAnchor.constraint(greaterThanOrEqualToConstant: TabItemView.minTitleWidth),
             titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
@@ -130,8 +127,10 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         self.tab = tab
         self.isActive = isActive
         self.totalTabCount = totalTabCount
-        if !isRenaming, titleField.stringValue != tab.title {
+        if titleField.stringValue != tab.title {
             titleField.stringValue = tab.title
+            // Short titles are centered; from the minimum width on they start at the left edge and grow to the right.
+            titleField.alignment = titleField.intrinsicContentSize.width < TabItemView.minTitleWidth ? .center : .natural
         }
         toolTip = tab.filePath ?? tab.title
         setAccessibilityLabel(tab.title)
@@ -143,76 +142,15 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         if selectionChanged { NSAccessibility.post(element: self, notification: .valueChanged) }
     }
 
-    // MARK: Inline rename (double-click / context menu)
-
     private func select() {
         delegate?.tabBarDidSelectTab(id: tab.id)
-    }
-
-    func beginRename() {
-        guard !isRenaming, let window else { return }
-        select()
-        isRenaming = true
-        cancelRename = false
-        titleField.isEditable = true
-        titleField.isSelectable = true
-        titleField.cell?.isScrollable = true
-        titleField.cell?.setAccessibilityElement(true)
-        renameMinWidth.isActive = true
-        onLayoutChange?()
-        refreshVisuals()
-        if window.makeFirstResponder(titleField) {
-            titleField.currentEditor()?.selectAll(nil)
-        } else {
-            finishRename()
-        }
-    }
-
-    private func finishRename() {
-        guard isRenaming else { return }
-        isRenaming = false
-        let newTitle = titleField.stringValue
-        let commit = !cancelRename
-        titleField.isEditable = false
-        titleField.isSelectable = false
-        titleField.cell?.isScrollable = false
-        titleField.cell?.setAccessibilityElement(false)
-        titleField.stringValue = tab.title
-        renameMinWidth.isActive = false
-        onLayoutChange?()
-        refreshVisuals()
-        // Defer model updates until AppKit has finished tearing down the field editor.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if commit { self.delegate?.tabBarDidRenameTab(id: self.tab.id, newTitle: newTitle) }
-            self.delegate?.tabBarDidEndRenaming()
-        }
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.insertNewline(_:)):
-            window?.makeFirstResponder(nil)
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            cancelRename = true
-            window?.makeFirstResponder(nil)
-            return true
-        default:
-            return false
-        }
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) {
-        finishRename()
     }
 
     // MARK: Mouse
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit === closeButton || isRenaming { return hit }
-        return self
+        return hit === closeButton ? hit : self
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -226,12 +164,8 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
-            beginRename()
-        } else if event.clickCount == 1 {
-            select()
-            onDrag?(event)
-        }
+        select()
+        onDrag?(event)
     }
 
     override func otherMouseUp(with event: NSEvent) {
@@ -298,7 +232,6 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
             menu.addItem(item)
         }
         menu.autoenablesItems = false
-        add("Rename", #selector(menuRename))
         add("Save", #selector(menuSave))
         add("Reveal in Finder", #selector(menuReveal), enabled: tab.filePath != nil)
         menu.addItem(.separator())
@@ -307,7 +240,6 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         return menu
     }
 
-    @objc private func menuRename() { beginRename() }
     @objc private func menuSave() { delegate?.tabBarDidRequestSaveTab(id: tab.id) }
     @objc private func menuReveal() { delegate?.tabBarDidRequestRevealInFinder(id: tab.id) }
     @objc private func menuCloseOthers() { delegate?.tabBarDidRequestCloseOtherTabs(keepingID: tab.id) }
@@ -318,17 +250,11 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     func refreshVisuals() {
-        let raised = isActive || isRenaming
-        let bg: NSColor = raised ? Palette.tabRaised : (isHovered ? Palette.tabHover : .clear)
+        let bg: NSColor = isActive ? Palette.tabRaised : (isHovered ? Palette.tabHover : .clear)
         layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
-        if isRenaming {
-            layer?.borderWidth = 1.5
-            layer?.borderColor = Palette.cgColor(Palette.accent, for: effectiveAppearance)
-        } else {
-            layer?.borderWidth = raised ? 0.5 : 0
-            layer?.borderColor = raised ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
-        }
-        layer?.shadowOpacity = raised ? 1 : 0
+        layer?.borderWidth = isActive ? 0.5 : 0
+        layer?.borderColor = isActive ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
+        layer?.shadowOpacity = isActive ? 1 : 0
 
         let foreground = isActive ? Palette.text : Palette.textSecondary
         titleField.textColor = foreground
@@ -336,9 +262,7 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
 
         // The close button shows on the active/hovered tab; a dirty disk-backed tab shows a dot instead
         // until hovered (same convention as Xcode / VS Code).
-        if isRenaming {
-            closeButton.isHidden = true
-        } else if tab.isDirty && !isHovered {
+        if tab.isDirty && !isHovered {
             closeButton.isHidden = false
             closeButton.image = TabItemView.dirtyImage
         } else {
@@ -586,6 +510,7 @@ final class TabBarView: NSView {
             let x = index == 0 ? stackView.edgeInsets.left : arranged[index - 1].frame.maxX + stackView.spacing
             let size = view.fittingSize
             view.frame = NSRect(x: x, y: ((stackView.bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            view.layoutSubtreeIfNeeded()  // or its title and close button would slide in from the tab's corner
             view.alphaValue = 0
         }
 
@@ -610,20 +535,18 @@ final class TabBarView: NSView {
         }
     }
 
-    /// Updates a single tab (e.g. its dirty state) without touching the rest of the strip.
+    /// Updates a single tab (its title or dirty state) without touching the rest of the strip.
     func update(tab: TabPresentation) {
         tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID, totalTabCount: orderedIDs.count)
-    }
-
-    func beginRenaming(tabID: UUID) {
-        tabViews[tabID]?.beginRename()
+        updateWidth()
+        // A growing title must not push the tab being edited past the strip's edge.
+        if tab.id == activeID { scrollTabIntoView(id: tab.id) }
     }
 
     private func makeTabItemView(tab: TabPresentation, isActive: Bool, totalTabCount: Int) -> TabItemView {
         let view = TabItemView(tab: tab, isActive: isActive, totalTabCount: totalTabCount)
         let id = tab.id
         view.delegate = delegate
-        view.onLayoutChange = { [weak self] in self?.updateWidth() }
         view.onDrag = { [weak self, weak view] event in
             guard let self, let view else { return }
             self.trackReorderDrag(of: view, id: id, mouseDown: event)
