@@ -322,14 +322,15 @@ final class MainWindowController: NSWindowController,
         var shouldFocus = focus
         if mountedPaneID != activeID {
             let clipView = editorScrollView.contentView
+            let topInset = editorScrollView.contentInsets.top
             if let oldID = mountedPaneID, let oldPane = editorPanes[oldID] {
                 oldPane.textView.clearFindHighlights()
-                oldPane.savedScrollOrigin = clipView.bounds.origin
+                oldPane.savedScrollOffset = clipView.bounds.minY + topInset
             }
             // The text view may have missed window resizes while it was not shown.
             pane.textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: pane.textView.frame.height))
             editorScrollView.documentView = pane.textView
-            clipView.scroll(to: pane.savedScrollOrigin ?? NSPoint(x: 0, y: -editorScrollView.contentInsets.top))
+            clipView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset - topInset))
             editorScrollView.reflectScrolledClipView(clipView)
             mountedPaneID = activeID
             shouldFocus = true

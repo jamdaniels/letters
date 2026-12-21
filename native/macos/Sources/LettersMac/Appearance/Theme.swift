@@ -100,14 +100,6 @@ enum Palette {
         return resolved
     }
 
-    static func resolvedColor(_ color: NSColor, for appearance: NSAppearance) -> NSColor {
-        var resolved = color
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = color.usingColorSpace(.sRGB) ?? color
-        }
-        return resolved
-    }
-
     static func appearance(for pref: ThemePref) -> NSAppearance? {
         switch pref {
         case .auto: nil

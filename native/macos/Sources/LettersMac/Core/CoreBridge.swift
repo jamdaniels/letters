@@ -47,6 +47,8 @@ enum EditorDefaults {
     static let defaultWindowSize = NSSize(width: 900, height: 640)
     static let minWindowSize = NSSize(width: 520, height: 380)
     static let autosaveDebounceSeconds: TimeInterval = 0.45
+    /// Longest time uninterrupted typing can postpone an autosave.
+    static let autosaveMaxDelaySeconds: TimeInterval = 5
 }
 
 struct SettingsSnapshot: Equatable, Sendable {
@@ -85,6 +87,18 @@ struct FindResult: Equatable, Sendable {
         if query.isEmpty { return "" }
         if matches.isEmpty { return "0 matches" }
         return "\((activeIndex ?? 0) + 1) / \(matches.count)"
+    }
+
+    /// Indices of the matches overlapping `range`. Matches are in text order, so a binary search finds the first.
+    func matchIndices(overlapping range: NSRange) -> Range<Int> {
+        var low = 0
+        var high = matches.count
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(matches[middle]) <= range.location { low = middle + 1 } else { high = middle }
+        }
+        let end = matches[low...].firstIndex { $0.location >= NSMaxRange(range) } ?? matches.count
+        return low..<end
     }
 
     static func empty(query: String = "") -> FindResult {
@@ -259,6 +273,8 @@ private final class CoreHandle: @unchecked Sendable {
 final class CoreBridge {
     private let handle: CoreHandle
     private var pendingSaveTask: Task<Void, Never>?
+    /// When the oldest unsaved change must be written.
+    private var saveDeadline: ContinuousClock.Instant?
     private var failureReported = false
 
     /// Fires once per failure streak until a save succeeds or `retrySave()` is called.
@@ -681,12 +697,17 @@ final class CoreBridge {
 
     // MARK: - Session Persistence
 
-    /// Schedules a debounced background save on the serial utility queue. No-op when read-only.
+    /// Schedules a debounced background save on the serial utility queue, never postponed longer than
+    /// `autosaveMaxDelaySeconds`. No-op when read-only.
     func scheduleSave() {
         guard isSafeToSave else { return }
         pendingSaveTask?.cancel()
+        let now = ContinuousClock.now
+        let deadline = saveDeadline ?? now + .seconds(EditorDefaults.autosaveMaxDelaySeconds)
+        saveDeadline = deadline
+        let fireTime = min(now + .seconds(EditorDefaults.autosaveDebounceSeconds), deadline)
         pendingSaveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(EditorDefaults.autosaveDebounceSeconds))
+            try? await Task.sleep(until: fireTime)
             guard !Task.isCancelled else { return }
             self?.saveNow()
         }
@@ -695,8 +716,7 @@ final class CoreBridge {
     /// Cancels any pending debounce and runs an asynchronous save on the serial utility queue.
     func saveNow() {
         guard isSafeToSave else { return }
-        pendingSaveTask?.cancel()
-        pendingSaveTask = nil
+        cancelPendingSave()
         handle.saveAsync { [weak self] result in
             Task { @MainActor in
                 self?.handleSaveFinished(result)
@@ -715,10 +735,15 @@ final class CoreBridge {
         guard isSafeToSave else {
             throw CoreError(message: "Letters isn’t saving the session because the previous one couldn’t be restored.")
         }
-        pendingSaveTask?.cancel()
-        pendingSaveTask = nil
+        cancelPendingSave()
         try handle.saveSync()
         failureReported = false
+    }
+
+    private func cancelPendingSave() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        saveDeadline = nil
     }
 
     func saveSessionCopy(to url: URL) throws {

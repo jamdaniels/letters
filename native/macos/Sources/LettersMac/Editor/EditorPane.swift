@@ -8,8 +8,9 @@ import Cocoa
 final class EditorPane: NSObject, NSTextViewDelegate {
     let tabID: UInt64
     let textView = LettersTextView()
-    /// The editor's scroll offset while this pane is not shown; nil until it has been shown once.
-    var savedScrollOrigin: NSPoint?
+    /// How far the text was scrolled when this pane was last shown, measured from the bottom of the toolbar and
+    /// Find bar, because the bar can open or close while another tab is shown.
+    var savedScrollOffset: CGFloat = 0
     /// Each tab keeps its own undo history (otherwise all text views share the window's UndoManager).
     private let tabUndoManager = UndoManager()
 

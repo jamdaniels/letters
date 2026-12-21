@@ -140,7 +140,7 @@ final class StatusBarView: NSView {
     /// Without a count (not computed yet) the word count shows as a dash.
     func update(words: Int?, editedAt: Date?) {
         let countText = words.map { "\($0)" } ?? "–"
-        let text = "\(countText) words"
+        let text = "\(countText) \(words == 1 ? "word" : "words")"
         if statsLabel.stringValue != text {
             statsLabel.stringValue = text
         }
@@ -172,6 +172,9 @@ final class StatusBarView: NSView {
         if editedLabel.stringValue != text {
             editedLabel.stringValue = text
         }
-        editedLabel.toolTip = editedAt.map { "Edited \(StatusBarView.fullFormatter.string(from: $0))" }
+        let toolTip = editedAt.map { "Edited \(StatusBarView.fullFormatter.string(from: $0))" }
+        if editedLabel.toolTip != toolTip {
+            editedLabel.toolTip = toolTip
+        }
     }
 }

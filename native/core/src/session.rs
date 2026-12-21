@@ -1,7 +1,7 @@
 //! OS config path resolution, atomic JSON persistence, and backup/damaged-file recovery.
 
 use std::env;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -277,6 +277,18 @@ fn rename_replacing(tmp: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
+/// Sessions hold unsaved drafts, so only the user may read them.
+fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 fn write_atomic_with(
     path: &Path,
     write_fn: impl FnOnce(File) -> Result<(), String>,
@@ -288,7 +300,7 @@ fn write_atomic_with(
             .map_err(|e| format!("Could not create config directory: {e}"))?;
     }
     let tmp = temp_path_for(path);
-    let write_res = File::create(&tmp)
+    let write_res = create_private(&tmp)
         .map_err(|e| format!("Could not create session temp file: {e}"))
         .and_then(write_fn);
     if let Err(err) = write_res {

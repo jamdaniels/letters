@@ -464,10 +464,15 @@ impl Tab {
                 return name_str.into_owned();
             }
         }
-        if self.title.contains('.') {
-            self.title.clone()
+        let name = self.title.replace('/', "-");
+        // As in Finder, an extension has no spaces ("v1.2 notes" has none).
+        let has_extension = Path::new(&name).extension().is_some_and(|ext| {
+            !ext.is_empty() && !ext.to_string_lossy().contains(char::is_whitespace)
+        });
+        if has_extension {
+            name
         } else {
-            format!("{}.txt", self.title)
+            format!("{name}.txt")
         }
     }
 

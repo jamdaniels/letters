@@ -280,7 +280,47 @@ fn rename_replacing(tmp: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
+/// Carries the metadata of the file being replaced over to `replacement`: permissions and, on macOS, the
+/// creation date and extended attributes (e.g. Finder tags). Best effort, as not every volume supports it.
+#[cfg(unix)]
+fn copy_metadata(target: &Path, replacement: &File) {
+    let Ok(original) = File::open(target) else {
+        return;
+    };
+    let Ok(meta) = original.metadata() else {
+        return;
+    };
+    let _ = replacement.set_permissions(meta.permissions());
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_int, c_void};
+        use std::os::fd::AsRawFd;
+        use std::os::macos::fs::FileTimesExt;
+
+        // <copyfile.h>, part of libSystem.
+        const COPYFILE_XATTR: u32 = 1 << 2;
+        unsafe extern "C" {
+            fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+        }
+
+        if let Ok(created) = meta.created() {
+            let _ = replacement.set_times(fs::FileTimes::new().set_created(created));
+        }
+        // SAFETY: both descriptors stay open for the call, and a null state is allowed.
+        unsafe {
+            fcopyfile(
+                original.as_raw_fd(),
+                replacement.as_raw_fd(),
+                std::ptr::null_mut(),
+                COPYFILE_XATTR,
+            );
+        }
+    }
+}
+
 /// Atomically writes `text` in `encoding` to `path`, resolving symlinks so the link stays intact.
+/// An existing file keeps its permissions, creation date and extended attributes.
 /// Never creates missing parent directories (returns `FileError::FolderMissing` instead).
 pub fn write_document(
     text: &str,
@@ -301,6 +341,8 @@ pub fn write_document(
     let tmp = parent.join(format!(".letters-doc.{pid}.{seq}.tmp"));
 
     let write_res = File::create(&tmp).and_then(|mut file| {
+        #[cfg(unix)]
+        copy_metadata(&target, &file);
         file.write_all(&encoded)?;
         file.flush()?;
         file.sync_all()
@@ -484,6 +526,47 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "edited");
         assert_eq!(current_version(&link), version);
         assert!(is_same_file(&link, &target));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saving_keeps_file_metadata() {
+        use std::fs::{FileTimes, Permissions};
+        use std::os::macos::fs::FileTimesExt;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        use std::time::Duration;
+
+        let dir = temp_dir("metadata");
+        let path = dir.join("tagged.txt");
+        write_document("a", TextEncoding::Utf8, &path).unwrap();
+        let created = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_times(FileTimes::new().set_created(created))
+            .unwrap();
+        file.set_permissions(Permissions::from_mode(0o640)).unwrap();
+        drop(file);
+        let xattr = |args: &[&str]| {
+            let output = Command::new("/usr/bin/xattr")
+                .args(args)
+                .arg(&path)
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        xattr(&["-w", "com.example.tag", "x"]);
+
+        let before = current_version(&path);
+        let after = write_document("b", TextEncoding::Utf8, &path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "b");
+        assert_ne!(after, before, "the save is visible as a new version");
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.created().unwrap(), created);
+        assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+        assert_eq!(xattr(&["-p", "com.example.tag"]).trim(), "x");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

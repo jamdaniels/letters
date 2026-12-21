@@ -772,7 +772,15 @@ mod tests {
         assert_eq!(reloaded.settings().font_preset, FontPreset::Mono);
         assert_eq!(reloaded.settings().custom_font, "Menlo");
         assert!(!reloaded.settings().spellcheck);
-        assert!(session::backup_path(&path).exists());
+        for file in [path.clone(), session::backup_path(&path)] {
+            assert!(file.exists());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "drafts are private to the user");
+            }
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1244,6 +1252,10 @@ mod tests {
         assert_eq!(t.suggested_save_filename(), "Untitled.txt");
         t.title = "notes.md".to_owned();
         assert_eq!(t.suggested_save_filename(), "notes.md");
+        t.title = "v1.2 notes".to_owned();
+        assert_eq!(t.suggested_save_filename(), "v1.2 notes.txt");
+        t.title = "12/21".to_owned();
+        assert_eq!(t.suggested_save_filename(), "12-21.txt");
         t.file_path = Some("/tmp/actual file.rs".to_owned());
         assert_eq!(t.suggested_save_filename(), "actual file.rs");
     }

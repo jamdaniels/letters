@@ -1,9 +1,28 @@
 import Cocoa
 
-/// `lineHeightMultiple` adds its extra space above the glyphs, and the caret spans a
-/// line's used rect. Trims used rects to the text height so the caret matches the text.
-private final class CaretFittingLayoutManager: NSLayoutManager {
+/// Paints Find matches behind the text and fits the caret to it: `lineHeightMultiple` adds its extra space above
+/// the glyphs, and the caret spans a line's used rect, so used rects are trimmed to the text height.
+private final class EditorLayoutManager: NSLayoutManager {
     var textLineHeight: CGFloat = 0
+    var findResult: FindResult = .empty()
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard !findResult.matches.isEmpty, let length = textStorage?.length, let container = textContainers.first else { return }
+        let visible = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        for index in findResult.matchIndices(overlapping: visible) {
+            let match = findResult.matches[index]
+            guard NSMaxRange(match) <= length else { break }
+            (index == findResult.activeIndex ? Palette.findActive : Palette.findMatch).setFill()
+            enumerateEnclosingRects(
+                forGlyphRange: glyphRange(forCharacterRange: match, actualCharacterRange: nil),
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
+                rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
+            }
+        }
+    }
 
     override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
         super.setLineFragmentRect(fragmentRect, forGlyphRange: glyphRange, usedRect: trimmed(usedRect))
@@ -27,9 +46,10 @@ final class LettersTextView: NSTextView {
     var onFileDrop: (([URL]) -> Void)?
 
     private var appliedFont: NSFont?
-    private var findResult = FindResult(query: "", matches: [], activeIndex: nil)
-    /// False once the text, appearance or highlights changed since the last full highlight pass.
-    private var findHighlightsAreCurrent = false
+    /// Whether the placeholder was visible after the last text change.
+    private var showedPlaceholder = true
+    /// Whether the drag over the editor carries files to open; read once per drag.
+    private var isDraggingFiles = false
 
     static let paragraphStyle: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()
@@ -45,7 +65,7 @@ final class LettersTextView: NSTextView {
     /// TextKit 1 stack with non-contiguous layout: fast for plain text and large files.
     convenience init() {
         let storage = NSTextStorage()
-        let layoutManager = CaretFittingLayoutManager()
+        let layoutManager = EditorLayoutManager()
         layoutManager.allowsNonContiguousLayout = true
         storage.addLayoutManager(layoutManager)
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
@@ -89,7 +109,7 @@ final class LettersTextView: NSTextView {
 
     private func adopt(font: NSFont) -> [NSAttributedString.Key: Any] {
         appliedFont = font
-        if let lm = layoutManager as? CaretFittingLayoutManager {
+        if let lm = layoutManager as? EditorLayoutManager {
             lm.textLineHeight = ceil(lm.defaultLineHeight(for: font))
         }
         return textAttributes(font: font)
@@ -128,8 +148,8 @@ final class LettersTextView: NSTextView {
         apply(spellcheck: spellcheck)
         textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
         typingAttributes = attrs
-        findResult = FindResult(query: "", matches: [], activeIndex: nil)
-        findHighlightsAreCurrent = false
+        showedPlaceholder = text.isEmpty
+        clearFindHighlights()
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
         needsDisplay = true
@@ -137,50 +157,23 @@ final class LettersTextView: NSTextView {
 
     // MARK: - Find Highlights
 
-    /// Navigating within an unchanged result restyles only the previous and new active match;
-    /// any other change (query, text, appearance) rebuilds all highlights.
+    /// The layout manager paints the matches, so only the visible ones cost anything.
     func updateFindHighlights(_ result: FindResult, selectAndScroll: Bool) {
-        let previous = findResult
-        findResult = result
-        guard let lm = layoutManager, let storage = textStorage else { return }
-        let length = storage.length
-
-        if findHighlightsAreCurrent, previous.query == result.query, previous.matches == result.matches {
-            if previous.activeIndex != result.activeIndex {
-                for (index, color) in [(previous.activeIndex, Palette.findMatch), (result.activeIndex, Palette.findActive)] {
-                    guard let index, index < result.matches.count, NSMaxRange(result.matches[index]) <= length else { continue }
-                    lm.addTemporaryAttribute(.backgroundColor, value: Palette.resolvedColor(color, for: effectiveAppearance), forCharacterRange: result.matches[index])
-                }
-            }
-        } else {
-            if length > 0 {
-                lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
-            }
-            let matchColor = Palette.resolvedColor(Palette.findMatch, for: effectiveAppearance)
-            let activeColor = Palette.resolvedColor(Palette.findActive, for: effectiveAppearance)
-            for (index, range) in result.matches.enumerated() where NSMaxRange(range) <= length {
-                lm.addTemporaryAttribute(.backgroundColor, value: index == result.activeIndex ? activeColor : matchColor, forCharacterRange: range)
-            }
-            findHighlightsAreCurrent = true
-        }
-
-        if selectAndScroll, let active = result.activeRange, NSMaxRange(active) <= length {
+        setFindResult(result)
+        if selectAndScroll, let active = result.activeRange, let storage = textStorage, NSMaxRange(active) <= storage.length {
             setSelectedRange(active)
             scrollRangeToVisible(active)
         }
     }
 
     func clearFindHighlights() {
-        findResult = FindResult(query: "", matches: [], activeIndex: nil)
-        findHighlightsAreCurrent = false
-        guard let lm = layoutManager, let storage = textStorage, storage.length > 0 else { return }
-        lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+        setFindResult(.empty())
     }
 
-    private func rebuildFindHighlights() {
-        findHighlightsAreCurrent = false
-        guard !findResult.matches.isEmpty else { return }
-        updateFindHighlights(findResult, selectAndScroll: false)
+    private func setFindResult(_ result: FindResult) {
+        guard let lm = layoutManager as? EditorLayoutManager, lm.findResult != result else { return }
+        lm.findResult = result
+        needsDisplay = true
     }
 
     // MARK: - Placeholder
@@ -202,24 +195,30 @@ final class LettersTextView: NSTextView {
     }
 
     override func didChangeText() {
-        // Before super: its text-change notification reruns Find, which then rebuilds valid highlights.
-        findHighlightsAreCurrent = false
         super.didChangeText()
         // Only the empty <-> non-empty transition affects the placeholder.
-        if (textStorage?.length ?? 0) <= 1 { needsDisplay = true }
+        let showsPlaceholder = textStorage?.length == 0
+        if showsPlaceholder != showedPlaceholder {
+            showedPlaceholder = showsPlaceholder
+            needsDisplay = true
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        rebuildFindHighlights()
         needsDisplay = true
     }
 
     // MARK: - Drag & Drop File Opening
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if !FileDrop.fileURLs(from: sender).isEmpty { return .copy }
-        return super.draggingEntered(sender)
+        isDraggingFiles = !FileDrop.fileURLs(from: sender).isEmpty
+        return isDraggingFiles ? .copy : super.draggingEntered(sender)
+    }
+
+    /// Keeps the operation from `draggingEntered`; NSTextView would judge the files as text to insert.
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDraggingFiles ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
