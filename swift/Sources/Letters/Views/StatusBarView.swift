@@ -4,6 +4,7 @@ import LettersCore
 final class StatusBarView: NSView {
     static let barHeight: CGFloat = 38
 
+    var onCopyAll: (() -> Void)?
     var onSettingsToggle: (() -> Void)?
 
     private let statsLabel = NSTextField(labelWithString: "")
@@ -11,6 +12,19 @@ final class StatusBarView: NSView {
     private let editedLabel = NSTextField(labelWithString: "")
     private var editedAt: Date?
     private var dayObserver: (any NSObjectProtocol)?
+    private var copiedTask: Task<Void, Never>?
+    private lazy var copyButton: FlatButton = {
+        let button = FlatButton(
+            symbolName: "doc.on.doc",
+            pointSize: 11.5,
+            tooltip: "Copy All (⇧⌘C)",
+            diameter: 28,
+            target: self,
+            action: #selector(copyButtonClicked)
+        )
+        button.isGhost = true
+        return button
+    }()
     private lazy var settingsButton: FlatButton = {
         let button = FlatButton(
             symbolName: "gearshape",
@@ -25,6 +39,11 @@ final class StatusBarView: NSView {
     }()
 
     var settingsAnchorView: NSView { settingsButton }
+
+    var canCopy: Bool {
+        get { copyButton.isEnabled }
+        set { copyButton.isEnabled = newValue }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -54,6 +73,7 @@ final class StatusBarView: NSView {
             MainActor.assumeIsolated { self?.updateEditedLabel() }
         }
 
+        addSubview(copyButton)
         addSubview(settingsButton)
 
         NSLayoutConstraint.activate([
@@ -63,11 +83,40 @@ final class StatusBarView: NSView {
             statsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             editedLabel.leadingAnchor.constraint(equalTo: statsLabel.trailingAnchor),
             editedLabel.firstBaselineAnchor.constraint(equalTo: statsLabel.firstBaselineAnchor),
-            editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -8),
+            editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: copyButton.leadingAnchor, constant: -8),
+
+            copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
+            copyButton.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             settingsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+    }
+
+    @objc private func copyButtonClicked() {
+        onCopyAll?()
+    }
+
+    /// Shows a checkmark on the copy button for two seconds.
+    func showCopied() {
+        copiedTask?.cancel()
+        setCopyIcon("checkmark", label: "Copied")
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.resetCopied()
+        }
+    }
+
+    func resetCopied() {
+        copiedTask?.cancel()
+        copiedTask = nil
+        setCopyIcon("doc.on.doc", label: "Copy All (⇧⌘C)")
+    }
+
+    private func setCopyIcon(_ symbolName: String, label: String) {
+        copyButton.image = .symbol(symbolName, pointSize: 11.5, weight: .medium, label: label)
+        copyButton.toolTip = label
     }
 
     @objc private func settingsButtonClicked() {

@@ -40,6 +40,7 @@ enum MainMenu {
         edit.addItem(.separator())
         edit.add("Cut", #selector(NSText.cut(_:)), "x")
         edit.add("Copy", #selector(NSText.copy(_:)), "c")
+        edit.add("Copy All", #selector(MainWindowController.copyAll(_:)), "c", [.command, .shift])
         edit.add("Paste", #selector(NSText.paste(_:)), "v")
         edit.add("Select All", #selector(NSText.selectAll(_:)), "a")
         edit.addItem(.separator())

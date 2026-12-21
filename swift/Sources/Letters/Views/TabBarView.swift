@@ -112,7 +112,7 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
 
             titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
 
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),

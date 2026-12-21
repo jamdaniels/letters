@@ -41,3 +41,14 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         onTextChanged?(tabID)
     }
 }
+
+// MARK: - Editor Scroll View
+
+/// Always uses overlay scrollers. AppKit resets `scrollerStyle` to the system preference (legacy with a mouse
+/// connected); a legacy scroller narrows the text, so text that barely fits could rewrap and toggle it endlessly.
+final class EditorScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+}

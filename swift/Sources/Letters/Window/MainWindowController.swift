@@ -38,7 +38,7 @@ final class MainWindowController: NSWindowController,
     private let tabBarView = TabBarView()
     private let findBarView = FindBarView()
     private let findAccessory = NSTitlebarAccessoryViewController()
-    private let editorScrollView = NSScrollView()
+    private let editorScrollView = EditorScrollView()
     private let statusBarView = StatusBarView()
     private let settingsPopover: SettingsPopoverController
 
@@ -108,6 +108,7 @@ final class MainWindowController: NSWindowController,
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
+        toolbar.centeredItemIdentifiers = [.tabs, .newTab]
         window.toolbarStyle = .unified
         window.toolbar = toolbar
 
@@ -119,7 +120,7 @@ final class MainWindowController: NSWindowController,
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.tabs, .newTab, .flexibleSpace]
+        [.flexibleSpace, .tabs, .newTab, .flexibleSpace]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -184,6 +185,7 @@ final class MainWindowController: NSWindowController,
         editorScrollView.autohidesScrollers = true
         editorScrollView.scrollerStyle = .overlay
         editorScrollView.automaticallyAdjustsContentInsets = true
+        statusBarView.onCopyAll = { [weak self] in self?.copyAll(nil) }
         statusBarView.onSettingsToggle = { [weak self] in self?.toggleSettings() }
 
         rootView.addSubview(editorScrollView)
@@ -262,6 +264,7 @@ final class MainWindowController: NSWindowController,
             clipView.scroll(to: pane.savedScrollOrigin ?? NSPoint(x: 0, y: -editorScrollView.contentInsets.top))
             editorScrollView.reflectScrolledClipView(clipView)
             mountedPaneID = active.id
+            statusBarView.resetCopied()
             focus = true
         }
         if focus {
@@ -302,6 +305,7 @@ final class MainWindowController: NSWindowController,
         let id = tab.id
         let revision = tab.revision
         statsTask?.cancel()
+        statusBarView.canCopy = !tab.content.isEmpty
         if let cached = stats[id], cached.revision == revision {
             return statusBarView.update(stats: cached.stats, editedAt: tab.editedAt)
         }
@@ -414,6 +418,14 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    @objc func copyAll(_ sender: Any?) {
+        let content = tabManager.activeTab.content
+        guard !content.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(content, forType: .string) else { return }
+        statusBarView.showCopied()
+    }
+
     @objc func increaseTextSize(_ sender: Any?) { updateFontSize(settings.fontSize + 1) }
     @objc func decreaseTextSize(_ sender: Any?) { updateFontSize(settings.fontSize - 1) }
     @objc func resetTextSize(_ sender: Any?) { updateFontSize(LettersDefaults.fontSize) }
@@ -427,6 +439,8 @@ final class MainWindowController: NSWindowController,
             return !documents.closedTabs.isEmpty
         case #selector(showInFinder(_:)):
             return tabManager.activeTab.fileURL != nil
+        case #selector(copyAll(_:)):
+            return !tabManager.activeTab.content.isEmpty
         case #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)):
             return !isFindVisible || !currentFindResult.matches.isEmpty
         case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)):

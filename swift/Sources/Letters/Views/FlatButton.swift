@@ -59,7 +59,7 @@ final class FlatButton: NSButton {
 
     override func updateLayer() {
         super.updateLayer()
-        let active = isHovered || isHighlighted
+        let active = isEnabled && (isHovered || isHighlighted)
         if isGhost && !active {
             layer?.backgroundColor = nil
             return
