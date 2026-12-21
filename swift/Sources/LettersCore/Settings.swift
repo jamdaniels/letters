@@ -11,6 +11,8 @@ public enum LettersDefaults {
     public static let minWindowWidth: CGFloat = 520
     public static let minWindowHeight: CGFloat = 380
     public static let autosaveDebounceSeconds: TimeInterval = 0.45
+    /// Longest time uninterrupted typing can postpone an autosave.
+    public static let autosaveMaxDelaySeconds: TimeInterval = 5
 }
 
 public enum ThemePref: String, CaseIterable, Codable, Sendable {
@@ -104,8 +106,8 @@ extension Settings: Codable {
             try? c.decodeIfPresent(String.self, forKey: key)
         }
         func size(_ key: CodingKeys) -> Int? {
-            guard let value = try? c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return nil }
-            return Int(value.rounded())
+            guard let value = try? c.decodeIfPresent(Double.self, forKey: key) else { return nil }
+            return Int(exactly: value.rounded())
         }
         self.init(
             theme: ThemePref(normalized: string(.theme)),

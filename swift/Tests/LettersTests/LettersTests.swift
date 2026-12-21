@@ -38,7 +38,22 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(stats.words == 5)
 }
 
+@Test func textStatsAcrossChunksAndUnicodeWhitespace() {
+    // Longer than one scan chunk; every Unicode space separates words, emoji surrogates and ZWSP don't.
+    #expect(TextStats.compute(for: String(repeating: "word 👋🏽\n", count: 3000)).words == 6000)
+    #expect(TextStats.compute(for: "a\u{0085}b\u{2003}c\u{3000}d\u{2028}e\u{200B}f").words == 5)
+}
+
 // MARK: - Find
+
+@Test func findMatchIndicesOverlappingARange() {
+    let result = FindEngine.search(in: "abc abc abc abc", query: "abc")
+    #expect(result.matchIndices(overlapping: NSRange(location: 0, length: 15)) == 0..<4)
+    #expect(result.matchIndices(overlapping: NSRange(location: 5, length: 4)) == 1..<3, "partial overlaps count")
+    #expect(result.matchIndices(overlapping: NSRange(location: 3, length: 1)).isEmpty)
+    #expect(result.matchIndices(overlapping: NSRange(location: 15, length: 0)).isEmpty)
+    #expect(FindResult.empty.matchIndices(overlapping: NSRange(location: 0, length: 5)).isEmpty)
+}
 
 @Test func findEngineCaseInsensitiveAndUnicode() {
     let text = "Letters makes letters fast. Café and CAFÉ are equal. 👋🏽 Letters!"
@@ -108,8 +123,16 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(result.session.tabs[0].dirty == false, "scratchpads are never dirty")
         #expect(result.session.tabs[1].diskVersion == version)
         #expect(result.session.recentlyClosed.entries.first?.tab.content == "closed draft")
-        #expect(FileManager.default.fileExists(atPath: SessionStore.backupURL(for: url).path))
+        for file in [url, SessionStore.backupURL(for: url)] {
+            let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+            #expect(permissions == 0o600, "drafts are private to the user")
+        }
     }
+}
+
+@Test func outOfRangeFontSizeDoesNotCrash() throws {
+    let settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"font_size": 1e300, "theme": "dark"}"#.utf8))
+    #expect(settings == Settings(theme: .dark))
 }
 
 @Test func sessionDecodingToleratesInvalidFields() throws {
@@ -321,6 +344,31 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(try String(contentsOf: target, encoding: .utf8) == "edited")
         #expect(DiskFileIO.currentVersion(of: link) == version, "the next save sees no conflict")
     }
+}
+
+@Test func savingKeepsFileMetadata() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "tagged.txt")
+        try DiskFileIO.writeDocument("a", encoding: .utf8, to: url)
+        let created = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.creationDate: created, .posixPermissions: 0o640], ofItemAtPath: url.path)
+        #expect(setxattr(url.path, "com.example.tag", "x", 1, 0, 0) == 0)
+
+        let before = DiskFileIO.currentVersion(of: url)
+        let after = try DiskFileIO.writeDocument("b", encoding: .utf8, to: url)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "b")
+        #expect(after != before, "the save is visible as a new version")
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.creationDate] as? Date == created)
+        #expect(attributes[.posixPermissions] as? Int == 0o640)
+        #expect(getxattr(url.path, "com.example.tag", nil, 0, 0, 0) == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["tagged.txt"])
+    }
+}
+
+@Test func suggestedSaveFilenames() {
+    let names = ["Notes", "todo.md", "v1.2 notes", "12/21"].map { TabRecord(title: $0).suggestedSaveFilename }
+    #expect(names == ["Notes.txt", "todo.md", "v1.2 notes.txt", "12-21.txt"])
 }
 
 @Test func savingIntoARemovedFolderFails() throws {

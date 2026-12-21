@@ -36,22 +36,27 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
     var onMove: ((Int) -> Void)?
 
     private let titleField = NSTextField(labelWithString: "")
-    private lazy var closeButton = NSButton.makeSymbolButton(
-        symbolName: "xmark",
-        pointSize: 9,
-        weight: .semibold,
-        tooltip: "Close Tab (⌘W)",
-        target: self,
-        action: #selector(closeClicked)
-    )
+    private lazy var closeButton: FlatButton = {
+        let button = FlatButton(
+            symbolName: "xmark",
+            pointSize: 9,
+            tooltip: "Close Tab (⌘W)",
+            diameter: TabItemView.closeButtonSize,
+            target: self,
+            action: #selector(closeClicked)
+        )
+        button.isGhost = true
+        return button
+    }()
     private var renameMinWidth: NSLayoutConstraint!
 
     private var isHovered = false
     private var isRenaming = false
     private var cancelRename = false
 
-    private static let closeImage = NSImage.symbol("xmark", pointSize: 9, weight: .semibold, label: "Close Tab")
-    private static let dirtyImage = NSImage.symbol("circle.fill", pointSize: 6.5, weight: .regular, label: "Unsaved Changes")
+    private static let closeButtonSize: CGFloat = 18
+    private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize, label: "Close Tab")
+    private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize, label: "Unsaved Changes")
 
     init(tab: TabPresentation, isActive: Bool, totalTabCount: Int) {
         self.tab = tab
@@ -114,10 +119,9 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
 
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
+            // Same gap as above and below the button, so it sits concentric in the tab's rounded end.
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -326,7 +330,9 @@ private final class TabItemView: NSView, NSTextFieldDelegate {
         }
         layer?.shadowOpacity = raised ? 1 : 0
 
-        titleField.textColor = isActive ? Palette.text : Palette.textSecondary
+        let foreground = isActive ? Palette.text : Palette.textSecondary
+        titleField.textColor = foreground
+        closeButton.contentTintColor = foreground
 
         // The close button shows on the active/hovered tab; a dirty disk-backed tab shows a dot instead
         // until hovered (same convention as Xcode / VS Code).
@@ -376,6 +382,8 @@ final class TabBarView: NSView {
     private var orderedIDs: [UUID] = []
     private var activeID: UUID?
     private var widthConstraint: NSLayoutConstraint!
+    /// Set while a tab is lifted out of the strip: puts it back and ends the drag.
+    private var cancelReorder: (() -> Void)?
 
     // The toolbar is outside the content view, so pass Escape on to it; NSWindow would swallow it.
     override func cancelOperation(_ sender: Any?) {
@@ -497,6 +505,7 @@ final class TabBarView: NSView {
         // Opening and closing tabs animate; the first fill and drag reorders (already in place) don't.
         let animate = newIDs != orderedIDs && !orderedIDs.isEmpty && window?.isVisible == true
         if newIDs != orderedIDs {
+            cancelReorder?()
             // Touch only what changed: re-adding a tab view makes it skip a frame.
             let remaining = Set(newIDs)
             removed = orderedIDs.filter { !remaining.contains($0) }.compactMap { tabViews[$0] }
@@ -631,8 +640,9 @@ final class TabBarView: NSView {
     // MARK: Drag to reorder
 
     /// Runs a mouse-tracking loop after a tab is pressed. Once the pointer moves past a small threshold the tab
-    /// lifts out of the strip and follows the pointer while its neighbors slide aside; on release it settles into
-    /// the gap and the move is committed.
+    /// lifts out of the strip and follows the pointer while its neighbors slide aside; on release the move is
+    /// committed and the tab settles into the gap. Tabs opening or closing meanwhile (e.g. a finished file read)
+    /// end the drag.
     private func trackReorderDrag(of tabView: TabItemView, id: UUID, mouseDown: NSEvent) {
         guard let window, orderedIDs.count > 1,
               let fromIndex = stackView.arrangedSubviews.firstIndex(of: tabView) else { return }
@@ -643,9 +653,23 @@ final class TabBarView: NSView {
         var grabOffset: CGFloat = 0
         var targetIndex = fromIndex
         var isDragging = false
+        var isCancelled = false
+
+        /// Puts the tab view into the strip at `index`, replacing the placeholder.
+        func drop(at index: Int) {
+            cancelReorder = nil
+            stackView.removeArrangedSubview(placeholder)
+            placeholder.removeFromSuperview()
+            tabView.translatesAutoresizingMaskIntoConstraints = false
+            stackView.insertArrangedSubview(tabView, at: index)
+        }
 
         func lift() {
             isDragging = true
+            cancelReorder = {
+                isCancelled = true
+                drop(at: fromIndex)
+            }
             layoutSubtreeIfNeeded()
             startFrame = tabView.frame
             grabOffset = startX - startFrame.minX
@@ -669,9 +693,12 @@ final class TabBarView: NSView {
             let maxX = max(minX, stackView.bounds.width - stackView.edgeInsets.right - startFrame.width)
             tabView.setFrameOrigin(NSPoint(x: min(max(minX, x - grabOffset), maxX), y: startFrame.minY))
 
-            // The gap goes where the dragged tab's center falls among the other tabs.
+            // A neighbor gives way once the dragged tab's edge passes its center. (Comparing centers would keep a tab
+            // from reaching the ends of the strip past a tab of a different width.)
             let others = stackView.arrangedSubviews.filter { $0 !== placeholder }
-            let newIndex = others.count { $0.frame.midX < tabView.frame.midX }
+            let newIndex = others.enumerated().count { index, other in
+                other.frame.midX < (index < targetIndex ? tabView.frame.minX : tabView.frame.maxX)
+            }
             guard newIndex != targetIndex else { return }
             targetIndex = newIndex
             stackView.removeArrangedSubview(placeholder)
@@ -685,7 +712,7 @@ final class TabBarView: NSView {
 
         window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { event, stop in
             guard let event else { return }
-            if event.type == .leftMouseUp {
+            if event.type == .leftMouseUp || isCancelled {
                 stop.pointee = true
                 return
             }
@@ -696,25 +723,23 @@ final class TabBarView: NSView {
             }
             follow(event)
         }
-        guard isDragging else { return }
+        guard isDragging, !isCancelled else { return }
 
+        // Commit before animating, so nothing that happens during the animation can see a half-finished move.
+        let releasedFrame = tabView.frame
+        drop(at: targetIndex)
+        if targetIndex != fromIndex {
+            orderedIDs.remove(at: fromIndex)
+            orderedIDs.insert(id, at: targetIndex)
+            setAccessibilityTabs(stackView.arrangedSubviews)
+            delegate?.tabBarDidMoveTab(id: id, toIndex: targetIndex)
+        }
+        stackView.layoutSubtreeIfNeeded()
+        let settledFrame = tabView.frame
+        tabView.frame = releasedFrame
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
-            tabView.animator().frame = placeholder.frame
-        } completionHandler: { [weak self] in
-            guard let self else { return }
-            MainActor.assumeIsolated {
-                let index = self.stackView.arrangedSubviews.firstIndex(of: placeholder) ?? fromIndex
-                self.stackView.removeArrangedSubview(placeholder)
-                placeholder.removeFromSuperview()
-                tabView.translatesAutoresizingMaskIntoConstraints = false
-                self.stackView.insertArrangedSubview(tabView, at: index)
-                guard index != fromIndex else { return }
-                self.orderedIDs.remove(at: fromIndex)
-                self.orderedIDs.insert(id, at: index)
-                self.setAccessibilityTabs(self.stackView.arrangedSubviews)
-                self.delegate?.tabBarDidMoveTab(id: id, toIndex: index)
-            }
+            tabView.animator().frame = settledFrame
         }
     }
 

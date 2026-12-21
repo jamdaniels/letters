@@ -90,14 +90,6 @@ enum Palette {
         return resolved
     }
 
-    static func resolvedColor(_ color: NSColor, for appearance: NSAppearance) -> NSColor {
-        var resolved = color
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = color.usingColorSpace(.sRGB) ?? color
-        }
-        return resolved
-    }
-
     static func appearance(for pref: ThemePref) -> NSAppearance? {
         switch pref {
         case .auto: return nil
@@ -111,6 +103,52 @@ extension NSImage {
     static func symbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, label: String? = nil) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: label)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
+    }
+
+    /// A symmetric symbol whose visible shape is exactly centered in a square of `side` points. A symbol's own canvas
+    /// is rounded up to whole points and its drawing snaps to pixels, which leaves small shapes visibly off-center in
+    /// a tight button. So it is rendered once at high resolution, measured, and drawn from that.
+    static func centeredSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, side: CGFloat, label: String) -> NSImage? {
+        let symbol = symbol(name, pointSize: pointSize, weight: weight, label: label)
+        guard let symbol, let (bitmap, center) = symbol.renderedWithVisibleCenter() else { return symbol }
+        let rect = NSRect(origin: NSPoint(x: side / 2 - center.x, y: side / 2 - center.y), size: symbol.size)
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.interpolationQuality = .high
+            context.draw(bitmap, in: rect)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = label
+        return image
+    }
+
+    /// The image at 8x and the center of its visible pixels (weighted by opacity), from the bottom left in points.
+    private func renderedWithVisibleCenter() -> (CGImage, NSPoint)? {
+        let scale: CGFloat = 8
+        let (width, height) = (Int((size.width * scale).rounded()), Int((size.height * scale).rounded()))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let data = context.data else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+
+        let pixels = data.assumingMemoryBound(to: UInt8.self)  // RGBA, rows from the top
+        var (x, y, total) = (0.0, 0.0, 0.0)
+        for row in 0..<height {
+            for column in 0..<width {
+                let opacity = Double(pixels[(row * width + column) * 4 + 3])
+                x += opacity * (Double(column) + 0.5)
+                y += opacity * (Double(height - row) - 0.5)
+                total += opacity
+            }
+        }
+        guard total > 0, let bitmap = context.makeImage() else { return nil }
+        return (bitmap, NSPoint(x: x / total / scale, y: y / total / scale))
     }
 }
 

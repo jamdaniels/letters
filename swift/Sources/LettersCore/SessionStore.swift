@@ -62,7 +62,7 @@ public enum SessionStore {
                 return SessionLoadResult(session: session, status: .failed(error), damagedCopyURL: nil)
             }
         }
-        try? data.write(to: backupURL(for: url), options: .atomic)
+        try? writePrivately(data, to: backupURL(for: url))
         return SessionLoadResult(session: session, status: .loaded, damagedCopyURL: nil)
     }
 
@@ -71,7 +71,13 @@ public enum SessionStore {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(session).write(to: url, options: .atomic)
+        try writePrivately(encoder.encode(session), to: url)
+    }
+
+    /// Sessions hold unsaved drafts, so only the user may read them.
+    private static func writePrivately(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     private static func decode(_ data: Data) throws -> SessionData {

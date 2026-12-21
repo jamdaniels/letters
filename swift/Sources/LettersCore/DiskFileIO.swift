@@ -67,9 +67,21 @@ public enum DiskFileIO {
     public static func writeDocument(_ text: String, encoding: TextEncoding, to url: URL) throws -> FileVersion {
         let target = url.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: target.deletingLastPathComponent().path) else { throw DocumentError.folderMissing }
-        try encode(text, as: encoding).write(to: target, options: .atomic)
+        try replaceContents(of: target, with: encode(text, as: encoding))
         guard let version = currentVersion(of: url) else { throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
         return version
+    }
+
+    /// Atomic like `Data.write(options: .atomic)`, but an existing file keeps its creation date, Finder tags and
+    /// other extended attributes.
+    private static func replaceContents(of url: URL, with data: Data) throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: url.path) else { return try data.write(to: url, options: .atomic) }
+        let directory = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        let replacement = directory.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
+        try data.write(to: replacement)
+        _ = try fileManager.replaceItemAt(url, withItemAt: replacement)
     }
 
     /// Version of the file `url` points to (symlinks followed).
@@ -99,7 +111,8 @@ public enum DiskFileIO {
             (text, encoding) = (String(validating: data, as: UTF8.self), .utf8)
         }
         guard let text else { throw DocumentError.unsupportedEncoding }
-        guard !text.utf8.contains(0) else { throw DocumentError.binaryContent }
+        // UTF-8 was already checked above.
+        guard !isUTF16 || !text.utf8.contains(0) else { throw DocumentError.binaryContent }
         return (text, encoding)
     }
 

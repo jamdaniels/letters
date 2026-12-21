@@ -18,6 +18,18 @@ public struct FindResult: Equatable, Sendable {
         return matches[activeIndex]
     }
 
+    /// Indices of the matches overlapping `range`. Matches are in text order, so a binary search finds the first.
+    public func matchIndices(overlapping range: NSRange) -> Range<Int> {
+        var low = 0
+        var high = matches.count
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(matches[middle]) <= range.location { low = middle + 1 } else { high = middle }
+        }
+        let end = matches[low...].firstIndex { $0.location >= NSMaxRange(range) } ?? matches.count
+        return low..<end
+    }
+
     public var counterLabel: String {
         if query.isEmpty { return "" }
         if matches.isEmpty { return "0 matches" }

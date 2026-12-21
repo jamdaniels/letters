@@ -5,8 +5,9 @@ struct SessionSavingDisabledError: LocalizedError {
     var errorDescription: String? { "Letters isn’t saving the session because the previous one couldn’t be restored." }
 }
 
-/// Debounced session persistence. Snapshots are taken on the main actor; encoding and writing run in order on a
-/// serial background queue. Failures are reported once until a save succeeds again.
+/// Debounced session persistence, never postponed longer than `maxDelay`. Snapshots are taken on the main actor;
+/// encoding and writing run in order on a serial background queue. Failures are reported once until a save
+/// succeeds again.
 @MainActor
 final class SessionAutosaver {
     let url: URL
@@ -16,27 +17,36 @@ final class SessionAutosaver {
 
     private let snapshot: () -> SessionData
     private let debounce: Duration
+    private let maxDelay: Duration
     private let queue = DispatchQueue(label: "letters.session-save", qos: .utility)
     private var pending: Task<Void, Never>?
+    /// When the oldest unsaved change must be written.
+    private var deadline: ContinuousClock.Instant?
     private var failureReported = false
 
     init(
         url: URL,
         isEnabled: Bool = true,
         debounce: Duration = .seconds(LettersDefaults.autosaveDebounceSeconds),
+        maxDelay: Duration = .seconds(LettersDefaults.autosaveMaxDelaySeconds),
         snapshot: @escaping () -> SessionData
     ) {
         self.url = url
         self.isEnabled = isEnabled
         self.debounce = debounce
+        self.maxDelay = maxDelay
         self.snapshot = snapshot
     }
 
     func schedule() {
         guard isEnabled else { return }
         pending?.cancel()
-        pending = Task { [weak self, debounce] in
-            try? await Task.sleep(for: debounce)
+        let now = ContinuousClock.now
+        let deadline = deadline ?? now + maxDelay
+        self.deadline = deadline
+        let fireTime = min(now + debounce, deadline)
+        pending = Task { [weak self] in
+            try? await Task.sleep(until: fireTime)
             guard !Task.isCancelled else { return }
             self?.saveNow()
         }
@@ -44,8 +54,7 @@ final class SessionAutosaver {
 
     func saveNow() {
         guard isEnabled else { return }
-        pending?.cancel()
-        pending = nil
+        cancelPending()
         let session = snapshot()
         let url = url
         queue.async { [weak self] in
@@ -65,12 +74,17 @@ final class SessionAutosaver {
     /// Writes the current state synchronously, after any queued saves (e.g. before quitting).
     func flush() throws {
         guard isEnabled else { throw SessionSavingDisabledError() }
-        pending?.cancel()
-        pending = nil
+        cancelPending()
         let session = snapshot()
         let url = url
         try queue.sync { try SessionStore.save(session, to: url) }
         failureReported = false
+    }
+
+    private func cancelPending() {
+        pending?.cancel()
+        pending = nil
+        deadline = nil
     }
 
     private func finished(_ result: Result<Void, any Error>) {

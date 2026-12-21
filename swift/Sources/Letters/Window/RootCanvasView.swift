@@ -31,7 +31,7 @@ final class RootCanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         Palette.bg.setFill()
-        dirtyRect.fill()
+        bounds.intersection(dirtyRect).fill()
         if isDropHighlighted {
             Palette.accent.withAlphaComponent(0.7).setStroke()
             let path = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))

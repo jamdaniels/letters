@@ -80,7 +80,7 @@ build_app() {
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
-  codesign --force --sign - "$APP_DIR"
+  codesign --force --options runtime --sign - "$APP_DIR"
   codesign --verify --strict "$APP_DIR"
 
   echo "==> Built in $(($(date +%s) - start)) s:"

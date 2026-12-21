@@ -96,7 +96,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
 
     public var suggestedSaveFilename: String {
         if let last = fileURL?.lastPathComponent, !last.isEmpty { return last }
-        return title.contains(".") ? title : "\(title).txt"
+        let name = title.replacingOccurrences(of: "/", with: "-")
+        return (name as NSString).pathExtension.isEmpty ? "\(name).txt" : name
     }
 
     public mutating func updateContent(_ newContent: String) {
@@ -150,8 +151,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             dirty = true
             return
         }
-        // Byte-exact comparison; the UTF-16 length check (O(1) for bridged and breadcrumbed strings) keeps typing
-        // cheap in the common case.
-        dirty = content.utf16.count != diskSnapshot.utf16.count || !content.utf8.elementsEqual(diskSnapshot.utf8)
+        // Exact comparison (no Unicode normalization, unlike `==`); the UTF-16 length check (O(1) for bridged and
+        // breadcrumbed strings) keeps typing cheap in the common case.
+        dirty = content.utf16.count != diskSnapshot.utf16.count || !(content as NSString).isEqual(to: diskSnapshot)
     }
 }

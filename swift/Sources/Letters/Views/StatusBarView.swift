@@ -142,9 +142,11 @@ final class StatusBarView: NSView {
 
     /// Compact edit time: "14:02" today, "Yesterday 14:02", "Mon 14:02" within a week, then "Dec 3" ("Dec 3, 2025").
     static func compactEditTime(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        if calendar.isDateInToday(date) { return timeFormatter.string(from: date) }
-        if calendar.isDateInYesterday(date) { return "Yesterday \(timeFormatter.string(from: date))" }
+        if calendar.isDate(date, inSameDayAs: now) { return timeFormatter.string(from: date) }
         let startOfToday = calendar.startOfDay(for: now)
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday \(timeFormatter.string(from: date))"
+        }
         if let weekAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday), date >= weekAgo, date < now {
             return weekdayFormatter.string(from: date)
         }
@@ -155,7 +157,7 @@ final class StatusBarView: NSView {
     /// Without statistics (not counted yet) the word count shows as a dash.
     func update(stats: TextStats?, editedAt: Date?) {
         let words = stats.map { "\($0.words)" } ?? "–"
-        let text = "\(words) words"
+        let text = "\(words) \(stats?.words == 1 ? "word" : "words")"
         if statsLabel.stringValue != text {
             statsLabel.stringValue = text
         }
@@ -168,6 +170,9 @@ final class StatusBarView: NSView {
         if editedLabel.stringValue != text {
             editedLabel.stringValue = text
         }
-        editedLabel.toolTip = editedAt.map { "Edited \(StatusBarView.fullFormatter.string(from: $0))" }
+        let toolTip = editedAt.map { "Edited \(StatusBarView.fullFormatter.string(from: $0))" }
+        if editedLabel.toolTip != toolTip {
+            editedLabel.toolTip = toolTip
+        }
     }
 }

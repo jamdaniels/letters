@@ -36,6 +36,16 @@ struct SessionAutosaverTests {
         #expect(SessionStore.load(from: url).session.tabs.first?.content == "quit")
     }
 
+    @Test func continuousEditsCannotPostponeSavingForever() async throws {
+        let url = try temporaryDirectory().appending(path: "session.json")
+        let autosaver = SessionAutosaver(url: url, debounce: .seconds(60), maxDelay: .milliseconds(50)) { SessionData() }
+        autosaver.schedule()
+        try await Task.sleep(for: .milliseconds(30))
+        autosaver.schedule()
+        await eventually { FileManager.default.fileExists(atPath: url.path) }
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func failuresAreReportedOnceUntilASaveSucceeds() async throws {
         let dir = try temporaryDirectory()
         let blocker = dir.appending(path: "blocker")
