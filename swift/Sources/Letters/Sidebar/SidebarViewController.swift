@@ -101,10 +101,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let root else { return }
         let changed = root.refresh()
         guard !changed.isEmpty else { return }
+        let selected = node(atRow: outlineView.selectedRow)
         for node in changed {
             if node === root { outlineView.reloadData() } else { outlineView.reloadItem(node, reloadChildren: true) }
         }
-        selectActiveFile()
+        let row = selected.map(outlineView.row(forItem:)) ?? -1
+        if row >= 0 { outlineView.selectRowIndexes([row], byExtendingSelection: false) } else { selectActiveFile() }
     }
 
     /// Marks the file of the active tab. Folders stay as they are: a collapsed one isn't opened for it.
@@ -112,8 +114,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard url != activeFile else { return }
         activeFile = url
         selectActiveFile()
+        if outlineView.selectedRow >= 0 { outlineView.scrollRowToVisible(outlineView.selectedRow) }
     }
 
+    /// Doesn't scroll: opening or closing a folder must leave the tree where it is.
     private func selectActiveFile() {
         guard let root, isViewLoaded else { return }
         let row = activeFile.flatMap(root.loadedNode(for:)).map(outlineView.row(forItem:)) ?? -1
@@ -121,7 +125,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             outlineView.deselectAll(nil)
         } else if row != outlineView.selectedRow {
             outlineView.selectRowIndexes([row], byExtendingSelection: false)
-            outlineView.scrollRowToVisible(row)
         }
     }
 
@@ -134,6 +137,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func rowClicked() {
         guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
         open(node, preview: true)
+        // A click selects the folder's row too.
+        if node.isDirectory { selectActiveFile() }
     }
 
     @objc private func rowDoubleClicked() {
@@ -153,7 +158,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             } else {
                 outlineView.animator().expandItem(node)
             }
-            selectActiveFile()
         } else if node.isText {
             delegate?.sidebarDidOpenFile(node.url, preview: preview)
         }
@@ -216,8 +220,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         (item as? FileNode) !== root
     }
 
-    func outlineViewItemDidExpand(_ notification: Notification) { selectActiveFile() }
-    func outlineViewItemDidCollapse(_ notification: Notification) { selectActiveFile() }
+    func outlineViewItemDidExpand(_ notification: Notification) { selectActiveFileIfNoneSelected() }
+    func outlineViewItemDidCollapse(_ notification: Notification) { selectActiveFileIfNoneSelected() }
+
+    /// The active file may have come into view. A selection moved with the keyboard stays where it is.
+    private func selectActiveFileIfNoneSelected() {
+        if outlineView.selectedRow < 0 { selectActiveFile() }
+    }
 }
 
 private extension FileNode {
