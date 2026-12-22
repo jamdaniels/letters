@@ -102,14 +102,14 @@ extension PersistedTab: Codable {
     }
 }
 
-/// How a window was left. The main window has no folder.
+/// How a window was left.
 public struct WindowState: Codable, Equatable, Sendable {
     /// Exact path of the folder shown in the sidebar.
     public var folder: String?
     /// False once the window was closed; a folder's session is then only kept for its drafts.
     public var isOpen: Bool
     public var isSidebarVisible: Bool
-    /// `NSWindow.frameDescriptor` of a folder window.
+    /// `NSWindow.frameDescriptor`; AppKit keeps the main window's.
     public var frame: String?
 
     public init(folder: String? = nil, isOpen: Bool = true, isSidebarVisible: Bool = false, frame: String? = nil) {

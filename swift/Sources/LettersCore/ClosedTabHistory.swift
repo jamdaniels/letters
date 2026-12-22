@@ -40,6 +40,12 @@ public struct ClosedTabHistory: Equatable, Sendable {
         evictOldFileReferences()
     }
 
+    /// Adds the drafts of another window as the oldest entries, unless they are already here.
+    public mutating func addDrafts(from other: ClosedTabHistory) {
+        let known = Set(entries.map(\.tab.id))
+        entries.insert(contentsOf: other.entries.filter { !$0.isFileReference && !known.contains($0.tab.id) }, at: 0)
+    }
+
     public mutating func popLast() -> Entry? {
         entries.popLast()
     }

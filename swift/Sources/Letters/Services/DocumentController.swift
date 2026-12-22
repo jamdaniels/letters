@@ -29,6 +29,13 @@ final class DocumentController {
         delegate?.documentsDidChange(replaced: replaced, removed: removed)
     }
 
+    /// Takes over the notes of a window that closes, including its closed ones.
+    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory) {
+        tabs.append(notes)
+        closedTabs.addDrafts(from: closed)
+        notify()
+    }
+
     // MARK: - Open
 
     /// Lets the user choose files and folders.

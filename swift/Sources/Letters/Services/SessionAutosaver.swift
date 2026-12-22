@@ -84,6 +84,7 @@ final class SessionAutosaver {
     /// Deletes the session and stops saving, once its window is closed for good.
     func discard() {
         cancelPending()
+        guard isEnabled else { return }  // a damaged session without a copy
         isEnabled = false
         queue.sync { SessionStore.remove(at: url) }
     }

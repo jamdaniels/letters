@@ -39,9 +39,24 @@ public enum SessionStore {
         return folderSessionsDirectory(in: directory).appending(path: "\(name).json", directoryHint: .notDirectory)
     }
 
-    /// Sessions of all folders, open or kept for their drafts. Backups and damaged copies have a longer extension.
+    /// A session for another window without a folder.
+    public static func newWindowSessionURL(in directory: URL = defaultDirectory()) -> URL {
+        windowSessionsDirectory(in: directory).appending(path: "\(UUID().uuidString).json", directoryHint: .notDirectory)
+    }
+
+    /// Sessions of all folders, open or kept for their drafts.
     public static func folderSessionURLs(in directory: URL = defaultDirectory()) -> [URL] {
-        let files = try? FileManager.default.contentsOfDirectory(at: folderSessionsDirectory(in: directory), includingPropertiesForKeys: nil)
+        sessionURLs(in: folderSessionsDirectory(in: directory))
+    }
+
+    /// Sessions of the open windows without a folder, besides the main window.
+    public static func windowSessionURLs(in directory: URL = defaultDirectory()) -> [URL] {
+        sessionURLs(in: windowSessionsDirectory(in: directory))
+    }
+
+    /// Backups and damaged copies have a longer extension.
+    private static func sessionURLs(in directory: URL) -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         return (files ?? [])
             .filter { $0.pathExtension == "json" && !$0.deletingPathExtension().lastPathComponent.contains(".") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -49,6 +64,10 @@ public enum SessionStore {
 
     private static func folderSessionsDirectory(in directory: URL) -> URL {
         directory.appending(path: "swift-folders", directoryHint: .isDirectory)
+    }
+
+    private static func windowSessionsDirectory(in directory: URL) -> URL {
+        directory.appending(path: "swift-windows", directoryHint: .isDirectory)
     }
 
     /// Forgets a session and its backup.

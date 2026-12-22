@@ -5,8 +5,8 @@ import LettersCore
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost {
     /// Notes and loose files. Exists as long as the app runs; closing it only hides it.
     private var mainWindowController: MainWindowController?
-    /// One window per open folder.
-    private var folderControllers: [MainWindowController] = []
+    /// One window per open folder, and further windows without one.
+    private var otherControllers: [MainWindowController] = []
     private var pendingOpenURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let controller = MainWindowController(session: session, sessionURL: url)
         controller.host = self
         mainWindowController = controller
-        let restored = restoreFolderWindows()
+        let restored = restoreFolderWindows() + restoreOtherWindows()
         if session.session.window.isOpen || restored.isEmpty { showMainWindow() }
         restored.forEach { $0.showWindow(nil) }
         ([controller] + restored).forEach { $0.didFinishLaunching() }
@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // MARK: - Windows
 
     private var controllers: [MainWindowController] {
-        (mainWindowController.map { [$0] } ?? []) + folderControllers
+        (mainWindowController.map { [$0] } ?? []) + otherControllers
     }
 
     /// The window commands apply to: the frontmost one, or the main window if none is visible.
@@ -50,29 +50,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 return nil
             }
             guard session.session.window.isOpen else { return nil }
-            return makeFolderController(URL(fileURLWithPath: path), session: session, sessionURL: url)
+            return makeController(session: session, sessionURL: url, folder: URL(fileURLWithPath: path))
         }
     }
 
-    private func makeFolderController(_ folder: URL, session: SessionLoadResult, sessionURL: URL) -> MainWindowController {
-        let controller = MainWindowController(session: session, sessionURL: sessionURL, folder: folder, sharedSettings: mainWindowController?.settings)
+    /// Further windows without a folder. Their sessions exist only while they are open.
+    private func restoreOtherWindows() -> [MainWindowController] {
+        SessionStore.windowSessionURLs().map { makeController(session: SessionStore.load(from: $0), sessionURL: $0) }
+    }
+
+    private func makeController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) -> MainWindowController {
+        let controller = MainWindowController(
+            session: session, sessionURL: sessionURL, folder: folder, isMain: false, sharedSettings: mainWindowController?.settings
+        )
         controller.host = self
-        folderControllers.append(controller)
+        otherControllers.append(controller)
         return controller
     }
 
     /// Shows the folder's window, or opens one with the drafts left in it.
     func openFolder(_ url: URL) {
         let folder = url.standardizedFileURL
-        if let open = folderControllers.first(where: { $0.folderURL.map { FileIdentity.isSame($0, folder) } == true }) {
+        if let open = otherControllers.first(where: { $0.folderURL.map { FileIdentity.isSame($0, folder) } == true }) {
             open.showWindow(nil)
             return
         }
         let sessionURL = SessionStore.sessionURL(forFolder: folder)
         var session = SessionStore.load(from: sessionURL)
         session.session.window = WindowState(folder: folder.path, isSidebarVisible: true, frame: session.session.window.frame)
+        openController(session: session, sessionURL: sessionURL, folder: folder)
+    }
+
+    /// Brings back the main window if it was closed, or opens another empty one.
+    @objc func newWindow(_ sender: Any?) {
+        guard mainWindowController?.isOpen == true else {
+            showMainWindow()
+            return
+        }
+        let sessionURL = SessionStore.newWindowSessionURL()
+        openController(session: SessionStore.load(from: sessionURL), sessionURL: sessionURL)
+    }
+
+    /// Opens a window at its last place, or slightly below the frontmost one.
+    private func openController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) {
         let previous = NSApp.mainWindow
-        let controller = makeFolderController(folder, session: session, sessionURL: sessionURL)
+        let controller = makeController(session: session, sessionURL: sessionURL, folder: folder)
         if session.session.window.frame == nil, let window = controller.window, let previous {
             window.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 28, y: previous.frame.maxY - 28))
             window.setFrame(window.constrainFrameRect(window.frame, to: previous.screen), display: false)
@@ -86,10 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for other in controllers where other !== controller { other.adopt(settings) }
     }
 
+    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws {
+        try mainWindowController?.addNotes(notes, closed: closed)
+    }
+
     func windowDidClose(_ controller: MainWindowController) {
         guard controller !== mainWindowController else { return }
         // Still inside the window's close.
-        DispatchQueue.main.async { self.folderControllers.removeAll { $0 === controller } }
+        DispatchQueue.main.async { self.otherControllers.removeAll { $0 === controller } }
     }
 
     /// Files inside an open folder open in its window, others in the main one.
@@ -97,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         var others: [URL] = []
         for url in urls {
             let path = FileIdentity.key(for: url)
-            let owner = folderControllers.first { controller in
+            let owner = otherControllers.first { controller in
                 controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true && !url.hasDirectoryPath
             }
             if let owner {

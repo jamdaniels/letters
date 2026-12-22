@@ -19,13 +19,15 @@ protocol MainWindowHost: AnyObject {
     func openFolder(_ url: URL)
     /// Settings are shared by all windows.
     func settingsDidChange(_ settings: Settings, in controller: MainWindowController)
+    /// Moves the notes of a closing window without a folder to the main window, and saves them there.
+    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws
     func windowDidClose(_ controller: MainWindowController)
     var isQuitting: Bool { get }
 }
 
 /// Coordinates a window: sidebar, tab strip, editors, Find, status bar and settings. Documents and session
 /// persistence are handled by `DocumentController` and `SessionAutosaver`. The main window keeps notes and loose
-/// files; every opened folder has a window of its own.
+/// files; every opened folder has a window of its own, and there can be further windows without a folder.
 final class MainWindowController: NSWindowController,
                                   NSWindowDelegate,
                                   NSToolbarDelegate,
@@ -40,8 +42,10 @@ final class MainWindowController: NSWindowController,
     private static let liveStatsLimit = 200_000
 
     weak var host: MainWindowHost?
-    /// The folder in the sidebar; nil for the main window.
+    /// The folder in the sidebar, if any.
     let folderURL: URL?
+    /// The main window only hides when closed. The others go away for good.
+    private let isMain: Bool
 
     private let loadResult: SessionLoadResult
     private let sessionURL: URL
@@ -80,11 +84,12 @@ final class MainWindowController: NSWindowController,
     private var statsTask: Task<Void, Never>?
 
     /// `sharedSettings`: those of the other windows, which take precedence over the session's.
-    init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, sharedSettings: Settings? = nil) {
+    init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, isMain: Bool = true, sharedSettings: Settings? = nil) {
         let settings = sharedSettings ?? loaded.session.settings
         self.loadResult = loaded
         self.sessionURL = sessionURL
         self.folderURL = folder
+        self.isMain = isMain
         self.settings = settings
         self.windowState = loaded.session.window
         self.windowState.folder = folder?.path
@@ -293,12 +298,14 @@ final class MainWindowController: NSWindowController,
     /// AppKit autosaves the frame; the first launch centers the window.
     private func restoreWindowFrame() {
         guard let window else { return }
-        guard folderURL == nil else {
-            // Folder windows keep their frame in their session.
+        guard isMain else {
+            // The other windows keep their frame in their session.
             if let frame = windowState.frame {
                 window.setFrame(from: frame)
             } else {
-                window.setContentSize(NSSize(width: LettersDefaults.defaultWindowWidth + LettersDefaults.sidebarWidth, height: 720))
+                if folderURL != nil {
+                    window.setContentSize(NSSize(width: LettersDefaults.defaultWindowWidth + LettersDefaults.sidebarWidth, height: 720))
+                }
                 window.center()
             }
             return
@@ -737,12 +744,17 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - Session
 
+    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws {
+        documents.addNotes(notes, closed: closed)
+        try flushSession()
+    }
+
     func flushSession() throws {
         try autosaver.flush()
     }
 
     private func currentSession() -> SessionData {
-        if folderURL != nil, let window { windowState.frame = window.frameDescriptor }
+        if !isMain, let window { windowState.frame = window.frameDescriptor }
         // Of a closed folder only the drafts are kept.
         let tabs = folderURL != nil && !windowState.isOpen ? tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty } : tabManager.tabs
         return SessionData.fromState(
@@ -892,12 +904,14 @@ final class MainWindowController: NSWindowController,
     }
 
     func windowDidMove(_ notification: Notification) {
-        if folderURL != nil { autosaver.schedule() }
+        if !isMain { autosaver.schedule() }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        if folderURL != nil { autosaver.schedule() }
+        if !isMain { autosaver.schedule() }
     }
+
+    var isOpen: Bool { windowState.isOpen }
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
@@ -906,16 +920,23 @@ final class MainWindowController: NSWindowController,
         autosaver.schedule()
     }
 
-    /// A folder's window goes away for good, so its unsaved files are asked about first. The main window only hides.
+    /// Unsaved files are asked about first, except in the main window. Notes are kept: a folder's in its session,
+    /// those of other windows in the main window.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         let unsaved = tabManager.tabs.filter(\.dirty).map(\.id)
-        guard folderURL != nil else { return true }
+        guard !isMain else { return true }
         guard unsaved.isEmpty else {
             Task { if await documents.close(unsaved) { window?.performClose(nil) } }
             return false
         }
         do {
-            if currentSession().hasDrafts { try autosaver.flush() }
+            if currentSession().hasDrafts {
+                if folderURL != nil {
+                    try autosaver.flush()
+                } else {
+                    try host?.keepNotes(tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty }, closed: documents.closedTabs)
+                }
+            }
             return true
         } catch {
             presentSessionSaveFailure(error)
@@ -928,10 +949,12 @@ final class MainWindowController: NSWindowController,
         guard host?.isQuitting != true else { return }
         settingsPopover.close()
         windowState.isOpen = false
-        if folderURL != nil {
-            if currentSession().hasDrafts { try? autosaver.flush() } else { autosaver.discard() }
-        } else {
+        if isMain {
             autosaver.schedule()
+        } else if folderURL != nil, currentSession().hasDrafts {
+            try? autosaver.flush()
+        } else {
+            autosaver.discard()
         }
         host?.windowDidClose(self)
     }

@@ -23,6 +23,7 @@ enum MainMenu {
         app.add("Quit Letters", #selector(NSApplication.terminate(_:)), "q")
 
         let file = main.addSubmenu("File")
+        file.add("New Window", #selector(AppDelegate.newWindow(_:)), "n", target: appDelegate)
         file.add("New Tab", #selector(AppDelegate.newTab(_:)), "t", target: appDelegate)
         file.add("Open…", #selector(AppDelegate.openDocument(_:)), "o", target: appDelegate)
         file.add("Reopen Closed Tab", #selector(MainWindowController.reopenClosedTab(_:)), "t", [.command, .shift])

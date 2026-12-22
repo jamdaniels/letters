@@ -53,6 +53,11 @@ public final class TabManager {
         activeIndex = target
     }
 
+    /// Appends tabs of another window, unless they are already here. The active tab stays.
+    public func append(_ tabs: [TabRecord]) {
+        self.tabs += tabs.filter { index(of: $0.id) == nil }
+    }
+
     /// Moves the tab with `id` to `index` (clamped). The same tab stays active.
     @discardableResult
     public func moveTab(id: UUID, to index: Int) -> Bool {

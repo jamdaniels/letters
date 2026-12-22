@@ -695,6 +695,35 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
+@Test func windowsWithoutAFolderHaveTheirOwnSessions() throws {
+    try withTempDir { dir in
+        let urls = [SessionStore.newWindowSessionURL(in: dir), SessionStore.newWindowSessionURL(in: dir)]
+        for url in urls {
+            try SessionStore.save(SessionData(tabs: [PersistedTab(content: "note")]), to: url)
+            _ = SessionStore.load(from: url)
+        }
+        #expect(Set(SessionStore.windowSessionURLs(in: dir).map(\.lastPathComponent)) == Set(urls.map(\.lastPathComponent)), "backups are not sessions")
+        #expect(SessionStore.folderSessionURLs(in: dir).isEmpty)
+    }
+}
+
+/// Closing a window moves its notes. A second try, after saving them failed, must not add them again.
+@Test func notesMoveToAnotherWindowOnce() {
+    let manager = TabManager(tabs: [TabRecord(content: "a"), TabRecord(content: "b")], activeIndex: 1)
+    let note = TabRecord(content: "note")
+    var history = ClosedTabHistory(), other = ClosedTabHistory()
+    history.push(TabRecord(content: "own"), index: 0)
+    other.push(TabRecord(content: "closed note"), index: 0)
+    other.push(PersistedTab(content: "saved", filePath: "/tmp/a").toTabRecord(), index: 0)
+    for _ in 0..<2 {
+        manager.append([note])
+        history.addDrafts(from: other)
+    }
+    #expect(manager.tabs.map(\.content) == ["a", "b", "note"])
+    #expect(manager.activeIndex == 1)
+    #expect(history.entries.map(\.tab.content) == ["closed note", "own"])
+}
+
 @Test func draftsAreFoundInSessions() {
     var history = ClosedTabHistory()
     #expect(!SessionData(tabs: [PersistedTab(content: "saved", filePath: "/tmp/a"), PersistedTab()]).hasDrafts)
