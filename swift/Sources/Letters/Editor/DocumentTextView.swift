@@ -76,10 +76,13 @@ final class DocumentLayoutManager: NSLayoutManager {
 /// highlights, and dropping files to open them.
 class DocumentTextView: NSTextView {
     private static let minSideInset: CGFloat = 26
+    /// Up to this size (UTF-16 units) the whole text is laid out when shown, which takes about 0.1 s at most.
+    private static let fullLayoutLimit = 300_000
 
     var onFileURLsDropped: (([URL]) -> Void)?
     /// Whether the drag over the view carries files to open; read once per drag.
     private var isDraggingFiles = false
+    private var layoutTask: Task<Void, Never>?
 
     /// Widest text column in points; nil fills the view.
     var maxColumnWidth: CGFloat? {
@@ -124,6 +127,7 @@ class DocumentTextView: NSTextView {
         let column = min(maxColumnWidth ?? .greatestFiniteMagnitude, max(0, width - Self.minSideInset * 2)).rounded(.down)
         if textContainer.size.width != column {
             textContainer.size.width = column
+            scheduleFullLayout()
         }
         invalidateTextContainerOrigin()
         needsDisplay = true
@@ -137,6 +141,26 @@ class DocumentTextView: NSTextView {
     override var textContainerOrigin: NSPoint {
         guard let textContainer else { return super.textContainerOrigin }
         return NSPoint(x: max(0, (bounds.width - textContainer.size.width) / 2).rounded(.down), y: textContainerInset.height)
+    }
+
+    // MARK: - Full layout
+
+    /// Lays out the whole text on screen, so it can be scrolled to the end right away. AppKit would only lay out the
+    /// visible part and guess the height of the rest until it gets there; larger texts are left to that.
+    func layOutFullText() {
+        guard enclosingScrollView != nil, let layoutManager, let textContainer, let length = textStorage?.length, length <= Self.fullLayoutLimit else { return }
+        layoutManager.ensureLayout(for: textContainer)
+    }
+
+    /// Waits until the width settles, to keep resizing the window or sidebar smooth.
+    private func scheduleFullLayout() {
+        layoutTask?.cancel()
+        guard enclosingScrollView != nil else { return }
+        layoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.layOutFullText()
+        }
     }
 
     // MARK: - Scroll position

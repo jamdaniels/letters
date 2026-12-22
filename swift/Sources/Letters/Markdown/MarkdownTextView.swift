@@ -97,6 +97,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         hideCopyButton()
         textStorage?.setAttributedString(rendered.text)
         findCodeBlocks()
+        layOutFullText()
         if let line { scroll(toLine: line) }
         onRendered?()
     }

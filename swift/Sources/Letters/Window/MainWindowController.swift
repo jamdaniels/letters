@@ -382,6 +382,7 @@ final class MainWindowController: NSWindowController,
             statusBarView.resetCopied()
             focus = true
         }
+        pane.textView.layOutFullText()
         if focus {
             window?.makeFirstResponder(pane.textView)
         }
