@@ -181,6 +181,32 @@ class DocumentTextView: NSTextView {
         needsDisplay = true
     }
 
+    // MARK: - Cursor
+
+    // NSTextView sets its cursor anywhere in its frame, also below the scroll bar that lies over it.
+
+    override func mouseEntered(with event: NSEvent) {
+        if !showsScrollerCursor(event) { super.mouseEntered(with: event) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if !showsScrollerCursor(event) { super.mouseMoved(with: event) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !showsScrollerCursor(event) { super.cursorUpdate(with: event) }
+    }
+
+    private func showsScrollerCursor(_ event: NSEvent) -> Bool {
+        guard let scrollView = enclosingScrollView, let scroller = scrollView.verticalScroller else { return false }
+        let point = scroller.convert(event.locationInWindow, from: nil)
+        // While faded out, the scroller lets the mouse through. Its middle tells, as its edges always do.
+        let middle = scroller.convert(NSPoint(x: scroller.bounds.midX, y: point.y), to: scrollView.superview)
+        guard scroller.bounds.contains(point), scrollView.hitTest(middle) === scroller else { return false }
+        NSCursor.arrow.set()
+        return true
+    }
+
     // MARK: - Drag & Drop File Opening
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

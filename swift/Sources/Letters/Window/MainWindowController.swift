@@ -260,8 +260,8 @@ final class MainWindowController: NSWindowController,
         let view = splitViewController.view
         view.translatesAutoresizingMaskIntoConstraints = false
         rootView.addSubview(view)
-        rootView.addSubview(statusBarView)
         rootView.addSubview(splitViewController.dividerView)
+        rootView.addSubview(statusBarView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
             let width = splitViewController.sidebarWidth

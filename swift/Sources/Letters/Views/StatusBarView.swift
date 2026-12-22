@@ -51,10 +51,11 @@ final class StatusBarView: NSView {
         return button
     }()
 
-    /// Room for the statistics beside an open sidebar's edge; nil without one.
+    /// Room for the statistics beside an open sidebar's edge; nil without one. They keep their size while the sidebar
+    /// slides past them.
     var sidebarWidth: CGFloat? {
         didSet {
-            sidebarConstraint.constant = (sidebarWidth ?? 0) - 10
+            sidebarConstraint.constant = max(sidebarWidth ?? 0, LettersDefaults.minSidebarWidth) - 10
             sidebarConstraint.isActive = sidebarWidth != nil
         }
     }
@@ -89,6 +90,14 @@ final class StatusBarView: NSView {
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
 
+        // Hides the sidebar's line while it slides past the text.
+        let backing = NSBox()
+        backing.translatesAutoresizingMaskIntoConstraints = false
+        backing.boxType = .custom
+        backing.borderWidth = 0
+        backing.fillColor = Palette.bg
+        addSubview(backing)
+
         statsLabel.translatesAutoresizingMaskIntoConstraints = false
         statsLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         statsLabel.textColor = Palette.textMuted
@@ -114,6 +123,11 @@ final class StatusBarView: NSView {
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: StatusBarView.barHeight),
+
+            backing.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backing.trailingAnchor.constraint(equalTo: editedLabel.trailingAnchor, constant: 8),
+            backing.topAnchor.constraint(equalTo: topAnchor),
+            backing.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             statsLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             statsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),

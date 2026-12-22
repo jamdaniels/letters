@@ -2,7 +2,7 @@ import Cocoa
 
 /// The sidebar and the text beside it. The divider itself is invisible: `dividerView` draws and drags it.
 final class SidebarSplitViewController: NSSplitViewController {
-    /// To be placed above everything else in the window, over its full height.
+    /// To be placed above the split view, over the window's full height.
     let dividerView = SidebarDividerView()
 
     /// Called whenever `sidebarWidth` changes, also while the sidebar slides in or out.
