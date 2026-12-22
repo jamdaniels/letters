@@ -1,0 +1,474 @@
+import Cocoa
+import LettersCore
+
+extension NSAttributedString.Key {
+    /// Line in the Markdown source a block starts at.
+    static let sourceLine = NSAttributedString.Key("letters.sourceLine")
+}
+
+/// Turns parsed Markdown into styled text. Type sizes, weight and space carry the structure; measures are in ems of
+/// the reading font.
+@MainActor
+struct MarkdownRenderer {
+    let font: NSFont
+    /// Folder relative image paths start from.
+    let folder: URL?
+    /// Width of the text, which table columns share.
+    let width: CGFloat
+
+    private var em: CGFloat { font.pointSize }
+    private var listIndent: CGFloat { (em * 1.6).rounded() }
+    private var lineSpacing: CGFloat { (em * 0.42).rounded() }
+
+    /// The text, and where the headings are by their GitHub-style anchor.
+    func render(_ blocks: [MarkdownBlock]) -> (text: NSAttributedString, anchors: [String: Int]) {
+        let result = NSMutableAttributedString()
+        var anchors: [String: Int] = [:]
+        var quotes: [Int: NSTextBlock] = [:]
+        var markedItems: Set<Int> = []
+
+        for (index, block) in blocks.enumerated() {
+            let next = index + 1 < blocks.count ? blocks[index + 1] : nil
+            // The space after a block belongs to the outermost quote that ends with it.
+            let gap = gap(after: block, before: next)
+            let endingQuote = quoteIDs(block).first { id in next.map { !quoteIDs($0).contains(id) } ?? true }
+            let spacing = endingQuote == nil ? gap : 0
+
+            var textBlocks: [NSTextBlock] = []
+            var indent: CGFloat = 0
+            var marker: MarkdownBlock.Marker?
+            for container in block.containers {
+                switch container {
+                case .quote(let id):
+                    let quote = quotes[id] ?? QuoteBlock(indent: indent, padding: em)
+                    quotes[id] = quote
+                    if id == endingQuote { quote.setWidth(gap, type: .absoluteValueType, for: .margin, edge: .maxY) }
+                    textBlocks.append(quote)
+                    indent = 0
+                case .item(let id, _, let itemMarker):
+                    indent += listIndent
+                    marker = markedItems.insert(id).inserted ? itemMarker : nil
+                }
+            }
+
+            let start = result.length
+            let style = NSMutableParagraphStyle()
+            style.lineSpacing = lineSpacing
+            style.paragraphSpacing = spacing
+            style.textBlocks = textBlocks
+            style.headIndent = indent
+            style.firstLineHeadIndent = indent
+            style.defaultTabInterval = listIndent
+            style.lineBreakStrategy = .standard
+            style.alignment = Self.textAlignment(block.alignment)
+
+            switch block.kind {
+            case .paragraph:
+                if let marker {
+                    style.firstLineHeadIndent = indent - listIndent
+                    style.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+                    result.append(markerText(marker))
+                }
+                let isDone = marker == .task(done: true)
+                result.append(inline(block.spans, font: font, color: isDone || !textBlocks.isEmpty ? Palette.textSecondary : Palette.text))
+            case .heading(let level):
+                let headingFont = headingFont(level)
+                style.lineSpacing = (headingFont.pointSize * 0.15).rounded()
+                result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
+                addAnchor(for: block, at: start, to: &anchors)
+            case .code(let language):
+                style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
+                setPlain(style)
+                result.append(code(block.spans.first?.text ?? "", language: language))
+            case .metadata:
+                setPlain(style)
+                style.paragraphSpacing = 0
+                let metadata = MetadataBlock()
+                metadata.setWidth(spacing, type: .absoluteValueType, for: .margin, edge: .maxY)
+                style.textBlocks = [metadata]
+                result.append(NSAttributedString(string: block.spans.first?.text ?? "", attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.textMuted]))
+            case .rule:
+                style.textBlocks = textBlocks + [RuleBlock(indent: indent, spacing: spacing)]
+                setPlain(style)
+                result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
+            case .table(let table):
+                append(table, to: result, in: textBlocks, indent: indent, spacing: spacing)
+                result.addAttribute(.sourceLine, value: block.line, range: NSRange(location: start, length: result.length - start))
+                continue
+            }
+            if next != nil { result.append(NSAttributedString(string: "\n", attributes: [.font: font])) }
+            let range = NSRange(location: start, length: result.length - start)
+            result.addAttributes([.paragraphStyle: style, .sourceLine: block.line], range: range)
+        }
+        return (result, anchors)
+    }
+
+    /// Text inside its own block: the block sets the space and indent around it.
+    private func setPlain(_ style: NSMutableParagraphStyle) {
+        style.paragraphSpacing = 0
+        style.headIndent = 0
+        style.firstLineHeadIndent = 0
+        style.lineSpacing = (em * 0.3).rounded()
+    }
+
+    // MARK: - Space
+
+    private func gap(after block: MarkdownBlock, before next: MarkdownBlock?) -> CGFloat {
+        guard let next else { return 0 }
+        if case .heading(let level) = next.kind { return (em * (level <= 2 ? 2.2 : 1.7)).rounded() }
+        if case .heading(let level) = block.kind { return (em * (level == 1 ? 0.9 : 0.6)).rounded() }
+        // The title of an alert belongs to the text below it.
+        if case .quote? = block.containers.last, block.containers == next.containers, block.spans.map(\.style) == [.bold] {
+            return (em * 0.35).rounded()
+        }
+        if let list = outerListID(block), list == outerListID(next) {
+            return (em * (block.kind == .paragraph && next.kind == .paragraph ? 0.35 : 0.7)).rounded()
+        }
+        return (em * 1.0).rounded()
+    }
+
+    private static func textAlignment(_ alignment: MarkdownBlock.Alignment) -> NSTextAlignment {
+        switch alignment {
+        case .left: .natural
+        case .center: .center
+        case .right: .right
+        }
+    }
+
+    private func outerListID(_ block: MarkdownBlock) -> Int? {
+        for case .item(_, let listID, _) in block.containers { return listID }
+        return nil
+    }
+
+    private func quoteIDs(_ block: MarkdownBlock) -> [Int] {
+        block.containers.compactMap { if case .quote(let id) = $0 { id } else { nil } }
+    }
+
+    // MARK: - Fonts
+
+    /// The reading font if it is monospaced, otherwise the system's, slightly smaller to match the text around it.
+    static func codeFont(for font: NSFont, scale: CGFloat = 0.9) -> NSFont {
+        let size = (font.pointSize * scale * 2).rounded() / 2
+        return font.isFixedPitch ? font.withSize(size) : .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    private func headingFont(_ level: Int) -> NSFont {
+        let scale: CGFloat = switch level {
+        case 1: 1.75
+        case 2: 1.35
+        case 3: 1.13
+        default: 1
+        }
+        return font.withSize((em * scale).rounded()).adding(.bold)
+    }
+
+    // MARK: - Inline text
+
+    private func inline(_ spans: [MarkdownSpan], font: NSFont, color: NSColor) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        for span in spans {
+            if let url = span.image {
+                if let image = localImage(span) {
+                    let text = NSMutableAttributedString(attachment: image)
+                    text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+                    if let link = span.link { text.addAttribute(.link, value: link, range: NSRange(location: 0, length: text.length)) }
+                    result.append(text)
+                    continue
+                }
+                // Remote images aren't loaded; their description links to them.
+                result.append(NSAttributedString(string: span.text.isEmpty ? url.lastPathComponent : span.text, attributes: [
+                    .font: font, .foregroundColor: Palette.textSecondary, .link: span.link ?? url,
+                ]))
+                continue
+            }
+            var spanFont = font
+            if span.style.contains(.bold) { spanFont = spanFont.adding(.bold) }
+            if span.style.contains(.italic) { spanFont = spanFont.adding(.italic) }
+            var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if span.style.contains(.code) {
+                spanFont = Self.codeFont(for: spanFont)
+                attributes[.inlineCode] = true
+            }
+            if !span.style.isDisjoint(with: [.superscript, .subscript]) {
+                spanFont = spanFont.withSize((font.pointSize * 0.75).rounded())
+                attributes[.baselineOffset] = font.pointSize * (span.style.contains(.superscript) ? 0.35 : -0.15)
+            }
+            attributes[.font] = spanFont
+            if span.style.contains(.strikethrough) {
+                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attributes[.foregroundColor] = Palette.textSecondary
+            }
+            attributes[.link] = span.link
+            let start = result.length
+            result.append(NSAttributedString(string: span.text, attributes: attributes))
+            if span.style.contains(.code), !span.text.isEmpty {
+                // Room for the background, so it doesn't touch the text around it.
+                for end in [start, result.length] where end > 0 {
+                    let last = (result.string as NSString).rangeOfComposedCharacterSequence(at: end - 1)
+                    result.addAttribute(.kern, value: DocumentLayoutManager.inlineCodeSpace, range: last)
+                }
+            }
+        }
+        return result
+    }
+
+    private func localImage(_ span: MarkdownSpan) -> NSTextAttachment? {
+        guard let url = span.image, url.scheme == nil || url.isFileURL,
+              let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0 else { return nil }
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = ImageCell(image: image, width: span.imageWidth, height: span.imageHeight)
+        return attachment
+    }
+
+    private func markerText(_ marker: MarkdownBlock.Marker) -> NSAttributedString {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.textMuted]
+        switch marker {
+        case .bullet:
+            return NSAttributedString(string: "•\t", attributes: attributes)
+        case .number(let number):
+            return NSAttributedString(string: "\(number).\t", attributes: attributes)
+        case .task(let done):
+            let attachment = NSTextAttachment()
+            let symbol = NSImage.symbol(done ? "checkmark.square.fill" : "square", pointSize: em * 0.95, label: done ? "Done" : "To do")
+            attachment.image = symbol?.withSymbolConfiguration(.init(paletteColors: done ? [Palette.bg, Palette.textMuted] : [Palette.textMuted]).applying(symbol!.symbolConfiguration))
+            attachment.bounds = NSRect(origin: NSPoint(x: 0, y: (font.descender * 0.75).rounded()), size: attachment.image?.size ?? .zero)
+            let result = NSMutableAttributedString(attachment: attachment)
+            result.append(NSAttributedString(string: "\t"))
+            result.addAttributes(attributes, range: NSRange(location: 0, length: result.length))
+            return result
+        }
+    }
+
+    private func addAnchor(for block: MarkdownBlock, at location: Int, to anchors: inout [String: Int]) {
+        let base = MarkdownLink.anchor(for: block.spans.map(\.text).joined())
+        var anchor = base
+        var count = 0
+        while anchors[anchor] != nil {
+            count += 1
+            anchor = "\(base)-\(count)"
+        }
+        anchors[anchor] = location
+    }
+
+    // MARK: - Code
+
+    private func code(_ code: String, language: String?) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: code, attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text])
+        if let language = language.flatMap(CodeHighlighter.language), result.length <= CodeHighlighter.maxLength {
+            for item in CodeHighlighter.colors(for: code, language: language) where NSMaxRange(item.range) <= result.length {
+                result.addAttribute(.foregroundColor, value: item.role.color, range: item.range)
+            }
+        }
+        return result
+    }
+
+    // MARK: - Tables
+
+    /// Only a hairline under each row; the first column starts at the text's edge.
+    private func append(_ table: MarkdownTable, to result: NSMutableAttributedString, in outer: [NSTextBlock], indent: CGFloat, spacing: CGFloat) {
+        let textTable = NSTextTable()
+        textTable.numberOfColumns = table.alignments.count
+        textTable.layoutAlgorithm = .automaticLayoutAlgorithm
+        textTable.hidesEmptyCells = false
+
+        // A table without header has an empty first row.
+        let rows = table.rows.enumerated().filter { $0.offset > 0 || $0.element.contains { !$0.isEmpty } }
+        let texts = rows.map { row, cells in
+            cells.map { inline($0, font: row == 0 ? font.adding(.bold) : font, color: Palette.text) }
+        }
+        let gap = (em * 1.6).rounded()
+        let widths = columnWidths(texts, gap: gap, available: width - indent)
+
+        for (row, cells) in texts.enumerated() {
+            for (column, content) in cells.enumerated() {
+                let cell = NSTextTableBlock(table: textTable, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+                cell.verticalAlignment = .topAlignment
+                cell.setValue(widths[column], type: .percentageValueType, for: .width)
+                cell.setWidth((em * 0.5).rounded(), type: .absoluteValueType, for: .padding, edge: .minY)
+                cell.setWidth((em * 0.5).rounded(), type: .absoluteValueType, for: .padding, edge: .maxY)
+                if column < table.alignments.count - 1 {
+                    cell.setWidth(gap, type: .absoluteValueType, for: .padding, edge: .maxX)
+                }
+                // AppKit ignores margins of the table itself.
+                if column == 0 { cell.setWidth(indent, type: .absoluteValueType, for: .margin, edge: .minX) }
+                if row == texts.count - 1 {
+                    cell.setWidth(spacing, type: .absoluteValueType, for: .margin, edge: .maxY)
+                } else {
+                    cell.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                    cell.setBorderColor(Palette.hairline, for: .maxY)
+                }
+                let style = NSMutableParagraphStyle()
+                style.textBlocks = outer + [cell]
+                style.lineSpacing = (em * 0.25).rounded()
+                style.alignment = Self.textAlignment(table.alignments[column])
+                let text = NSMutableAttributedString(attributedString: content)
+                text.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+                result.append(text)
+            }
+        }
+    }
+
+    /// Columns as wide as their text if there is room. Otherwise every column gets its longest word, and those with
+    /// more text share the rest. In percent, so tables follow the width of the window.
+    private func columnWidths(_ rows: [[NSAttributedString]], gap: CGFloat, available: CGFloat) -> [CGFloat] {
+        let count = rows.first?.count ?? 0
+        var (longestWords, texts) = (Array(repeating: em, count: count), Array(repeating: em, count: count))
+        for row in rows {
+            for (column, text) in row.enumerated() {
+                texts[column] = max(texts[column], text.size().width.rounded(.up) + 2)
+                guard texts[column] > longestWords[column] else { continue }
+                text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
+                    let word = text.attributedSubstring(from: NSRange(range, in: text.string))
+                    longestWords[column] = max(longestWords[column], word.size().width.rounded(.up) + 8)
+                }
+            }
+        }
+        for column in 0..<max(0, count - 1) {
+            texts[column] += gap
+            longestWords[column] += gap
+        }
+        let (least, most) = (longestWords.reduce(0, +), texts.reduce(0, +))
+        let widths = if most <= available {
+            texts
+        } else if least >= available {
+            capped(longestWords, total: available)
+        } else {
+            zip(longestWords, texts).map { $0 + ($1 - $0) * (available - least) / (most - least) }
+        }
+        return widths.map { $0 / available * 100 }
+    }
+
+    /// Narrows only the widest columns, so the others keep their words whole.
+    private func capped(_ widths: [CGFloat], total: CGFloat) -> [CGFloat] {
+        var (rest, cap) = (total, total)
+        for (index, width) in widths.sorted().enumerated() {
+            cap = rest / CGFloat(widths.count - index)
+            if width >= cap { break }
+            rest -= width
+        }
+        return widths.map { min($0, cap) }
+    }
+}
+
+extension NSFont {
+    func adding(_ trait: NSFontDescriptor.SymbolicTraits) -> NSFont {
+        NSFont(descriptor: fontDescriptor.withSymbolicTraits(fontDescriptor.symbolicTraits.union(trait)), size: pointSize) ?? self
+    }
+
+    /// Average width of a character in running text.
+    var averageCharacterWidth: CGFloat {
+        let sample = "The quick brown fox jumps over the lazy dog, and then it reads a few more lines of an ordinary text. "
+        return (sample as NSString).size(withAttributes: [.font: self]).width / CGFloat(sample.count)
+    }
+}
+
+// MARK: - Text blocks
+
+/// A block that draws its own background, inside its margins.
+private class DrawnBlock: NSTextBlock {
+    override init() {
+        super.init()
+        // AppKit ignores a block without a width when its text has line spacing.
+        setValue(100, type: .percentageValueType, for: .width)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func drawContent(in rect: NSRect) {}
+
+    override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView?, characterRange charRange: NSRange, layoutManager: NSLayoutManager) {
+        var rect = frameRect
+        rect.origin.x += width(for: .margin, edge: .minX)
+        rect.size.width -= width(for: .margin, edge: .minX)
+        rect.size.height -= width(for: .margin, edge: .maxY)
+        drawContent(in: rect)
+    }
+
+    fileprivate func set(_ value: CGFloat, _ layer: NSTextBlock.Layer, _ edge: NSRectEdge) {
+        setWidth(value, type: .absoluteValueType, for: layer, edge: edge)
+    }
+}
+
+private final class CodeBlock: DrawnBlock {
+    convenience init(indent: CGFloat, padding: CGFloat, spacing: CGFloat) {
+        self.init()
+        set(indent, .margin, .minX)
+        set(spacing, .margin, .maxY)
+        for edge in [NSRectEdge.minX, .maxX] { set(padding, .padding, edge) }
+        set((padding * 0.8).rounded(), .padding, .minY)
+        set((padding * 0.5).rounded(), .padding, .maxY)  // the last line's spacing adds to it
+    }
+
+    override func drawContent(in rect: NSRect) {
+        Palette.codeFill.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+    }
+}
+
+private final class QuoteBlock: DrawnBlock {
+    convenience init(indent: CGFloat, padding: CGFloat) {
+        self.init()
+        set(indent, .margin, .minX)
+        set(padding, .padding, .minX)
+    }
+
+    override func drawContent(in rect: NSRect) {
+        Palette.hairline.setFill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 2, height: rect.height), xRadius: 1, yRadius: 1).fill()
+    }
+}
+
+private final class MetadataBlock: DrawnBlock {}
+
+private final class RuleBlock: DrawnBlock {
+    convenience init(indent: CGFloat, spacing: CGFloat) {
+        self.init()
+        set(indent, .margin, .minX)
+        set(spacing, .margin, .maxY)
+    }
+
+    override func drawContent(in rect: NSRect) {
+        Palette.hairline.setFill()
+        NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: 1).fill()
+    }
+}
+
+/// An image no wider than the text.
+private final class ImageCell: NSTextAttachmentCell {
+    private nonisolated let naturalSize: NSSize
+    /// Share of the text's width, if the size is given that way.
+    private nonisolated let fraction: CGFloat?
+
+    init(image: NSImage, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
+        var size = image.size
+        var fraction: CGFloat?
+        switch (width, height) {
+        case (.points(let width), .points(let height)): size = NSSize(width: width, height: height)
+        case (.points(let width), _): size = NSSize(width: width, height: size.height * width / size.width)
+        case (.fraction(let share), _): fraction = min(1, share)
+        case (nil, .points(let height)): size = NSSize(width: size.width * height / size.height, height: height)
+        default: break
+        }
+        naturalSize = size
+        self.fraction = fraction
+        super.init(imageCell: image)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect, glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        let available = max(1, lineFrag.width - position.x)
+        let scale = min(fraction.map { $0 * lineFrag.width / naturalSize.width } ?? 1, available / naturalSize.width)
+        return NSRect(x: 0, y: 0, width: (naturalSize.width * scale).rounded(), height: (naturalSize.height * scale).rounded())
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: cellFrame, xRadius: min(6, cellFrame.height / 8), yRadius: min(6, cellFrame.height / 8)).addClip()
+        image?.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}

@@ -1,0 +1,217 @@
+import Cocoa
+import LettersCore
+
+extension NSAttributedString.Key {
+    /// Marks inline code, which gets a rounded background.
+    static let inlineCode = NSAttributedString.Key("letters.inlineCode")
+}
+
+/// Paints Find matches and inline code behind the text and fits the caret to it: `lineHeightMultiple` adds its extra space above
+/// the glyphs, and the caret spans a line's used rect, so used rects are trimmed to the text height.
+final class DocumentLayoutManager: NSLayoutManager {
+    /// Extra space before and after inline code.
+    static let inlineCodeSpace: CGFloat = 3.5
+
+    var textLineHeight: CGFloat = 0
+    var findResult: FindResult = .empty
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        drawInlineCode(forGlyphRange: glyphsToShow, at: origin)
+        guard !findResult.matches.isEmpty, let length = textStorage?.length, let container = textContainers.first else { return }
+        let visible = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        for index in findResult.matchIndices(overlapping: visible) {
+            let match = findResult.matches[index]
+            guard NSMaxRange(match) <= length else { break }
+            (index == findResult.activeIndex ? Palette.findActive : Palette.findMatch).setFill()
+            enumerateEnclosingRects(
+                forGlyphRange: glyphRange(forCharacterRange: match, actualCharacterRange: nil),
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
+                rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
+            }
+        }
+    }
+
+    private func drawInlineCode(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let textStorage, let container = textContainers.first else { return }
+        let visible = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        textStorage.enumerateAttribute(.inlineCode, in: visible) { value, range, _ in
+            guard value != nil, let font = textStorage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
+            Palette.codeFill.setFill()
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, lineGlyphs, _ in
+                let part = NSIntersectionRange(glyphs, lineGlyphs)
+                guard part.length > 0 else { return }
+                let bounds = self.boundingRect(forGlyphRange: part, in: container)
+                let baseline = line.minY + self.location(forGlyphAt: part.location).y
+                // The last glyph includes the space after the code.
+                let maxX = NSMaxRange(part) == NSMaxRange(glyphs) ? bounds.maxX - Self.inlineCodeSpace : bounds.maxX
+                let rect = NSRect(x: bounds.minX - 3, y: baseline - font.ascender - 1, width: maxX - bounds.minX + 6, height: font.ascender - font.descender + 2)
+                NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: 4, yRadius: 4).fill()
+            }
+        }
+    }
+
+    override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
+        super.setLineFragmentRect(fragmentRect, forGlyphRange: glyphRange, usedRect: trimmed(usedRect))
+    }
+
+    override func setExtraLineFragmentRect(_ fragmentRect: NSRect, usedRect: NSRect, textContainer container: NSTextContainer) {
+        super.setExtraLineFragmentRect(fragmentRect, usedRect: trimmed(usedRect), textContainer: container)
+    }
+
+    private func trimmed(_ rect: NSRect) -> NSRect {
+        let extra = rect.height - textLineHeight
+        guard textLineHeight > 0, extra > 0 else { return rect }
+        var rect = rect
+        rect.origin.y += extra
+        rect.size.height = textLineHeight
+        return rect
+    }
+}
+
+/// What the editor and the Markdown reader share: a text column of limited width, centered in the view, Find
+/// highlights, and dropping files to open them.
+class DocumentTextView: NSTextView {
+    private static let minSideInset: CGFloat = 26
+
+    var onFileURLsDropped: (([URL]) -> Void)?
+    /// Whether the drag over the view carries files to open; read once per drag.
+    private var isDraggingFiles = false
+
+    /// Widest text column in points; nil fills the view.
+    var maxColumnWidth: CGFloat? {
+        didSet { if maxColumnWidth != oldValue { layoutColumn(forWidth: frame.width) } }
+    }
+
+    var documentLayoutManager: DocumentLayoutManager? { layoutManager as? DocumentLayoutManager }
+
+    /// TextKit 1 stack with non-contiguous layout: fast for plain text and large files.
+    init() {
+        let storage = NSTextStorage()
+        let layoutManager = DocumentLayoutManager()
+        layoutManager.allowsNonContiguousLayout = true
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.lineFragmentPadding = 0
+        layoutManager.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+
+        importsGraphics = false
+        usesFindBar = false
+        usesFindPanel = false
+        drawsBackground = false
+        isHorizontallyResizable = false
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textContainerInset = NSSize(width: Self.minSideInset, height: 10)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: - Text column
+
+    /// The container is sized here rather than tracking the view, so text at its maximum width isn't laid out again
+    /// while the window or sidebar changes size.
+    private func layoutColumn(forWidth width: CGFloat) {
+        guard let textContainer else { return }
+        let column = min(maxColumnWidth ?? .greatestFiniteMagnitude, max(0, width - Self.minSideInset * 2)).rounded(.down)
+        if textContainer.size.width != column {
+            textContainer.size.width = column
+        }
+        invalidateTextContainerOrigin()
+        needsDisplay = true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width { layoutColumn(forWidth: newSize.width) }
+        super.setFrameSize(newSize)
+    }
+
+    override var textContainerOrigin: NSPoint {
+        guard let textContainer else { return super.textContainerOrigin }
+        return NSPoint(x: max(0, (bounds.width - textContainer.size.width) / 2).rounded(.down), y: textContainerInset.height)
+    }
+
+    // MARK: - Scroll position
+
+    /// The first visible character.
+    var firstVisibleCharacter: Int {
+        guard let layoutManager, let textContainer, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return 0 }
+        let top = scrollView.contentView.bounds.minY - textContainerOrigin.y
+        guard top > 0 else { return 0 }
+        return layoutManager.characterIndex(for: NSPoint(x: 0, y: top + 1), in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+    }
+
+    /// Scrolls the line of a character to the top.
+    func scrollToTop(character: Int) {
+        guard let layoutManager, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return }
+        let glyph = layoutManager.glyphIndexForCharacter(at: min(character, length - 1))
+        let line = character == 0 ? 0 : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y
+        let clipView = scrollView.contentView
+        let target = NSPoint(x: 0, y: line)
+        clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    // MARK: - Find Highlights
+
+    /// The layout manager paints the matches, so only the visible ones cost anything.
+    func applyFindHighlights(_ result: FindResult, selectAndScroll: Bool) {
+        setFindResult(result)
+        if selectAndScroll, let active = result.activeRange, let storage = textStorage, NSMaxRange(active) <= storage.length {
+            setSelectedRange(active)
+            scrollRangeToVisible(active)
+        }
+    }
+
+    func clearFindHighlights() {
+        setFindResult(.empty)
+    }
+
+    private func setFindResult(_ result: FindResult) {
+        guard let lm = documentLayoutManager, lm.findResult != result else { return }
+        lm.findResult = result
+        needsDisplay = true
+    }
+
+    // MARK: - Drag & Drop File Opening
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDraggingFiles = !FileDrop.fileURLs(from: sender).isEmpty
+        return isDraggingFiles ? .copy : super.draggingEntered(sender)
+    }
+
+    /// Keeps the operation from `draggingEntered`; NSTextView would judge the files as text to insert.
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDraggingFiles ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = FileDrop.fileURLs(from: sender)
+        if !urls.isEmpty {
+            onFileURLsDropped?(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+}
+
+@MainActor
+enum FileDrop {
+    /// Dragged files and folders.
+    static func fileURLs(from info: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        return urls.filter {
+            let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+            return values?.isRegularFile == true || values?.isDirectory == true
+        }
+    }
+}

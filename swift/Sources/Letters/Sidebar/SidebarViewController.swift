@@ -1,0 +1,351 @@
+import Cocoa
+import LettersCore
+import UniformTypeIdentifiers
+
+@MainActor
+protocol SidebarDelegate: AnyObject {
+    /// A single click previews a file, a double click keeps its tab.
+    func sidebarDidOpenFile(_ url: URL, preview: Bool)
+    func sidebarDidRequestOpenFolder()
+}
+
+/// The folder of the window as a tree: the folder's name, then its contents, all collapsed at first.
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    weak var delegate: SidebarDelegate?
+
+    private let root: FileNode?
+    private var watcher: FolderWatcher?
+    private let outlineView = FileOutlineView()
+    private let scrollView = EditorScrollView()
+    /// File of the active tab, selected while it is visible in the tree.
+    private var activeFile: URL?
+
+    init(folder: URL?) {
+        root = folder.map { FileNode(url: $0) }
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func loadView() {
+        view = NSView()
+        guard let root else { return setupEmptyState() }
+        setupTree()
+        watcher = FolderWatcher(folder: root.url) { [weak self] in self?.refresh() }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        outlineView.sizeLastColumnToFit()
+    }
+
+    private func setupEmptyState() {
+        let button = FlatButton(title: "Open Folder…", height: 28, tooltip: "Open a Folder in a New Window", target: self, action: #selector(openFolder))
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
+    @objc private func openFolder() {
+        delegate?.sidebarDidRequestOpenFolder()
+    }
+
+    private func setupTree() {
+        let column = NSTableColumn(identifier: .init("name"))
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
+        outlineView.style = .fullWidth
+        outlineView.backgroundColor = .clear
+        outlineView.rowHeight = 27
+        outlineView.intercellSpacing = NSSize(width: 0, height: FileOutlineView.rowGap)
+        outlineView.autoresizesOutlineColumn = false
+        outlineView.indentationPerLevel = 16
+        outlineView.focusRingType = .none
+        outlineView.allowsEmptySelection = true
+        outlineView.dataSource = self
+        outlineView.delegate = self
+        outlineView.target = self
+        outlineView.action = #selector(rowClicked)
+        outlineView.doubleAction = #selector(rowDoubleClicked)
+        outlineView.onOpen = { [weak self] in self?.openSelectedRow() }
+        outlineView.setAccessibilityLabel("Files")
+        let menu = NSMenu()
+        menu.delegate = self
+        outlineView.menu = menu
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.documentView = outlineView
+        view.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        outlineView.reloadData()
+    }
+
+    // MARK: - Content
+
+    private func refresh() {
+        guard let root else { return }
+        let changed = root.refresh()
+        guard !changed.isEmpty else { return }
+        for node in changed {
+            if node === root { outlineView.reloadData() } else { outlineView.reloadItem(node, reloadChildren: true) }
+        }
+        selectActiveFile()
+    }
+
+    /// Marks the file of the active tab. Folders stay as they are: a collapsed one isn't opened for it.
+    func setActiveFile(_ url: URL?) {
+        guard url != activeFile else { return }
+        activeFile = url
+        selectActiveFile()
+    }
+
+    private func selectActiveFile() {
+        guard let root, isViewLoaded else { return }
+        let row = activeFile.flatMap(root.loadedNode(for:)).map(outlineView.row(forItem:)) ?? -1
+        if row < 0 {
+            outlineView.deselectAll(nil)
+        } else if row != outlineView.selectedRow {
+            outlineView.selectRowIndexes([row], byExtendingSelection: false)
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func node(atRow row: Int) -> FileNode? {
+        row < 0 ? nil : outlineView.item(atRow: row) as? FileNode
+    }
+
+    @objc private func rowClicked() {
+        guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
+        open(node, preview: true)
+    }
+
+    @objc private func rowDoubleClicked() {
+        guard let node = node(atRow: outlineView.clickedRow), node !== root, !node.isDirectory else { return }
+        if node.isText { open(node, preview: false) } else { NSWorkspace.shared.open(node.url) }
+    }
+
+    private func openSelectedRow() {
+        guard let node = node(atRow: outlineView.selectedRow) else { return }
+        open(node, preview: false)
+    }
+
+    private func open(_ node: FileNode, preview: Bool) {
+        if node.isDirectory {
+            if outlineView.isItemExpanded(node) {
+                outlineView.animator().collapseItem(node)
+            } else {
+                outlineView.animator().expandItem(node)
+            }
+            selectActiveFile()
+        } else if node.isText {
+            delegate?.sidebarDidOpenFile(node.url, preview: preview)
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let node = node(atRow: outlineView.clickedRow) else { return }
+        for (title, action) in [("Show in Finder", #selector(showInFinder(_:))), ("Copy Path", #selector(copyPath(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = node.url
+        }
+    }
+
+    @objc private func showInFinder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func copyPath(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+    }
+
+    // MARK: - Outline view
+
+    /// The first row is the folder itself, as a title: its contents follow on the same level.
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        guard let root else { return 0 }
+        guard let node = item as? FileNode else { return root.children.count + 1 }
+        return node === root ? 0 : node.children.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let node = item as? FileNode { return node.children[index] }
+        return index == 0 ? root! : root!.children[index - 1]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        guard let node = item as? FileNode else { return false }
+        return node.isDirectory && node !== root
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? FileNode else { return nil }
+        let cell = outlineView.makeView(withIdentifier: FileCellView.identifier, owner: nil) as? FileCellView ?? FileCellView()
+        cell.configure(node, isTitle: node === root)
+        return cell
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let row = outlineView.makeView(withIdentifier: FileRowView.identifier, owner: nil) as? FileRowView ?? FileRowView()
+        row.isHoverable = (item as? FileNode) !== root
+        return row
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        (item as? FileNode) !== root
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) { selectActiveFile() }
+    func outlineViewItemDidCollapse(_ notification: Notification) { selectActiveFile() }
+}
+
+private extension FileNode {
+    /// False for images, archives and other files that are certainly not text.
+    var isText: Bool {
+        let fileExtension = (name as NSString).pathExtension
+        // Known code first: ".ts" is also a video format.
+        guard !fileExtension.isEmpty, CodeHighlighter.language(fileExtension) == nil, let type = UTType(filenameExtension: fileExtension) else { return true }
+        return ![UTType.image, .audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
+            .contains { type.conforms(to: $0) } || type.conforms(to: .text)
+    }
+}
+
+// MARK: - Views
+
+private final class FileOutlineView: NSOutlineView {
+    /// Space between the sidebar's edge and the rows' background.
+    static let rowInset: CGFloat = 8
+    /// Space between the highlights of two rows. AppKit makes it part of the row views.
+    static let rowGap: CGFloat = 3
+    /// The divider's own room adds to it on the right.
+    static let trailingRowInset: CGFloat = 3
+    private static let leading: CGFloat = 12
+    /// Space between the chevron and the name.
+    private static let chevronGap: CGFloat = 6
+
+    var onOpen: (() -> Void)?
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        super.frameOfOutlineCell(atRow: row).offsetBy(dx: Self.leading, dy: 0)
+    }
+
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        let isTitle = row == 0
+        let x = isTitle ? Self.rowInset + 10 : frame.minX + Self.leading + Self.chevronGap
+        frame.size.width = max(0, bounds.width - x - Self.trailingRowInset - 6)
+        frame.origin.x = x
+        return frame
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .carriageReturn?, .enter?: onOpen?()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    // NSWindow would swallow Escape.
+    override func cancelOperation(_ sender: Any?) {
+        nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
+    }
+}
+
+private final class FileCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("file")
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(label)
+        textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func configure(_ node: FileNode, isTitle: Bool) {
+        label.stringValue = node.name
+        label.font = .systemFont(ofSize: isTitle ? 12 : 14, weight: isTitle ? .semibold : .regular)
+        label.textColor = isTitle ? Palette.textMuted : Palette.text
+        alphaValue = isTitle || node.isDirectory || node.isText ? 1 : 0.45
+        toolTip = isTitle ? node.url.path : nil
+    }
+}
+
+/// Flat rows like the tabs: a soft fill for the selection and a fainter one on hover.
+private final class FileRowView: NSTableRowView {
+    static let identifier = NSUserInterfaceItemIdentifier("row")
+    var isHoverable = true
+    private var isHovered = false {
+        didSet { if isHovered != oldValue { needsDisplay = true } }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = isHoverable }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        if isHovered && !isSelected { fill(Palette.tabHover) }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        fill(Palette.tabTrack)
+    }
+
+    private func fill(_ color: NSColor) {
+        color.setFill()
+        var rect = bounds.insetBy(dx: 0, dy: FileOutlineView.rowGap / 2)
+        rect.origin.x += FileOutlineView.rowInset
+        rect.size.width -= FileOutlineView.rowInset + FileOutlineView.trailingRowInset
+        NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+    }
+}

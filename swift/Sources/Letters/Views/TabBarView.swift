@@ -7,11 +7,14 @@ struct TabPresentation {
     let title: String
     let filePath: String?
     let isDirty: Bool
+    /// Shown in italics; the next file previewed takes its place.
+    let isPreview: Bool
 }
 
 @MainActor
 protocol TabBarViewDelegate: AnyObject {
     func tabBarDidSelectTab(id: UUID)
+    func tabBarDidRequestKeepTab(id: UUID)
     func tabBarDidRequestCloseTab(id: UUID)
     func tabBarDidRequestCloseOtherTabs(keepingID: UUID)
     func tabBarDidRequestSaveTab(id: UUID)
@@ -50,6 +53,7 @@ private final class TabItemView: NSView {
     private var isHovered = false
 
     private static let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    private static let previewTitleFont = titleFont.adding(.italic)
     /// Titles are never narrower than "Untitled", so a new tab doesn't shrink when typing starts.
     private static let minTitleWidth: CGFloat = {
         let label = NSTextField(labelWithString: LettersDefaults.tabTitle)
@@ -127,7 +131,9 @@ private final class TabItemView: NSView {
         self.tab = tab
         self.isActive = isActive
         self.totalTabCount = totalTabCount
-        if titleField.stringValue != tab.title {
+        let font = tab.isPreview ? TabItemView.previewTitleFont : TabItemView.titleFont
+        if titleField.stringValue != tab.title || titleField.font != font {
+            titleField.font = font
             titleField.stringValue = tab.title
             // Short titles are centered; from the minimum width on they start at the left edge and grow to the right.
             titleField.alignment = titleField.intrinsicContentSize.width < TabItemView.minTitleWidth ? .center : .natural
@@ -165,6 +171,7 @@ private final class TabItemView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         select()
+        if event.clickCount == 2 { delegate?.tabBarDidRequestKeepTab(id: tab.id) }
         onDrag?(event)
     }
 
@@ -313,6 +320,9 @@ final class TabBarView: NSView {
     override func cancelOperation(_ sender: Any?) {
         window?.contentView?.cancelOperation(sender)
     }
+
+    /// Called when the strip changes its width, within the animation if there is one.
+    var onWidthChange: ((_ width: CGFloat, _ isAnimated: Bool) -> Void)?
 
     /// Width the toolbar can give the strip. The strip hugs its tabs up to this and scrolls beyond it
     /// (a toolbar would otherwise move the whole item into its overflow menu).
@@ -469,6 +479,9 @@ final class TabBarView: NSView {
         }
     }
 
+    /// Width of the strip, or the one it is changing to.
+    var stripWidth: CGFloat { fittingWidth }
+
     private var fittingWidth: CGFloat {
         let content = stackView.fittingSize.width
         return max(90, min(content, availableWidth)).rounded()
@@ -478,6 +491,7 @@ final class TabBarView: NSView {
         let width = fittingWidth
         if widthConstraint.constant != width {
             widthConstraint.constant = width
+            onWidthChange?(width, false)
         }
     }
 
@@ -486,7 +500,7 @@ final class TabBarView: NSView {
     /// Strong ease-out for fades.
     private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
     /// Drawer-style curve for movement: responsive, but spread over enough frames to read as motion.
-    private static let slide = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+    static let slide = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
 
     /// Neighbors (and, through the strip's width, the `+` button) slide to make room or close the gap. New tabs
     /// fade in at their place; closed tabs stay where they were, behind their neighbors, and fade out a bit faster.
@@ -519,7 +533,9 @@ final class TabBarView: NSView {
             context.timingFunction = Self.slide
             context.allowsImplicitAnimation = true
             stackView.layoutSubtreeIfNeeded()
-            widthConstraint.animator().constant = fittingWidth
+            let width = fittingWidth
+            widthConstraint.animator().constant = width
+            onWidthChange?(width, true)
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2

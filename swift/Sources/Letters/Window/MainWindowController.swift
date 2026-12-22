@@ -2,18 +2,30 @@ import Cocoa
 import LettersCore
 
 private extension NSToolbarItem.Identifier {
+    static let sidebar = NSToolbarItem.Identifier("letters.sidebar")
     static let tabs = NSToolbarItem.Identifier("letters.tabs")
     static let newTab = NSToolbarItem.Identifier("letters.newTab")
 }
 
 private extension TabPresentation {
     init(_ tab: TabRecord) {
-        self.init(id: tab.id, title: tab.title, filePath: tab.filePath, isDirty: tab.dirty)
+        self.init(id: tab.id, title: tab.title, filePath: tab.filePath, isDirty: tab.dirty, isPreview: tab.isPreview)
     }
 }
 
-/// Coordinates the window: tab strip, editors, Find, status bar and settings. Documents and session
-/// persistence are handled by `DocumentController` and `SessionAutosaver`.
+/// What reaches beyond a single window.
+@MainActor
+protocol MainWindowHost: AnyObject {
+    func openFolder(_ url: URL)
+    /// Settings are shared by all windows.
+    func settingsDidChange(_ settings: Settings, in controller: MainWindowController)
+    func windowDidClose(_ controller: MainWindowController)
+    var isQuitting: Bool { get }
+}
+
+/// Coordinates a window: sidebar, tab strip, editors, Find, status bar and settings. Documents and session
+/// persistence are handled by `DocumentController` and `SessionAutosaver`. The main window keeps notes and loose
+/// files; every opened folder has a window of its own.
 final class MainWindowController: NSWindowController,
                                   NSWindowDelegate,
                                   NSToolbarDelegate,
@@ -21,29 +33,42 @@ final class MainWindowController: NSWindowController,
                                   TabBarViewDelegate,
                                   FindBarViewDelegate,
                                   SettingsPopoverDelegate,
+                                  SidebarDelegate,
                                   DocumentControllerDelegate {
     private static let frameAutosaveName = "LettersMainWindow"
     /// Above this size (UTF-16 units) statistics are counted in the background.
     private static let liveStatsLimit = 200_000
+
+    weak var host: MainWindowHost?
+    /// The folder in the sidebar; nil for the main window.
+    let folderURL: URL?
 
     private let loadResult: SessionLoadResult
     private let sessionURL: URL
     private let tabManager: TabManager
     private let documents: DocumentController
     private lazy var autosaver = makeAutosaver()
-    private var settings: Settings
+    private(set) var settings: Settings
     private var editorFont: NSFont
+    private var windowState: WindowState
 
     private let rootView = RootCanvasView()
+    private let splitViewController = SidebarSplitViewController()
+    private let sidebar: SidebarViewController
+    private let sidebarItem: NSSplitViewItem
+    /// The Find bar, if shown, above the text.
+    private let contentView = NSStackView()
     private let tabBarView = TabBarView()
+    /// The strip with a space before it, which moves the centered strip to the middle of the text beside the sidebar.
+    private let tabStripContainer = NSView()
+    private lazy var tabStripLeading = tabBarView.leadingAnchor.constraint(equalTo: tabStripContainer.leadingAnchor)
     private let findBarView = FindBarView()
-    private let findAccessory = NSTitlebarAccessoryViewController()
     private let editorScrollView = EditorScrollView()
     private let statusBarView = StatusBarView()
     private let settingsPopover: SettingsPopoverController
 
     private var currentFindResult: FindResult = .empty
-    private var isFindVisible: Bool { !findAccessory.isHidden }
+    private var isFindVisible: Bool { !findBarView.isHidden }
 
     /// One `EditorPane` per tab (created lazily on first display) preserves undo history,
     /// caret, selection, and scroll offset across tab switches.
@@ -54,15 +79,21 @@ final class MainWindowController: NSWindowController,
     private var stats: [UUID: (revision: Int, stats: TextStats)] = [:]
     private var statsTask: Task<Void, Never>?
 
-    init(sessionURL: URL = SessionStore.defaultSessionURL()) {
-        let loaded = SessionStore.load(from: sessionURL)
+    /// `sharedSettings`: those of the other windows, which take precedence over the session's.
+    init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, sharedSettings: Settings? = nil) {
+        let settings = sharedSettings ?? loaded.session.settings
         self.loadResult = loaded
         self.sessionURL = sessionURL
-        self.settings = loaded.session.settings
-        self.editorFont = FontResolver.resolve(settings: loaded.session.settings).font
+        self.folderURL = folder
+        self.settings = settings
+        self.windowState = loaded.session.window
+        self.windowState.folder = folder?.path
+        self.editorFont = FontResolver.resolve(settings: settings).font
+        self.sidebar = SidebarViewController(folder: folder)
+        self.sidebarItem = NSSplitViewItem(viewController: sidebar)
         self.tabManager = TabManager(tabs: loaded.session.toTabRecords(), activeIndex: loaded.session.activeTab)
         self.documents = DocumentController(tabs: tabManager, closedTabs: loaded.session.recentlyClosed)
-        self.settingsPopover = SettingsPopoverController(settings: loaded.session.settings)
+        self.settingsPopover = SettingsPopoverController(settings: settings)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: LettersDefaults.defaultWindowWidth, height: LettersDefaults.defaultWindowHeight),
@@ -82,6 +113,7 @@ final class MainWindowController: NSWindowController,
         window.delegate = self
         settingsPopover.delegate = self
         documents.delegate = self
+        sidebar.delegate = self
 
         setupToolbar()
         setupLayout()
@@ -104,6 +136,16 @@ final class MainWindowController: NSWindowController,
 
     private func setupToolbar() {
         guard let window else { return }
+        tabStripContainer.translatesAutoresizingMaskIntoConstraints = false
+        tabStripContainer.addSubview(tabBarView)
+        NSLayoutConstraint.activate([
+            tabStripLeading,
+            tabBarView.trailingAnchor.constraint(equalTo: tabStripContainer.trailingAnchor),
+            tabBarView.topAnchor.constraint(equalTo: tabStripContainer.topAnchor),
+            tabBarView.bottomAnchor.constraint(equalTo: tabStripContainer.bottomAnchor),
+        ])
+        tabBarView.onWidthChange = { [weak self] width, isAnimated in self?.centerTabStrip(width: width, isAnimated: isAnimated) }
+
         let toolbar = NSToolbar(identifier: "LettersToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -111,16 +153,10 @@ final class MainWindowController: NSWindowController,
         toolbar.centeredItemIdentifiers = [.tabs, .newTab]
         window.toolbarStyle = .unified
         window.toolbar = toolbar
-
-        findBarView.delegate = self
-        findAccessory.layoutAttribute = .bottom
-        findAccessory.view = findBarView
-        findAccessory.isHidden = true
-        window.addTitlebarAccessoryViewController(findAccessory)
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .tabs, .newTab, .flexibleSpace]
+        [.sidebar, .flexibleSpace, .tabs, .newTab, .flexibleSpace]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -133,41 +169,43 @@ final class MainWindowController: NSWindowController,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
         switch itemIdentifier {
+        case .sidebar:
+            return makeButtonItem(itemIdentifier, label: "Sidebar", symbolName: "sidebar.left", tooltip: "Sidebar (⌘B)", leading: 2, isGhost: true, action: #selector(toggleFileSidebar(_:)))
         case .tabs:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Tabs"
-            item.view = tabBarView
+            item.view = tabStripContainer
             item.isBordered = false
             item.visibilityPriority = .high
             return item
         case .newTab:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "New Tab"
-            // A plain container: an NSButton hosted directly gets the system glass platter.
-            let button = FlatButton(
-                symbolName: "plus",
-                pointSize: 12,
-                tooltip: "New Tab (⌘T)",
-                diameter: TabBarView.height,
-                target: self,
-                action: #selector(newTab(_:))
-            )
-            let container = NSView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(button)
-            NSLayoutConstraint.activate([
-                button.topAnchor.constraint(equalTo: container.topAnchor),
-                button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                button.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4),
-                button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            ])
-            item.view = container
-            item.isBordered = false
-            item.visibilityPriority = .high
-            return item
+            return makeButtonItem(itemIdentifier, label: "New Tab", symbolName: "plus", tooltip: "New Tab (⌘T)", leading: 4, action: #selector(newTab(_:)))
         default:
             return nil
         }
+    }
+
+    private func makeButtonItem(
+        _ identifier: NSToolbarItem.Identifier, label: String, symbolName: String, tooltip: String, leading: CGFloat, isGhost: Bool = false, action: Selector
+    ) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        // A plain container: an NSButton hosted directly gets the system glass platter.
+        let button = FlatButton(symbolName: symbolName, pointSize: 12, tooltip: tooltip, diameter: TabBarView.height, target: self, action: action)
+        button.isGhost = isGhost
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: container.topAnchor),
+            button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leading),
+            button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        item.view = container
+        item.isBordered = false
+        item.visibilityPriority = .high
+        return item
     }
 
     private func setupLayout() {
@@ -184,29 +222,87 @@ final class MainWindowController: NSWindowController,
         editorScrollView.hasHorizontalScroller = false
         editorScrollView.autohidesScrollers = true
         editorScrollView.scrollerStyle = .overlay
-        editorScrollView.automaticallyAdjustsContentInsets = true
+        editorScrollView.automaticallyAdjustsContentInsets = false
         statusBarView.onCopyAll = { [weak self] in self?.copyAll(nil) }
+        statusBarView.onReadingToggle = { [weak self] in self?.toggleReading(nil) }
         statusBarView.onSettingsToggle = { [weak self] in self?.toggleSettings() }
 
-        rootView.addSubview(editorScrollView)
-        rootView.addSubview(statusBarView)
+        findBarView.delegate = self
+        findBarView.isHidden = true
+        contentView.orientation = .vertical
+        contentView.spacing = 0
+        for view in [findBarView, editorScrollView] {
+            contentView.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: contentView.widthAnchor).isActive = true
+        }
+        setupSplitView()
+    }
 
-        // The editor extends under the (glass) toolbar; its scroll view insets itself automatically.
+    private func setupSplitView() {
+        let splitView = splitViewController.splitView
+        sidebarItem.minimumThickness = LettersDefaults.minSidebarWidth
+        sidebarItem.maximumThickness = LettersDefaults.maxSidebarWidth
+        sidebarItem.holdingPriority = .defaultLow + 1  // resizing the window resizes the text
+        sidebarItem.canCollapse = false  // only by the button, not by dragging
+        splitViewController.addSplitViewItem(sidebarItem)
+
+        let content = NSViewController()
+        content.view = NSView()
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        content.view.addSubview(contentView)
+        let contentLeading = contentView.leadingAnchor.constraint(equalTo: content.view.leadingAnchor)
+        let contentItem = NSSplitViewItem(viewController: content)
+        contentItem.minimumThickness = 300
+        splitViewController.addSplitViewItem(contentItem)
+
+        // The split lies between the title bar and the status bar, which both span the whole window. Panes that reach
+        // under the title bar would each get their own piece of it from AppKit.
+        let view = splitViewController.view
+        view.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(view)
+        rootView.addSubview(statusBarView)
+        rootView.addSubview(splitViewController.dividerView)
+        splitViewController.onSidebarWidthChange = { [weak self] in
+            guard let self else { return }
+            let width = splitViewController.sidebarWidth
+            contentLeading.constant = splitViewController.contentInset
+            statusBarView.sidebarWidth = width > 0 ? width : nil
+            updateTabStripWidth()
+        }
         NSLayoutConstraint.activate([
-            editorScrollView.topAnchor.constraint(equalTo: rootView.topAnchor),
-            editorScrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            editorScrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            editorScrollView.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
+            contentLeading,
+            contentView.trailingAnchor.constraint(equalTo: content.view.trailingAnchor),
+            contentView.topAnchor.constraint(equalTo: content.view.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: content.view.bottomAnchor),
+
+            view.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
+            view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
 
             statusBarView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             statusBarView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             statusBarView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
         ])
+        rootView.layoutSubtreeIfNeeded()
+        splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
+        splitView.autosaveName = "LettersSidebar"
+        sidebarItem.isCollapsed = !windowState.isSidebarVisible
     }
 
     /// AppKit autosaves the frame; the first launch centers the window.
     private func restoreWindowFrame() {
         guard let window else { return }
+        guard folderURL == nil else {
+            // Folder windows keep their frame in their session.
+            if let frame = windowState.frame {
+                window.setFrame(from: frame)
+            } else {
+                window.setContentSize(NSSize(width: LettersDefaults.defaultWindowWidth + LettersDefaults.sidebarWidth, height: 720))
+                window.center()
+            }
+            return
+        }
         if !window.setFrameUsingName(Self.frameAutosaveName) {
             window.center()
         }
@@ -226,11 +322,20 @@ final class MainWindowController: NSWindowController,
     @discardableResult
     private func ensureEditorPane(for tab: TabRecord) -> EditorPane {
         if let existing = editorPanes[tab.id] { return existing }
-        let pane = EditorPane(tab: tab, font: editorFont, spellcheck: settings.spellcheck)
+        let pane = EditorPane(tab: tab, style: editorStyle)
         pane.onTextChanged = { [weak self] tabID in self?.editorTextDidChange(tabID: tabID) }
         pane.onFileURLsDropped = { [weak self] urls in self?.openFiles(urls: urls) }
+        pane.onOpenLinkedFile = { [weak self] url in self?.openFiles(urls: [url]) }
+        pane.onRendered = { [weak self] tabID in
+            guard let self, isFindVisible, tabID == tabManager.activeTabID else { return }
+            rerunFind(preserveActiveIndex: true, selectAndScroll: false)
+        }
         editorPanes[tab.id] = pane
         return pane
+    }
+
+    private var editorStyle: EditorStyle {
+        EditorStyle(font: editorFont, contentWidth: settings.contentWidth, spellcheck: settings.spellcheck)
     }
 
     private var activeEditorPane: EditorPane {
@@ -248,21 +353,23 @@ final class MainWindowController: NSWindowController,
     private func mountActiveEditorPane(focus: Bool) {
         let active = tabManager.activeTab
         let pane = ensureEditorPane(for: active)
-        pane.textView.apply(font: editorFont)
-        pane.textView.apply(spellcheck: settings.spellcheck)
+        pane.update(tab: active, style: editorStyle)
 
         var focus = focus
-        if mountedPaneID != active.id {
+        if mountedPaneID != active.id || editorScrollView.documentView !== pane.textView {
             let clipView = editorScrollView.contentView
-            let topInset = editorScrollView.contentInsets.top
-            if let oldID = mountedPaneID, let oldPane = editorPanes[oldID] {
+            if let oldID = mountedPaneID, oldID != active.id, let oldPane = editorPanes[oldID] {
                 oldPane.textView.clearFindHighlights()
-                oldPane.savedScrollOffset = clipView.bounds.minY + topInset
+                oldPane.savedScrollOffset = clipView.bounds.minY
             }
             // The text view may have missed window resizes while it was not shown.
             pane.textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: pane.textView.frame.height))
+            pane.textView.layoutManager?.ensureLayout(
+                forBoundingRect: NSRect(x: 0, y: 0, width: pane.textView.frame.width, height: pane.savedScrollOffset + editorScrollView.contentSize.height),
+                in: pane.textView.textContainer!
+            )
             editorScrollView.documentView = pane.textView
-            clipView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset - topInset))
+            clipView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset))
             editorScrollView.reflectScrolledClipView(clipView)
             mountedPaneID = active.id
             statusBarView.resetCopied()
@@ -286,6 +393,7 @@ final class MainWindowController: NSWindowController,
         mountActiveEditorPane(focus: focusEditor)
         syncWindowDocumentState()
         syncStatusBar()
+        sidebar.setActiveFile(tabManager.activeTab.fileURL)
         if isFindVisible {
             rerunFind(preserveActiveIndex: false, selectAndScroll: false)
         }
@@ -294,7 +402,8 @@ final class MainWindowController: NSWindowController,
     private func syncWindowDocumentState() {
         guard let window else { return }
         let active = tabManager.activeTab
-        if window.title != active.title { window.title = active.title }
+        let title = folderURL.map { "\(active.title) — \($0.lastPathComponent)" } ?? active.title
+        if window.title != title { window.title = title }
         if window.representedURL != active.fileURL { window.representedURL = active.fileURL }
         if window.isDocumentEdited != active.dirty { window.isDocumentEdited = active.dirty }
     }
@@ -307,6 +416,7 @@ final class MainWindowController: NSWindowController,
         let revision = tab.revision
         statsTask?.cancel()
         statusBarView.canCopy = !tab.content.isEmpty
+        statusBarView.isReading = activeEditorPane.canRead ? activeEditorPane.isReading : nil
         if let cached = stats[id], cached.revision == revision {
             return statusBarView.update(stats: cached.stats, editedAt: tab.editedAt)
         }
@@ -334,7 +444,7 @@ final class MainWindowController: NSWindowController,
         tabManager.updateContent(id: tabID, content: pane.text)
         guard let tab = tabManager.tab(id: tabID) else { return }
 
-        if tab.dirty != old.dirty || tab.title != old.title {
+        if tab.dirty != old.dirty || tab.title != old.title || tab.isPreview != old.isPreview {
             tabBarView.update(tab: TabPresentation(tab))
         }
         if tabID == tabManager.activeTabID {
@@ -355,7 +465,7 @@ final class MainWindowController: NSWindowController,
             // A replaced record (e.g. a reused Untitled tab) restarts its revision count.
             stats[id] = nil
             if let pane = editorPanes[id], let tab = tabManager.tab(id: id) {
-                pane.textView.setPlainText(tab.content, font: editorFont)
+                pane.replaceText(tab.content)
             }
         }
         tabsDidChange()
@@ -369,12 +479,47 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func openDocument(_ sender: Any?) {
-        Task { await documents.runOpenPanel() }
+        Task { openFiles(urls: await documents.runOpenPanel()) }
     }
 
+    /// Files open here; folders get their own window.
     func openFiles(urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        Task { await documents.open(urls) }
+        let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        let files = urls.filter { !folders.contains($0) }
+        folders.forEach { host?.openFolder($0) }
+        guard !files.isEmpty else { return }
+        Task { await documents.open(files) }
+    }
+
+    /// Not `toggleSidebar`: the split view controller has its own, which would get the menu item first.
+    @objc func toggleFileSidebar(_ sender: Any?) {
+        windowState.isSidebarVisible.toggle()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
+            context.timingFunction = TabBarView.slide
+            sidebarItem.animator().isCollapsed = !windowState.isSidebarVisible
+        }
+        autosaver.schedule()
+    }
+
+    /// Switches a Markdown file between reading and editing, staying at the same place in the text.
+    @objc func toggleReading(_ sender: Any?) {
+        let pane = activeEditorPane
+        guard pane.canRead else { return }
+        let line = pane.firstVisibleLine
+        pane.toggleReading()
+        syncAllUI(focusEditor: true)
+        pane.scroll(toLine: line)
+    }
+
+    // MARK: - SidebarDelegate
+
+    func sidebarDidOpenFile(_ url: URL, preview: Bool) {
+        Task { await documents.open([url], preview: preview) }
+    }
+
+    func sidebarDidRequestOpenFolder() {
+        Task { openFiles(urls: await documents.runOpenPanel(foldersOnly: true)) }
     }
 
     @objc func saveDocument(_ sender: Any?) {
@@ -434,6 +579,12 @@ final class MainWindowController: NSWindowController,
             return !documents.isSaving(tabManager.activeTabID)
         case #selector(reopenClosedTab(_:)):
             return !documents.closedTabs.isEmpty
+        case #selector(toggleFileSidebar(_:)):
+            menuItem.title = windowState.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar"
+            return true
+        case #selector(toggleReading(_:)):
+            menuItem.title = activeEditorPane.isReading || !activeEditorPane.canRead ? "Edit Markdown" : "Read Markdown"
+            return activeEditorPane.canRead
         case #selector(showInFinder(_:)):
             return tabManager.activeTab.fileURL != nil
         case #selector(copyAll(_:)):
@@ -500,14 +651,15 @@ final class MainWindowController: NSWindowController,
                 findBarView.query = selected
             }
         }
-        findAccessory.isHidden = false
+        findBarView.isHidden = false
+        contentView.layoutSubtreeIfNeeded()  // before scrolling to a match
         rerunFind(preserveActiveIndex: false, selectAndScroll: !findBarView.query.isEmpty)
         findBarView.focusField()
     }
 
     private func hideFindBar() {
         guard isFindVisible else { return }
-        findAccessory.isHidden = true
+        findBarView.isHidden = true
         currentFindResult = .empty
         activeEditorPane.textView.clearFindHighlights()
         window?.makeFirstResponder(activeEditorPane.textView)
@@ -532,12 +684,12 @@ final class MainWindowController: NSWindowController,
             return
         }
 
-        let text = pane.text
+        let text = pane.textView.string
         if preserveActiveIndex, let oldIndex = currentFindResult.activeIndex {
             let matches = FindEngine.findMatches(in: text, query: query)
             currentFindResult = FindResult(query: query, matches: matches, activeIndex: matches.isEmpty ? nil : min(oldIndex, matches.count - 1))
         } else {
-            currentFindResult = FindEngine.search(in: text, query: query, preferredCaretLocation: pane.caretLocation)
+            currentFindResult = FindEngine.search(in: text, query: query, preferredCaretLocation: pane.textView.selectedRange().location)
         }
         findBarView.update(result: currentFindResult)
         pane.textView.applyFindHighlights(currentFindResult, selectAndScroll: selectAndScroll)
@@ -565,19 +717,20 @@ final class MainWindowController: NSWindowController,
     /// always gets the result, whichever side made the change.
     func settingsDidChange(_ newSettings: Settings) {
         guard newSettings != settings else { return }
+        adopt(newSettings)
+        host?.settingsDidChange(newSettings, in: self)
+    }
+
+    /// Applies settings changed here or in another window.
+    func adopt(_ newSettings: Settings) {
+        guard newSettings != settings else { return }
         let old = settings
         settings = newSettings
         if settings.theme != old.theme {
             applyTheme()
         }
-        let font = FontResolver.resolve(settings: settings).font
-        if font != editorFont {
-            editorFont = font
-            mountedPaneID.flatMap { editorPanes[$0] }?.textView.apply(font: font)
-        }
-        if settings.spellcheck != old.spellcheck {
-            mountedPaneID.flatMap { editorPanes[$0] }?.textView.apply(spellcheck: settings.spellcheck)
-        }
+        editorFont = FontResolver.resolve(settings: settings).font
+        activeEditorPane.update(tab: tabManager.activeTab, style: editorStyle)
         settingsPopover.update(settings: settings)
         autosaver.schedule()
     }
@@ -589,11 +742,15 @@ final class MainWindowController: NSWindowController,
     }
 
     private func currentSession() -> SessionData {
-        SessionData.fromState(
-            tabs: tabManager.tabs,
+        if folderURL != nil, let window { windowState.frame = window.frameDescriptor }
+        // Of a closed folder only the drafts are kept.
+        let tabs = folderURL != nil && !windowState.isOpen ? tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty } : tabManager.tabs
+        return SessionData.fromState(
+            tabs: tabs,
             activeIndex: tabManager.activeIndex,
             settings: settings,
-            recentlyClosed: documents.closedTabs
+            recentlyClosed: documents.closedTabs,
+            window: windowState
         )
     }
 
@@ -665,6 +822,10 @@ final class MainWindowController: NSWindowController,
         selectTab(id: id)
     }
 
+    func tabBarDidRequestKeepTab(id: UUID) {
+        if tabManager.keepTab(id: id) { tabsDidChange() }
+    }
+
     func tabBarDidRequestCloseTab(id: UUID) {
         close([id])
     }
@@ -706,14 +867,72 @@ final class MainWindowController: NSWindowController,
     func windowDidEnterFullScreen(_ notification: Notification) { updateTabStripWidth() }
     func windowDidExitFullScreen(_ notification: Notification) { updateTabStripWidth() }
 
-    /// Room for the tab strip: window width minus traffic lights, the `+` button and margins.
+    /// Where the toolbar's room for the tab strip starts: after the traffic lights and the sidebar button.
+    private var tabStripMinX: CGFloat { window?.styleMask.contains(.fullScreen) == true ? 56 : 136 }
+    /// The `+` button and its space, which are centered together with the strip.
+    private static let newTabWidth: CGFloat = 36
+
+    /// Room for the tab strip: window width minus what is left of it (the buttons or the sidebar), `+` and margins.
     private func updateTabStripWidth() {
         guard let window else { return }
-        let reserved: CGFloat = window.styleMask.contains(.fullScreen) ? 90 : 170
-        tabBarView.availableWidth = max(120, window.frame.width - reserved)
+        let left = max(tabStripMinX, splitViewController.contentMinX + 10)
+        tabBarView.availableWidth = max(120, window.frame.width - left - Self.newTabWidth - 40)
+        centerTabStrip(width: tabBarView.stripWidth)
+    }
+
+    /// The toolbar centers the strip in the window. With a space as wide as the sidebar before it, that is the middle
+    /// of the text. A long strip has less room on its left, where the toolbar's buttons are.
+    private func centerTabStrip(width: CGFloat, isAnimated: Bool = false) {
+        guard let window else { return }
+        let minX = splitViewController.contentMinX
+        let margin = (window.frame.width - minX - width - Self.newTabWidth) / 2
+        let space = max(0, min(minX, minX + margin - tabStripMinX)).rounded()
+        guard tabStripLeading.constant != space else { return }
+        if isAnimated { tabStripLeading.animator().constant = space } else { tabStripLeading.constant = space }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        if folderURL != nil { autosaver.schedule() }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        if folderURL != nil { autosaver.schedule() }
+    }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        guard !windowState.isOpen else { return }
+        windowState.isOpen = true
+        autosaver.schedule()
+    }
+
+    /// A folder's window goes away for good, so its unsaved files are asked about first. The main window only hides.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let unsaved = tabManager.tabs.filter(\.dirty).map(\.id)
+        guard folderURL != nil else { return true }
+        guard unsaved.isEmpty else {
+            Task { if await documents.close(unsaved) { window?.performClose(nil) } }
+            return false
+        }
+        do {
+            if currentSession().hasDrafts { try autosaver.flush() }
+            return true
+        } catch {
+            presentSessionSaveFailure(error)
+            return false
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
+        // AppKit closes all windows on quitting. They stay open in their sessions, which are already saved.
+        guard host?.isQuitting != true else { return }
         settingsPopover.close()
+        windowState.isOpen = false
+        if folderURL != nil {
+            if currentSession().hasDrafts { try? autosaver.flush() } else { autosaver.discard() }
+        } else {
+            autosaver.schedule()
+        }
+        host?.windowDidClose(self)
     }
 }

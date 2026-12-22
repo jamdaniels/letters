@@ -9,7 +9,7 @@ protocol FindBarViewDelegate: AnyObject {
     func findBarDidRequestClose()
 }
 
-/// Inline find bar, hosted in a bottom titlebar accessory so the editor's content insets adjust automatically.
+/// Inline find bar above the text.
 final class FindBarView: NSView, NSSearchFieldDelegate {
     static let height: CGFloat = 40
 
@@ -70,6 +70,8 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         addSubview(doneButton)
 
         NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: FindBarView.height),
+
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             searchField.centerYAnchor.constraint(equalTo: centerYAnchor),
             searchField.widthAnchor.constraint(lessThanOrEqualToConstant: 340),

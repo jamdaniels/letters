@@ -3,8 +3,8 @@ import Foundation
 public enum OpenFileOutcome: Equatable, Sendable {
     /// A tab is already linked to the file. It was only activated; the caller decides whether to reload.
     case alreadyOpen(index: Int)
-    /// The active untouched `Untitled` tab (same ID) now holds the file.
-    case reusedUntouched(oldID: UUID)
+    /// The active untouched `Untitled` tab or the preview tab (same ID) now holds the file.
+    case reused(id: UUID)
     /// A new tab was appended and activated.
     case appended
 }
@@ -114,20 +114,31 @@ public final class TabManager {
         mutateTab(id: id) { $0.updateContent(content) }
     }
 
-    /// Opens a document read from `url`: activates a tab already linked to it (without changing it), reuses the
-    /// active untouched `Untitled` tab, or appends a new tab.
+    /// Turns a preview into a regular tab. Returns false if it already was one.
     @discardableResult
-    public func openLoadedFile(url: URL, document: LoadedDocument) -> OpenFileOutcome {
+    public func keepTab(id: UUID) -> Bool {
+        guard tab(id: id)?.isPreview == true else { return false }
+        mutateTab(id: id) { $0.keep() }
+        return true
+    }
+
+    /// Opens a document read from `url`: activates a tab already linked to it (without changing its text), reuses the
+    /// active untouched `Untitled` tab, or appends a new tab. A preview also reuses the tab of the previous preview.
+    @discardableResult
+    public func openLoadedFile(url: URL, document: LoadedDocument, preview: Bool = false) -> OpenFileOutcome {
         if let existing = indexOfTab(linkedTo: url) {
             activeIndex = existing
+            if !preview { tabs[existing].keep() }
             return .alreadyOpen(index: existing)
         }
-        if activeTab.isUntouchedUntitled {
-            let oldID = activeTabID
-            tabs[activeIndex] = TabRecord(url: url, document: document, id: oldID)
-            return .reusedUntouched(oldID: oldID)
+        let previewIndex = preview ? tabs.firstIndex(where: \.isPreview) : nil
+        if let index = previewIndex ?? (activeTab.isUntouchedUntitled ? activeIndex : nil) {
+            let id = tabs[index].id
+            tabs[index] = TabRecord(url: url, document: document, id: id, isPreview: preview)
+            activeIndex = index
+            return .reused(id: id)
         }
-        tabs.append(TabRecord(url: url, document: document))
+        tabs.append(TabRecord(url: url, document: document, isPreview: preview))
         activeIndex = tabs.count - 1
         return .appended
     }

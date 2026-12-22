@@ -2,22 +2,114 @@ import Cocoa
 import LettersCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost {
+    /// Notes and loose files. Exists as long as the app runs; closing it only hides it.
     private var mainWindowController: MainWindowController?
+    /// One window per open folder.
+    private var folderControllers: [MainWindowController] = []
     private var pendingOpenURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(appDelegate: self)
 
-        let controller = MainWindowController()
+        let url = SessionStore.defaultSessionURL()
+        let session = SessionStore.load(from: url)
+        let controller = MainWindowController(session: session, sessionURL: url)
+        controller.host = self
         mainWindowController = controller
-        showMainWindow()
-        controller.didFinishLaunching()
+        let restored = restoreFolderWindows()
+        if session.session.window.isOpen || restored.isEmpty { showMainWindow() }
+        restored.forEach { $0.showWindow(nil) }
+        ([controller] + restored).forEach { $0.didFinishLaunching() }
 
-        let urls = pendingOpenURLs + commandLineFileURLs()
+        let urls = pendingOpenURLs + commandLineURLs()
         pendingOpenURLs.removeAll()
-        controller.openFiles(urls: urls)
+        open(urls)
         NSApp.activate()
+    }
+
+    // MARK: - Windows
+
+    private var controllers: [MainWindowController] {
+        (mainWindowController.map { [$0] } ?? []) + folderControllers
+    }
+
+    /// The window commands apply to: the frontmost one, or the main window if none is visible.
+    private var activeController: MainWindowController? {
+        let front = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.isVisible && $0.windowController is MainWindowController }
+        return front?.windowController as? MainWindowController ?? mainWindowController
+    }
+
+    /// Folder windows that were open when the app quit.
+    private func restoreFolderWindows() -> [MainWindowController] {
+        SessionStore.folderSessionURLs().compactMap { url in
+            let session = SessionStore.load(from: url)
+            guard let path = session.session.window.folder else {
+                // Unreadable, and without its folder there is nothing to show. A copy was kept.
+                if session.damagedCopyURL != nil { SessionStore.remove(at: url) }
+                return nil
+            }
+            guard session.session.window.isOpen else { return nil }
+            return makeFolderController(URL(fileURLWithPath: path), session: session, sessionURL: url)
+        }
+    }
+
+    private func makeFolderController(_ folder: URL, session: SessionLoadResult, sessionURL: URL) -> MainWindowController {
+        let controller = MainWindowController(session: session, sessionURL: sessionURL, folder: folder, sharedSettings: mainWindowController?.settings)
+        controller.host = self
+        folderControllers.append(controller)
+        return controller
+    }
+
+    /// Shows the folder's window, or opens one with the drafts left in it.
+    func openFolder(_ url: URL) {
+        let folder = url.standardizedFileURL
+        if let open = folderControllers.first(where: { $0.folderURL.map { FileIdentity.isSame($0, folder) } == true }) {
+            open.showWindow(nil)
+            return
+        }
+        let sessionURL = SessionStore.sessionURL(forFolder: folder)
+        var session = SessionStore.load(from: sessionURL)
+        session.session.window = WindowState(folder: folder.path, isSidebarVisible: true, frame: session.session.window.frame)
+        let previous = NSApp.mainWindow
+        let controller = makeFolderController(folder, session: session, sessionURL: sessionURL)
+        if session.session.window.frame == nil, let window = controller.window, let previous {
+            window.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 28, y: previous.frame.maxY - 28))
+            window.setFrame(window.constrainFrameRect(window.frame, to: previous.screen), display: false)
+        }
+        controller.showWindow(nil)
+        controller.didFinishLaunching()
+        try? controller.flushSession()
+    }
+
+    func settingsDidChange(_ settings: Settings, in controller: MainWindowController) {
+        for other in controllers where other !== controller { other.adopt(settings) }
+    }
+
+    func windowDidClose(_ controller: MainWindowController) {
+        guard controller !== mainWindowController else { return }
+        // Still inside the window's close.
+        DispatchQueue.main.async { self.folderControllers.removeAll { $0 === controller } }
+    }
+
+    /// Files inside an open folder open in its window, others in the main one.
+    private func open(_ urls: [URL]) {
+        var others: [URL] = []
+        for url in urls {
+            let path = FileIdentity.key(for: url)
+            let owner = folderControllers.first { controller in
+                controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true && !url.hasDirectoryPath
+            }
+            if let owner {
+                owner.showWindow(nil)
+                owner.openFiles(urls: [url])
+            } else {
+                others.append(url)
+            }
+        }
+        guard !others.isEmpty else { return }
+        if others.contains(where: { !$0.hasDirectoryPath }) { showMainWindow() }
+        mainWindowController?.openFiles(urls: others)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -26,12 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         let fileURLs = urls.filter(\.isFileURL)
-        guard let controller = mainWindowController else {
+        guard mainWindowController != nil else {
             pendingOpenURLs.append(contentsOf: fileURLs)
             return
         }
-        showMainWindow()
-        controller.openFiles(urls: fileURLs)
+        open(fileURLs)
         NSApp.activate()
     }
 
@@ -40,28 +131,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
-    /// Quitting keeps unsaved work in the session and never writes linked documents.
+    /// Quitting keeps unsaved work in the sessions and never writes linked documents.
+    private(set) var isQuitting = false
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        do {
-            try mainWindowController?.flushSession()
+        var failures: [(controller: MainWindowController, error: any Error)] = []
+        for controller in controllers {
+            do { try controller.flushSession() } catch { failures.append((controller, error)) }
+        }
+        guard !failures.isEmpty else {
+            isQuitting = true
             return .terminateNow
-        } catch {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Couldn’t save your session"
-            alert.informativeText = "\(error.localizedDescription) Recent changes may be lost if you quit."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
-            alert.addButton(withTitle: "Save a Copy…")
-            switch alert.runModal() {
-            case .alertSecondButtonReturn:
-                return .terminateNow
-            case .alertThirdButtonReturn:
-                Task { NSApp.reply(toApplicationShouldTerminate: await mainWindowController?.saveSessionCopy() == true) }
-                return .terminateLater
-            default:
-                return .terminateCancel
+        }
+        Task {
+            for (controller, error) in failures where await !canQuit(without: controller, error: error) {
+                return NSApp.reply(toApplicationShouldTerminate: false)
             }
+            isQuitting = true
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    private func canQuit(without controller: MainWindowController, error: any Error) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Couldn’t save your session"
+        alert.informativeText = "\(error.localizedDescription) Recent changes may be lost if you quit."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        alert.addButton(withTitle: "Save a Copy…")
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return true
+        case .alertThirdButtonReturn: return await controller.saveSessionCopy()
+        default: return false
         }
     }
 
@@ -71,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return mainWindowController
     }
 
-    private func commandLineFileURLs() -> [URL] {
+    private func commandLineURLs() -> [URL] {
         var urls: [URL] = []
         var skipNext = false
         for arg in CommandLine.arguments.dropFirst() {
@@ -81,10 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 skipNext = arg == "-NSDocumentRevisionsDebugMode" || arg == "-AppleLanguages"
             } else {
                 let url = URL(fileURLWithPath: arg).standardizedFileURL
-                var isDirectory: ObjCBool = false
-                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
-                    urls.append(url)
-                }
+                if FileManager.default.fileExists(atPath: url.path) { urls.append(url) }
             }
         }
         return urls
@@ -92,19 +192,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Menu actions that also reopen a closed window
 
+    private func showActiveWindow() -> MainWindowController? {
+        let controller = activeController
+        controller?.showWindow(nil)
+        return controller
+    }
+
     @objc func newTab(_ sender: Any?) {
-        showMainWindow()?.newTab(sender)
+        showActiveWindow()?.newTab(sender)
     }
 
     @objc func openDocument(_ sender: Any?) {
-        showMainWindow()?.openDocument(sender)
+        showActiveWindow()?.openDocument(sender)
     }
 
     @objc func showSettings(_ sender: Any?) {
-        showMainWindow()?.toggleSettings()
+        showActiveWindow()?.toggleSettings()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        mainWindowController?.window?.attachedSheet == nil
+        activeController?.window?.attachedSheet == nil
     }
 }

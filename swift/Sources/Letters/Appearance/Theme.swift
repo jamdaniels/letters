@@ -76,6 +76,37 @@ enum Palette {
         light: srgb(0xF59E0B, alpha: 0.55),
         dark: srgb(0xF59E0B, alpha: 0.48)
     )
+
+    /// Behind code in Markdown.
+    static let codeFill = dynamic(
+        light: NSColor(white: 0, alpha: 0.04),
+        dark: NSColor(white: 1, alpha: 0.05),
+        highContrastLight: NSColor(white: 0, alpha: 0.08),
+        highContrastDark: NSColor(white: 1, alpha: 0.1)
+    )
+    /// The sidebar's edge, and table rows, quotes and rules in Markdown.
+    static let hairline = dynamic(
+        light: NSColor(white: 0, alpha: 0.1),
+        dark: NSColor(white: 1, alpha: 0.12),
+        highContrastLight: NSColor(white: 0, alpha: 0.35),
+        highContrastDark: NSColor(white: 1, alpha: 0.35)
+    )
+
+    /// Grip of the sidebar's divider.
+    static let grip = dynamic(
+        light: NSColor(white: 0, alpha: 0.2),
+        dark: NSColor(white: 1, alpha: 0.24),
+        highContrastLight: NSColor(white: 0, alpha: 0.5),
+        highContrastDark: NSColor(white: 1, alpha: 0.5)
+    )
+    static let gripHover = dynamic(light: NSColor(white: 0, alpha: 0.42), dark: NSColor(white: 1, alpha: 0.5))
+
+    // Code: a few muted hues, all at least 4.5 against `bg`; everything else keeps the text color.
+    static let codeKeyword = dynamic(light: srgb(0x8A4A6C), dark: srgb(0xCBA3BA))
+    static let codeString = dynamic(light: srgb(0x526C3D), dark: srgb(0xAABD92))
+    static let codeNumber = dynamic(light: srgb(0x95572B), dark: srgb(0xD4A985))
+    static let codeType = dynamic(light: srgb(0x3D6080), dark: srgb(0x97B4CD))
+
     static let dangerText = NSColor.systemRed
 
     static func cgColor(_ color: NSColor, for appearance: NSAppearance) -> CGColor {

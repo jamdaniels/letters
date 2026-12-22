@@ -9,6 +9,7 @@ public struct PersistedTab: Equatable, Sendable {
     public var encoding: TextEncoding
     public var diskVersion: FileVersion?
     public var editedAt: Date?
+    public var isPreview: Bool
 
     public init(
         id: UUID = UUID(),
@@ -17,7 +18,8 @@ public struct PersistedTab: Equatable, Sendable {
         dirty: Bool = false,
         encoding: TextEncoding = .utf8,
         diskVersion: FileVersion? = nil,
-        editedAt: Date? = nil
+        editedAt: Date? = nil,
+        isPreview: Bool = false
     ) {
         self.id = id
         self.content = content
@@ -26,6 +28,7 @@ public struct PersistedTab: Equatable, Sendable {
         self.encoding = encoding
         self.diskVersion = diskVersion
         self.editedAt = editedAt
+        self.isPreview = isPreview
     }
 
     public init(_ tab: TabRecord) {
@@ -36,7 +39,8 @@ public struct PersistedTab: Equatable, Sendable {
             dirty: tab.dirty,
             encoding: tab.encoding,
             diskVersion: tab.diskVersion,
-            editedAt: tab.editedAt
+            editedAt: tab.editedAt,
+            isPreview: tab.isPreview
         )
     }
 
@@ -52,7 +56,8 @@ public struct PersistedTab: Equatable, Sendable {
             diskVersion: diskVersion,
             encoding: encoding,
             // Sessions from before edit times were stored: fall back to the file's modification date.
-            editedAt: editedAt ?? diskVersion?.modificationDate
+            editedAt: editedAt ?? diskVersion?.modificationDate,
+            isPreview: isPreview
         )
     }
 }
@@ -66,6 +71,7 @@ extension PersistedTab: Codable {
         case encoding
         case disk_version
         case edited_at
+        case preview
     }
 
     /// Tolerates missing or invalid optional fields. Missing or non-string content is malformed.
@@ -78,7 +84,8 @@ extension PersistedTab: Codable {
             dirty: (try? c.decodeIfPresent(Bool.self, forKey: .dirty)) ?? false,
             encoding: (try? c.decodeIfPresent(TextEncoding.self, forKey: .encoding)) ?? .utf8,
             diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
-            editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at)
+            editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at),
+            isPreview: (try? c.decodeIfPresent(Bool.self, forKey: .preview)) ?? false
         )
     }
 
@@ -91,6 +98,32 @@ extension PersistedTab: Codable {
         try c.encode(encoding, forKey: .encoding)
         try c.encodeIfPresent(diskVersion, forKey: .disk_version)
         try c.encodeIfPresent(editedAt, forKey: .edited_at)
+        if isPreview { try c.encode(true, forKey: .preview) }
+    }
+}
+
+/// How a window was left. The main window has no folder.
+public struct WindowState: Codable, Equatable, Sendable {
+    /// Exact path of the folder shown in the sidebar.
+    public var folder: String?
+    /// False once the window was closed; a folder's session is then only kept for its drafts.
+    public var isOpen: Bool
+    public var isSidebarVisible: Bool
+    /// `NSWindow.frameDescriptor` of a folder window.
+    public var frame: String?
+
+    public init(folder: String? = nil, isOpen: Bool = true, isSidebarVisible: Bool = false, frame: String? = nil) {
+        self.folder = folder
+        self.isOpen = isOpen
+        self.isSidebarVisible = isSidebarVisible
+        self.frame = frame
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case folder
+        case isOpen = "is_open"
+        case isSidebarVisible = "sidebar_visible"
+        case frame
     }
 }
 
@@ -102,6 +135,7 @@ public struct SessionData: Equatable, Sendable {
     public var activeTab: Int
     public var settings: Settings
     public var recentlyClosed: ClosedTabHistory
+    public var window: WindowState
     /// Malformed tab and history entries dropped while decoding.
     var skippedEntries = 0
 
@@ -110,21 +144,30 @@ public struct SessionData: Equatable, Sendable {
         tabs: [PersistedTab] = [],
         activeTab: Int = 0,
         settings: Settings = Settings(),
-        recentlyClosed: ClosedTabHistory = ClosedTabHistory()
+        recentlyClosed: ClosedTabHistory = ClosedTabHistory(),
+        window: WindowState = WindowState()
     ) {
         self.tabs = tabs.isEmpty ? [PersistedTab()] : tabs
         self.activeTab = min(max(0, activeTab), self.tabs.count - 1)
         self.settings = settings
         self.recentlyClosed = recentlyClosed
+        self.window = window
+    }
+
+    /// Whether the session holds the only copy of some text.
+    public var hasDrafts: Bool {
+        tabs.contains { $0.dirty || ($0.filePath == nil && !$0.content.isEmpty) }
+            || recentlyClosed.entries.contains { !$0.isFileReference }
     }
 
     public static func fromState(
         tabs: [TabRecord],
         activeIndex: Int,
         settings: Settings,
-        recentlyClosed: ClosedTabHistory
+        recentlyClosed: ClosedTabHistory,
+        window: WindowState = WindowState()
     ) -> SessionData {
-        SessionData(tabs: tabs.map(PersistedTab.init), activeTab: activeIndex, settings: settings, recentlyClosed: recentlyClosed)
+        SessionData(tabs: tabs.map(PersistedTab.init), activeTab: activeIndex, settings: settings, recentlyClosed: recentlyClosed, window: window)
     }
 
     public func toTabRecords() -> [TabRecord] {
@@ -140,6 +183,7 @@ extension SessionData: Codable {
         case active_tab
         case settings
         case recently_closed
+        case window
     }
 
     /// A session without any valid tab is damaged, so the caller falls back to the backup.
@@ -158,7 +202,8 @@ extension SessionData: Codable {
             tabs: tabs,
             activeTab: (try? c.decodeIfPresent(Int.self, forKey: .active_tab)) ?? 0,
             settings: (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings(),
-            recentlyClosed: ClosedTabHistory(entries: history?.elements ?? [])
+            recentlyClosed: ClosedTabHistory(entries: history?.elements ?? []),
+            window: (try? c.decodeIfPresent(WindowState.self, forKey: .window)) ?? WindowState()
         )
         skippedEntries = lossyTabs.skipped + (history?.skipped ?? 0)
     }
@@ -171,6 +216,7 @@ extension SessionData: Codable {
         try c.encode(activeTab, forKey: .active_tab)
         try c.encode(settings, forKey: .settings)
         try c.encode(recentlyClosed, forKey: .recently_closed)
+        try c.encode(window, forKey: .window)
     }
 }
 

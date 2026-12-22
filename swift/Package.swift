@@ -10,6 +10,9 @@ let package = Package(
         .library(name: "LettersCore", targets: ["LettersCore"]),
         .executable(name: "letters", targets: ["Letters"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/PhraseHQ/HighlightKit.git", exact: "0.2.0"),
+    ],
     targets: [
         .target(
             name: "LettersCore",
@@ -17,7 +20,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Letters",
-            dependencies: ["LettersCore"],
+            dependencies: ["LettersCore", "HighlightKit"],
             path: "Sources/Letters"
         ),
         .testTarget(

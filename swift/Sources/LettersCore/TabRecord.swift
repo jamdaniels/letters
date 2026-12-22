@@ -33,6 +33,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public private(set) var encoding: TextEncoding
     /// When the content last changed (an edit in the app, or the file's modification date when loaded from disk).
     public private(set) var editedAt: Date?
+    /// Opened by a single click in the sidebar: the next file previewed replaces it. Editing or saving keeps it.
+    public private(set) var isPreview: Bool
     /// Bumped whenever `content` changes, so derived values (e.g. statistics) can be cached per revision.
     public private(set) var revision = 0
 
@@ -44,7 +46,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         diskSnapshot: String? = nil,
         diskVersion: FileVersion? = nil,
         encoding: TextEncoding = .utf8,
-        editedAt: Date? = nil
+        editedAt: Date? = nil,
+        isPreview: Bool = false
     ) {
         self.id = id
         self.content = content
@@ -54,10 +57,11 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         self.diskVersion = diskVersion
         self.encoding = encoding
         self.editedAt = editedAt
+        self.isPreview = self.filePath != nil && !self.dirty && isPreview
     }
 
     /// A clean tab linked to the document read from `url`.
-    public init(url: URL, document: LoadedDocument, id: UUID = UUID()) {
+    public init(url: URL, document: LoadedDocument, id: UUID = UUID(), isPreview: Bool = false) {
         self.init(
             id: id,
             content: document.text,
@@ -65,7 +69,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             diskSnapshot: document.text,
             diskVersion: document.version,
             encoding: document.encoding,
-            editedAt: document.version?.modificationDate
+            editedAt: document.version?.modificationDate,
+            isPreview: isPreview
         )
     }
 
@@ -110,8 +115,14 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         return "\(name.isEmpty ? LettersDefaults.tabTitle : name).txt"
     }
 
+    /// Turns a preview into a regular tab.
+    public mutating func keep() {
+        isPreview = false
+    }
+
     public mutating func updateContent(_ newContent: String) {
         content = newContent
+        isPreview = false
         editedAt = Date()
         revision += 1
         recomputeDirty()
@@ -120,6 +131,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// Records a successful write of `savedContent` (default: the current content). Later edits stay dirty.
     public mutating func markSaved(to url: URL, version: FileVersion?, encoding: TextEncoding, content savedContent: String? = nil) {
         filePath = url.standardizedFileURL.path
+        isPreview = false
         diskSnapshot = savedContent ?? content
         diskVersion = version
         self.encoding = encoding

@@ -107,8 +107,9 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
                 PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
-            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false),
-            recentlyClosed: history
+            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil),
+            recentlyClosed: history,
+            window: WindowState(folder: "/tmp/notes", isOpen: false, isSidebarVisible: true, frame: "0 0 900 640")
         )
         try SessionStore.save(original, to: url)
 
@@ -571,7 +572,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
     let fileA = URL(fileURLWithPath: "/tmp/letters_alpha.txt")
     let initialID = mgr.activeTabID
-    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .reusedUntouched(oldID: initialID))
+    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .reused(id: initialID))
     #expect(mgr.tabs.count == 1)
     #expect(mgr.activeTab.title == "letters_alpha.txt")
 
@@ -653,4 +654,147 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(restored.diskVersion == version, "the last known version survives, so the new file is not adopted")
         #expect(DiskFileIO.currentVersion(of: url) != restored.diskVersion, "saving reports a conflict")
     }
+}
+
+@Test func previewsReuseOneTabUntilKept() {
+    func url(_ name: String) -> URL { URL(filePath: "/tmp/letters-preview/\(name)") }
+    let manager = TabManager(tabs: [TabRecord(content: "draft")])
+    #expect(manager.openLoadedFile(url: url("a"), document: loadedDocument("a"), preview: true) == .appended)
+    let id = manager.activeTabID
+    #expect(manager.openLoadedFile(url: url("b"), document: loadedDocument("b"), preview: true) == .reused(id: id))
+    #expect(manager.tabs.map(\.content) == ["draft", "b"])
+
+    // Editing keeps the tab, so the next preview can't replace the edit.
+    manager.updateContent(id: id, content: "b, edited")
+    #expect(manager.openLoadedFile(url: url("c"), document: loadedDocument("c"), preview: true) == .appended)
+    #expect(manager.tabs.map(\.content) == ["draft", "b, edited", "c"])
+
+    // So does opening the file for good.
+    #expect(manager.openLoadedFile(url: url("c"), document: loadedDocument("c")) == .alreadyOpen(index: 2))
+    #expect(manager.openLoadedFile(url: url("d"), document: loadedDocument("d"), preview: true) == .appended)
+}
+
+// MARK: - Folders
+
+@Test func everyFolderHasItsOwnSession() throws {
+    try withTempDir { dir in
+        let folders = ["a", "b"].map { dir.appending(path: $0, directoryHint: .isDirectory) }
+        for folder in folders {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = SessionStore.sessionURL(forFolder: folder, in: dir)
+            #expect(url == SessionStore.sessionURL(forFolder: URL(filePath: folder.path), in: dir))
+            try SessionStore.save(SessionData(window: WindowState(folder: folder.path)), to: url)
+            _ = SessionStore.load(from: url)
+        }
+        #expect(SessionStore.folderSessionURLs(in: dir).count == 2, "backups are not sessions")
+
+        let removed = SessionStore.sessionURL(forFolder: folders[0], in: dir)
+        SessionStore.remove(at: removed)
+        #expect(SessionStore.folderSessionURLs(in: dir).map(\.lastPathComponent) == [SessionStore.sessionURL(forFolder: folders[1], in: dir).lastPathComponent])
+        guard case .fresh = SessionStore.load(from: removed).status else { Issue.record("the backup came back"); return }
+    }
+}
+
+@Test func draftsAreFoundInSessions() {
+    var history = ClosedTabHistory()
+    #expect(!SessionData(tabs: [PersistedTab(content: "saved", filePath: "/tmp/a"), PersistedTab()]).hasDrafts)
+    #expect(SessionData(tabs: [PersistedTab(content: "note")]).hasDrafts)
+    #expect(SessionData(tabs: [PersistedTab(content: "edited", filePath: "/tmp/a", dirty: true)]).hasDrafts)
+    history.push(TabRecord(content: "closed draft"), index: 0)
+    #expect(SessionData(recentlyClosed: history).hasDrafts)
+}
+
+@Test func folderTreeKeepsItsNodesOnRefresh() throws {
+    try withTempDir { dir in
+        let sub = dir.appending(path: "sub", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        for name in ["file10.txt", "file2.txt", ".hidden", "sub/inner.txt"] {
+            try Data().write(to: dir.appending(path: name))
+        }
+        let root = FileNode(url: dir)
+        #expect(root.children.map(\.name) == ["sub", "file2.txt", "file10.txt"])
+        let folder = root.children[0]
+        #expect(folder.children.map(\.name) == ["inner.txt"])
+        #expect(root.refresh().isEmpty)
+
+        try Data().write(to: dir.appending(path: "sub/new.txt"))
+        try FileManager.default.removeItem(at: dir.appending(path: "file2.txt"))
+        #expect(root.refresh().map(\.name) == [dir.lastPathComponent, "sub"])
+        #expect(root.children[0] === folder)
+        #expect(root.loadedNode(for: dir.appending(path: "sub/new.txt"))?.name == "new.txt")
+    }
+}
+
+// MARK: - Markdown
+
+@Test func markdownFillsTheGapsOfTheSystemParser() throws {
+    let blocks = MarkdownDocument.parse("""
+    ---
+    title: Plan
+    ---
+    # Heading
+
+    - [x] done
+    - [ ] open
+    - plain
+
+    | A | B |
+    |---|--:|
+    |   | 1 |
+    """)
+    #expect(blocks[0].kind == .metadata)
+    #expect(blocks[0].spans.map(\.text) == ["title: Plan"])
+    #expect(blocks[1].kind == .heading(level: 1))
+    #expect(blocks[1].line == 4, "lines count from the top of the file")
+
+    let markers = blocks[2...4].map { block -> MarkdownBlock.Marker? in
+        if case .item(_, _, let marker)? = block.containers.last { marker } else { nil }
+    }
+    #expect(markers == [.task(done: true), .task(done: false), .bullet])
+    #expect(blocks[2...4].map { $0.spans.map(\.text).joined() } == ["done", "open", "plain"])
+
+    guard case .table(let table) = try #require(blocks.last).kind else { Issue.record("no table"); return }
+    #expect(table.alignments == [.left, .right])
+    #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["A", "B"], ["", "1"]])
+}
+
+@Test func markdownReadsTheHTMLOfReadmes() throws {
+    let blocks = MarkdownDocument.parse("""
+    <p align="center">
+      <img src="icon.png" width="128" alt="Icon">
+    </p>
+
+    <h1 align="center">Fish &amp; Co</h1>
+
+    <div align="center">
+
+    A **tiny** app.<br>Press <kbd>K</kbd>.
+
+    </div>
+
+    Left <!-- hidden -->again.
+
+    <table>
+      <tr><td>a</td><td><b>1</b></td></tr>
+      <tr><td>b</td></tr>
+    </table>
+    """)
+    #expect(blocks.map(\.alignment) == [.center, .center, .center, .left, .left])
+    #expect(blocks[0].spans == [MarkdownSpan(text: "Icon", image: URL(string: "icon.png"), imageWidth: .points(128))])
+    #expect(blocks[1].kind == .heading(level: 1))
+    #expect(blocks[1].line == 5)
+    #expect(blocks.map { $0.spans.map(\.text).joined() }[1...3] == ["Fish & Co", "A tiny app.\u{2028}Press K.", "Left again."])
+    #expect(blocks[2].spans.filter { $0.style == .code }.map(\.text) == ["K"])
+
+    guard case .table(let table) = try #require(blocks.last).kind else { Issue.record("no table"); return }
+    #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["", ""], ["a", "1"], ["b", ""]], "the header is empty")
+}
+
+@Test func unclosedHTMLDoesNotSwallowTheText() {
+    let blocks = MarkdownDocument.parse("<p align=\"center\">\n<b>Logo\n\nText\n\n<table><tr><td>\n\ncell <\n")
+    #expect(blocks.first?.spans.map(\.text) == ["Logo"])
+    #expect(blocks[1].spans == [MarkdownSpan(text: "Text")])
+    #expect(blocks[1].alignment == .left)
+    guard case .table(let table)? = blocks.last?.kind else { Issue.record("no table"); return }
+    #expect(table.rows.last?.first?.map(\.text).joined() == "cell <")
 }

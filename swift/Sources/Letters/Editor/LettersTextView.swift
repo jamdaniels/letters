@@ -1,56 +1,17 @@
 import Cocoa
 import LettersCore
 
-/// Paints Find matches behind the text and fits the caret to it: `lineHeightMultiple` adds its extra space above
-/// the glyphs, and the caret spans a line's used rect, so used rects are trimmed to the text height.
-private final class EditorLayoutManager: NSLayoutManager {
-    var textLineHeight: CGFloat = 0
-    var findResult: FindResult = .empty
-
-    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
-        guard !findResult.matches.isEmpty, let length = textStorage?.length, let container = textContainers.first else { return }
-        let visible = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-        for index in findResult.matchIndices(overlapping: visible) {
-            let match = findResult.matches[index]
-            guard NSMaxRange(match) <= length else { break }
-            (index == findResult.activeIndex ? Palette.findActive : Palette.findMatch).setFill()
-            enumerateEnclosingRects(
-                forGlyphRange: glyphRange(forCharacterRange: match, actualCharacterRange: nil),
-                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                in: container
-            ) { rect, _ in
-                rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
-            }
-        }
-    }
-
-    override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
-        super.setLineFragmentRect(fragmentRect, forGlyphRange: glyphRange, usedRect: trimmed(usedRect))
-    }
-
-    override func setExtraLineFragmentRect(_ fragmentRect: NSRect, usedRect: NSRect, textContainer container: NSTextContainer) {
-        super.setExtraLineFragmentRect(fragmentRect, usedRect: trimmed(usedRect), textContainer: container)
-    }
-
-    private func trimmed(_ rect: NSRect) -> NSRect {
-        let extra = rect.height - textLineHeight
-        guard textLineHeight > 0, extra > 0 else { return rect }
-        var rect = rect
-        rect.origin.y += extra
-        rect.size.height = textLineHeight
-        return rect
-    }
-}
-
-final class LettersTextView: NSTextView {
-    var onFileURLsDropped: (([URL]) -> Void)?
-
+/// The plain-text editor. Code files are colored while the text itself stays plain.
+final class LettersTextView: DocumentTextView {
     private var appliedFont: NSFont?
     /// Whether the placeholder was visible after the last text change.
     private var showedPlaceholder = true
-    /// Whether the drag over the editor carries files to open; read once per drag.
-    private var isDraggingFiles = false
+    private var highlightTask: Task<Void, Never>?
+
+    /// Language of the code, or nil for text.
+    var language: String? {
+        didSet { if language != oldValue { updateHighlighting() } }
+    }
 
     static let paragraphStyle: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()
@@ -58,39 +19,10 @@ final class LettersTextView: NSTextView {
         return p
     }()
 
-    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
-        super.init(frame: frameRect, textContainer: container)
-        configureDefaults()
-    }
-
-    /// TextKit 1 stack with non-contiguous layout: fast for plain text and large files.
-    convenience init() {
-        let storage = NSTextStorage()
-        let layoutManager = EditorLayoutManager()
-        layoutManager.allowsNonContiguousLayout = true
-        storage.addLayoutManager(layoutManager)
-        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        container.widthTracksTextView = true
-        container.lineFragmentPadding = 0
-        layoutManager.addTextContainer(container)
-        self.init(frame: .zero, textContainer: container)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    private func configureDefaults() {
+    override init() {
+        super.init()
         isRichText = false
-        importsGraphics = false
         allowsUndo = true
-        usesFindBar = false
-        usesFindPanel = false
-        drawsBackground = false
-        isHorizontallyResizable = false
-        isVerticallyResizable = true
-        autoresizingMask = [.width]
-        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textContainerInset = NSSize(width: 26, height: 10)
         defaultParagraphStyle = LettersTextView.paragraphStyle
 
         // Plain-text ergonomics: keep native IME/accents, avoid unsolicited smart substitutions.
@@ -100,9 +32,10 @@ final class LettersTextView: NSTextView {
         isAutomaticDataDetectionEnabled = false
         isAutomaticLinkDetectionEnabled = false
         isGrammarCheckingEnabled = false
-
-        registerForDraggedTypes([.fileURL])
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 
     private func textAttributes(font: NSFont) -> [NSAttributedString.Key: Any] {
         [.font: font, .foregroundColor: Palette.text, .paragraphStyle: LettersTextView.paragraphStyle]
@@ -110,7 +43,7 @@ final class LettersTextView: NSTextView {
 
     private func adopt(font: NSFont) -> [NSAttributedString.Key: Any] {
         appliedFont = font
-        if let lm = layoutManager as? EditorLayoutManager {
+        if let lm = documentLayoutManager {
             lm.textLineHeight = ceil(lm.defaultLineHeight(for: font))
         }
         return textAttributes(font: font)
@@ -144,28 +77,34 @@ final class LettersTextView: NSTextView {
         showedPlaceholder = text.isEmpty
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
+        updateHighlighting()
         needsDisplay = true
     }
 
-    // MARK: - Find Highlights
+    // MARK: - Code colors
 
-    /// The layout manager paints the matches, so only the visible ones cost anything.
-    func applyFindHighlights(_ result: FindResult, selectAndScroll: Bool) {
-        setFindResult(result)
-        if selectAndScroll, let active = result.activeRange, let storage = textStorage, NSMaxRange(active) <= storage.length {
-            setSelectedRange(active)
-            scrollRangeToVisible(active)
+    /// Small texts are colored right away; larger ones in the background, and edits after a short pause.
+    private func updateHighlighting(afterEdit: Bool = false) {
+        highlightTask?.cancel()
+        guard let language, let length = textStorage?.length, length <= CodeHighlighter.maxLength else { return setHighlighting([]) }
+        let code = string
+        guard afterEdit || length > 20_000 else { return setHighlighting(CodeHighlighter.colors(for: code, language: language)) }
+        highlightTask = Task { [weak self] in
+            if afterEdit { try? await Task.sleep(for: .milliseconds(120)) }
+            guard !Task.isCancelled else { return }
+            let colors = await Task.detached(priority: .userInitiated) { CodeHighlighter.colors(for: code, language: language) }.value
+            guard !Task.isCancelled else { return }
+            self?.setHighlighting(colors)
         }
     }
 
-    func clearFindHighlights() {
-        setFindResult(.empty)
-    }
-
-    private func setFindResult(_ result: FindResult) {
-        guard let lm = layoutManager as? EditorLayoutManager, lm.findResult != result else { return }
-        lm.findResult = result
-        needsDisplay = true
+    /// Temporary attributes only affect drawing, so coloring never lays out text or lands in Undo.
+    private func setHighlighting(_ colors: [CodeHighlighter.ColoredRange]) {
+        guard let layoutManager, let length = textStorage?.length else { return }
+        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        for item in colors where NSMaxRange(item.range) <= length {
+            layoutManager.addTemporaryAttribute(.foregroundColor, value: item.role.color, forCharacterRange: item.range)
+        }
     }
 
     // MARK: - Placeholder
@@ -188,41 +127,12 @@ final class LettersTextView: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
+        if language != nil { updateHighlighting(afterEdit: true) }
         // Only the empty <-> non-empty transition affects the placeholder.
         let showsPlaceholder = textStorage?.length == 0
         if showsPlaceholder != showedPlaceholder {
             showedPlaceholder = showsPlaceholder
             needsDisplay = true
         }
-    }
-
-    // MARK: - Drag & Drop File Opening
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        isDraggingFiles = !FileDrop.fileURLs(from: sender).isEmpty
-        return isDraggingFiles ? .copy : super.draggingEntered(sender)
-    }
-
-    /// Keeps the operation from `draggingEntered`; NSTextView would judge the files as text to insert.
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        isDraggingFiles ? .copy : super.draggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = FileDrop.fileURLs(from: sender)
-        if !urls.isEmpty {
-            onFileURLsDropped?(urls)
-            return true
-        }
-        return super.performDragOperation(sender)
-    }
-}
-
-@MainActor
-enum FileDrop {
-    static func fileURLs(from info: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
-        return urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
     }
 }

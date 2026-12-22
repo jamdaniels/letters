@@ -7,6 +7,14 @@ public enum LettersDefaults {
     public static let fontSize = 15
     public static let minFontSize = 12
     public static let maxFontSize = 28
+    /// Longest line of text, in average characters.
+    public static let contentWidth = 90
+    public static let minContentWidth = 60
+    public static let maxContentWidth = 140
+    public static let contentWidthStep = 10
+    public static let sidebarWidth: CGFloat = 220
+    public static let minSidebarWidth: CGFloat = 200
+    public static let maxSidebarWidth: CGFloat = 420
     public static let defaultWindowWidth: CGFloat = 900
     public static let defaultWindowHeight: CGFloat = 640
     public static let minWindowWidth: CGFloat = 520
@@ -72,19 +80,36 @@ public struct Settings: Equatable, Sendable {
         didSet { customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     public var spellcheck: Bool
+    /// Longest line in characters, within `minContentWidth...maxContentWidth`; nil uses the full window width.
+    public var contentWidth: Int? {
+        didSet { contentWidth = contentWidth.map(Settings.clampContentWidth) }
+    }
 
     public init(
         theme: ThemePref = .auto,
         fontSize: Int = LettersDefaults.fontSize,
         fontPreset: FontPreset = .sans,
         customFont: String = "",
-        spellcheck: Bool = true
+        spellcheck: Bool = true,
+        contentWidth: Int? = LettersDefaults.contentWidth
     ) {
         self.theme = theme
         self.fontSize = Settings.clampFontSize(fontSize)
         self.fontPreset = fontPreset
         self.customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines)
         self.spellcheck = spellcheck
+        self.contentWidth = contentWidth.map(Settings.clampContentWidth)
+    }
+
+    public static func clampContentWidth(_ width: Int) -> Int {
+        min(max(width, LettersDefaults.minContentWidth), LettersDefaults.maxContentWidth)
+    }
+
+    /// The next wider or narrower width; full width comes after the widest one.
+    public func steppedContentWidth(wider: Bool) -> Int? {
+        guard let contentWidth else { return wider ? nil : LettersDefaults.maxContentWidth }
+        if wider, contentWidth >= LettersDefaults.maxContentWidth { return nil }
+        return Settings.clampContentWidth(contentWidth + (wider ? 1 : -1) * LettersDefaults.contentWidthStep)
     }
 
     public static func clampFontSize(_ size: Int) -> Int {
@@ -99,6 +124,8 @@ extension Settings: Codable {
         case font_preset
         case custom_font
         case spellcheck
+        /// 0 is the full window width.
+        case content_width
     }
 
     public init(from decoder: any Decoder) throws {
@@ -115,7 +142,8 @@ extension Settings: Codable {
             fontSize: size(.font_size) ?? LettersDefaults.fontSize,
             fontPreset: FontPreset(normalized: string(.font_preset)),
             customFont: string(.custom_font) ?? "",
-            spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true
+            spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
+            contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth
         )
     }
 
@@ -126,5 +154,6 @@ extension Settings: Codable {
         try c.encode(fontPreset, forKey: .font_preset)
         try c.encode(customFont, forKey: .custom_font)
         try c.encode(spellcheck, forKey: .spellcheck)
+        try c.encode(contentWidth ?? 0, forKey: .content_width)
     }
 }

@@ -1,0 +1,15 @@
+{
+  "originHash" : "6e2589c43949b6ca6473e5a914a5e554b3442c8fe5a412505411a03cf5d308bb",
+  "pins" : [
+    {
+      "identity" : "highlightkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/PhraseHQ/HighlightKit.git",
+      "state" : {
+        "revision" : "524c185b0553756498c1b6a1765e8d119c4623a6",
+        "version" : "0.2.0"
+      }
+    }
+  ],
+  "version" : 3
+}

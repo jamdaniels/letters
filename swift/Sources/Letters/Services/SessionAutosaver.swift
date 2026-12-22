@@ -12,7 +12,7 @@ struct SessionSavingDisabledError: LocalizedError {
 final class SessionAutosaver {
     let url: URL
     /// False when saving would replace a damaged session that couldn't be preserved.
-    let isEnabled: Bool
+    private(set) var isEnabled: Bool
     var onFailure: ((any Error) -> Void)?
 
     private let snapshot: () -> SessionData
@@ -79,6 +79,13 @@ final class SessionAutosaver {
         let url = url
         try queue.sync { try SessionStore.save(session, to: url) }
         failureReported = false
+    }
+
+    /// Deletes the session and stops saving, once its window is closed for good.
+    func discard() {
+        cancelPending()
+        isEnabled = false
+        queue.sync { SessionStore.remove(at: url) }
     }
 
     private func cancelPending() {

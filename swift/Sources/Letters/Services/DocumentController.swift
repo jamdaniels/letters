@@ -4,7 +4,8 @@ import LettersCore
 @MainActor
 protocol DocumentControllerDelegate: AnyObject {
     var window: NSWindow? { get }
-    /// Called after tabs changed. `replaced`: tabs whose text changed outside their editor; `removed`: closed tabs.
+    /// Called after tabs changed. `replaced`: tabs whose text changed outside their editor; `removed`: closed tabs
+    /// and tabs that now hold another file.
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>)
 }
 
@@ -16,6 +17,8 @@ final class DocumentController {
     private(set) var closedTabs: ClosedTabHistory
     weak var delegate: DocumentControllerDelegate?
     private var savingTabIDs: Set<UUID> = []
+    /// Counts previews, so a slow read can't replace a file clicked later.
+    private var previewRequest = 0
 
     init(tabs: TabManager, closedTabs: ClosedTabHistory) {
         self.tabs = tabs
@@ -28,31 +31,35 @@ final class DocumentController {
 
     // MARK: - Open
 
-    func runOpenPanel() async {
-        guard let window = delegate?.window else { return }
+    /// Lets the user choose files and folders.
+    func runOpenPanel(foldersOnly: Bool = false) async -> [URL] {
+        guard let window = delegate?.window else { return [] }
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseFiles = !foldersOnly
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        guard await panel.beginSheetModal(for: window) == .OK else { return }
-        await open(panel.urls)
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : []
     }
 
-    func open(_ urls: [URL]) async {
+    func open(_ urls: [URL], preview: Bool = false) async {
+        previewRequest += 1
+        let request = previewRequest
         for url in urls {
             let document: LoadedDocument
             do {
                 document = try await Self.read(url)
+                guard !preview || request == previewRequest else { return }
             } catch {
+                guard !preview || request == previewRequest else { return }
                 await presentError(error, title: "Couldn’t open “\(url.lastPathComponent)”")
                 continue
             }
-            switch tabs.openLoadedFile(url: url, document: document) {
+            switch tabs.openLoadedFile(url: url, document: document, preview: preview) {
             case .alreadyOpen(let index):
                 notify()
                 await reconcile(tabs.tabs[index].id, with: document)
-            case .reusedUntouched(let oldID):
-                notify(replaced: [oldID])
+            case .reused(let id):
+                notify(removed: [id])
             case .appended:
                 notify()
             }

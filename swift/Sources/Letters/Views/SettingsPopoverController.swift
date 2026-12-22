@@ -24,17 +24,10 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         target: self,
         action: #selector(decreaseFontSize)
     )
-    private lazy var sizeResetButton: NSButton = {
-        let btn = NSButton(title: "15 pt", target: self, action: #selector(resetFontSize))
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.bezelStyle = .accessoryBarAction
-        btn.isBordered = true
-        btn.showsBorderOnlyWhileMouseInside = true
-        btn.focusRingType = .none
-        btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
-        btn.toolTip = "Reset font size to \(LettersDefaults.fontSize) pt (⌘0)"
-        return btn
-    }()
+    private lazy var sizeResetButton = makeValueButton(
+        tooltip: "Reset font size to \(LettersDefaults.fontSize) pt (⌘0)",
+        action: #selector(resetFontSize)
+    )
     private lazy var plusButton = NSButton.makeSymbolButton(
         symbolName: "plus",
         pointSize: 11.5,
@@ -65,6 +58,26 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         return button
     }()
     private let customFontHint = NSTextField(labelWithString: "")
+    private lazy var narrowerButton = NSButton.makeSymbolButton(
+        symbolName: "minus",
+        pointSize: 11.5,
+        weight: .medium,
+        tooltip: "Shorter Lines",
+        target: self,
+        action: #selector(decreaseContentWidth)
+    )
+    private lazy var widthResetButton = makeValueButton(
+        tooltip: "Reset to \(LettersDefaults.contentWidth) characters per line",
+        action: #selector(resetContentWidth)
+    )
+    private lazy var widerButton = NSButton.makeSymbolButton(
+        symbolName: "plus",
+        pointSize: 11.5,
+        weight: .medium,
+        tooltip: "Longer Lines",
+        target: self,
+        action: #selector(increaseContentWidth)
+    )
     private let spellcheckSwitch = NSSwitch()
 
     private var customFontCommit: Task<Void, Never>?
@@ -98,6 +111,47 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         return label
     }
 
+    /// The value between the minus and plus buttons; clicking it restores the default.
+    private func makeValueButton(tooltip: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: "", target: self, action: action)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.bezelStyle = .accessoryBarAction
+        btn.isBordered = true
+        btn.showsBorderOnlyWhileMouseInside = true
+        btn.focusRingType = .none
+        btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        btn.toolTip = tooltip
+        return btn
+    }
+
+    private func makeStepperRow(_ title: String, minus: NSButton, value: NSButton, plus: NSButton, valueWidth: CGFloat) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let label = makeSectionLabel(title)
+        [label, minus, value, plus].forEach(row.addSubview)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 26),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+            plus.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            plus.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            plus.widthAnchor.constraint(equalToConstant: 26),
+            plus.heightAnchor.constraint(equalToConstant: 24),
+
+            value.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -2),
+            value.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            value.widthAnchor.constraint(equalToConstant: valueWidth),
+            value.heightAnchor.constraint(equalToConstant: 24),
+
+            minus.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -2),
+            minus.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            minus.widthAnchor.constraint(equalToConstant: 26),
+            minus.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        return row
+    }
+
     private func buildUI() {
         let content = NSStackView()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -126,35 +180,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         themeSegment.widthAnchor.constraint(equalTo: themeGroup.widthAnchor).isActive = true
 
         // 2. Font Size
-        let sizeRow = NSView()
-        sizeRow.translatesAutoresizingMaskIntoConstraints = false
-        let sizeLabel = makeSectionLabel("Font Size")
-        sizeRow.addSubview(sizeLabel)
-        sizeRow.addSubview(minusButton)
-        sizeRow.addSubview(sizeResetButton)
-        sizeRow.addSubview(plusButton)
-
-        NSLayoutConstraint.activate([
-            sizeRow.heightAnchor.constraint(equalToConstant: 26),
-            sizeLabel.leadingAnchor.constraint(equalTo: sizeRow.leadingAnchor),
-            sizeLabel.centerYAnchor.constraint(equalTo: sizeRow.centerYAnchor),
-
-            plusButton.trailingAnchor.constraint(equalTo: sizeRow.trailingAnchor),
-            plusButton.centerYAnchor.constraint(equalTo: sizeRow.centerYAnchor),
-            plusButton.widthAnchor.constraint(equalToConstant: 26),
-            plusButton.heightAnchor.constraint(equalToConstant: 24),
-
-            sizeResetButton.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -2),
-            sizeResetButton.centerYAnchor.constraint(equalTo: sizeRow.centerYAnchor),
-            sizeResetButton.widthAnchor.constraint(equalToConstant: 52),
-            sizeResetButton.heightAnchor.constraint(equalToConstant: 24),
-
-            minusButton.trailingAnchor.constraint(equalTo: sizeResetButton.leadingAnchor, constant: -2),
-            minusButton.centerYAnchor.constraint(equalTo: sizeRow.centerYAnchor),
-            minusButton.widthAnchor.constraint(equalToConstant: 26),
-            minusButton.heightAnchor.constraint(equalToConstant: 24),
-        ])
-
+        let sizeRow = makeStepperRow("Font Size", minus: minusButton, value: sizeResetButton, plus: plusButton, valueWidth: 52)
         content.addArrangedSubview(sizeRow)
         sizeRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
@@ -212,7 +238,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         customRow.widthAnchor.constraint(equalTo: customGroup.widthAnchor).isActive = true
 
-        // 5. Spellcheck native NSSwitch toggle
+        // 5. Line length
+        let widthRow = makeStepperRow("Max Line Width", minus: narrowerButton, value: widthResetButton, plus: widerButton, valueWidth: 76)
+        content.addArrangedSubview(widthRow)
+        widthRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+
+        // 6. Spellcheck native NSSwitch toggle
         let spellRow = NSView()
         spellRow.translatesAutoresizingMaskIntoConstraints = false
         let spellLabel = makeSectionLabel("Spellcheck")
@@ -257,6 +288,10 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         sizeResetButton.title = "\(s.fontSize) pt"
         minusButton.isEnabled = s.fontSize > LettersDefaults.minFontSize
         plusButton.isEnabled = s.fontSize < LettersDefaults.maxFontSize
+
+        widthResetButton.title = s.contentWidth.map { "\($0) chars" } ?? "Full"
+        narrowerButton.isEnabled = s.contentWidth != LettersDefaults.minContentWidth
+        widerButton.isEnabled = s.contentWidth != nil
 
         if let fontIdx = FontPreset.allCases.firstIndex(of: s.fontPreset) {
             fontSegment.selectedSegment = fontIdx
@@ -304,6 +339,16 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         next.fontSize = size
         guard next != settings else { return }
         settings = next
+        delegate?.settingsDidChange(settings)
+    }
+
+    @objc private func decreaseContentWidth() { setContentWidth(settings.steppedContentWidth(wider: false)) }
+    @objc private func increaseContentWidth() { setContentWidth(settings.steppedContentWidth(wider: true)) }
+    @objc private func resetContentWidth() { setContentWidth(LettersDefaults.contentWidth) }
+
+    private func setContentWidth(_ width: Int?) {
+        guard width != settings.contentWidth else { return }
+        settings.contentWidth = width
         delegate?.settingsDidChange(settings)
     }
 

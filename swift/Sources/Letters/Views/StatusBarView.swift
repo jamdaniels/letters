@@ -5,6 +5,7 @@ final class StatusBarView: NSView {
     static let barHeight: CGFloat = 38
 
     var onCopyAll: (() -> Void)?
+    var onReadingToggle: (() -> Void)?
     var onSettingsToggle: (() -> Void)?
 
     private let statsLabel = NSTextField(labelWithString: "")
@@ -25,6 +26,18 @@ final class StatusBarView: NSView {
         button.isGhost = true
         return button
     }()
+    private lazy var readingButton: FlatButton = {
+        let button = FlatButton(
+            symbolName: "square.and.pencil",
+            pointSize: 12,
+            tooltip: "Edit (⌘E)",
+            diameter: 28,
+            target: self,
+            action: #selector(readingButtonClicked)
+        )
+        button.isGhost = true
+        return button
+    }()
     private lazy var settingsButton: FlatButton = {
         let button = FlatButton(
             symbolName: "gearshape",
@@ -38,11 +51,31 @@ final class StatusBarView: NSView {
         return button
     }()
 
+    /// Room for the statistics beside an open sidebar's edge; nil without one.
+    var sidebarWidth: CGFloat? {
+        didSet {
+            sidebarConstraint.constant = (sidebarWidth ?? 0) - 10
+            sidebarConstraint.isActive = sidebarWidth != nil
+        }
+    }
+    private lazy var sidebarConstraint = editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: leadingAnchor)
+
     var settingsAnchorView: NSView { settingsButton }
 
     var canCopy: Bool {
         get { copyButton.isEnabled }
         set { copyButton.isEnabled = newValue }
+    }
+
+    /// Whether the tab is shown for reading; nil when it can only be edited.
+    var isReading: Bool? {
+        didSet {
+            readingButton.isHidden = isReading == nil
+            guard isReading != oldValue, let isReading else { return }
+            let label = isReading ? "Edit (⌘E)" : "Read (⌘E)"
+            readingButton.image = .symbol(isReading ? "square.and.pencil" : "book", pointSize: 12, weight: .medium, label: label)
+            readingButton.toolTip = label
+        }
     }
 
     override init(frame frameRect: NSRect) {
@@ -65,7 +98,8 @@ final class StatusBarView: NSView {
         editedLabel.translatesAutoresizingMaskIntoConstraints = false
         editedLabel.font = statsLabel.font
         editedLabel.textColor = Palette.textMuted
-        editedLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        editedLabel.lineBreakMode = .byTruncatingTail
+        editedLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(editedLabel)
 
         // "Today" becomes "Yesterday" at midnight without an edit.
@@ -73,6 +107,8 @@ final class StatusBarView: NSView {
             MainActor.assumeIsolated { self?.updateEditedLabel() }
         }
 
+        readingButton.isHidden = true
+        addSubview(readingButton)
         addSubview(copyButton)
         addSubview(settingsButton)
 
@@ -83,7 +119,10 @@ final class StatusBarView: NSView {
             statsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             editedLabel.leadingAnchor.constraint(equalTo: statsLabel.trailingAnchor),
             editedLabel.firstBaselineAnchor.constraint(equalTo: statsLabel.firstBaselineAnchor),
-            editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: copyButton.leadingAnchor, constant: -8),
+            editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: readingButton.leadingAnchor, constant: -8),
+
+            readingButton.trailingAnchor.constraint(equalTo: copyButton.leadingAnchor, constant: -2),
+            readingButton.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
             copyButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -95,6 +134,10 @@ final class StatusBarView: NSView {
 
     @objc private func copyButtonClicked() {
         onCopyAll?()
+    }
+
+    @objc private func readingButtonClicked() {
+        onReadingToggle?()
     }
 
     /// Shows a checkmark on the copy button for two seconds.

@@ -32,6 +32,7 @@ enum MainMenu {
         file.add("Show in Finder", #selector(MainWindowController.showInFinder(_:)))
         file.addItem(.separator())
         file.add("Close Tab", #selector(MainWindowController.closeTab(_:)), "w")
+        file.add("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
 
         let edit = main.addSubmenu("Edit")
         edit.add("Undo", Selector(("undo:")), "z")
@@ -48,6 +49,9 @@ enum MainMenu {
         edit.add("Find Previous", #selector(MainWindowController.findPreviousMatch(_:)), "g", [.command, .shift])
 
         let view = main.addSubmenu("View")
+        view.add("Show Sidebar", #selector(MainWindowController.toggleFileSidebar(_:)), "b")
+        view.add("Edit Markdown", #selector(MainWindowController.toggleReading(_:)), "e")
+        view.addItem(.separator())
         view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "+")
         view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "=", hidden: true)
         view.add("Decrease Font Size", #selector(MainWindowController.decreaseTextSize(_:)), "-")

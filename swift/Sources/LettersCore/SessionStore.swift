@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum SessionLoadStatus: Sendable {
@@ -11,7 +12,7 @@ public enum SessionLoadStatus: Sendable {
 }
 
 public struct SessionLoadResult: Sendable {
-    public let session: SessionData
+    public var session: SessionData
     public let status: SessionLoadStatus
     /// Copy of the damaged session file, if one was made.
     public let damagedCopyURL: URL?
@@ -29,6 +30,31 @@ public enum SessionStore {
 
     public static func defaultSessionURL() -> URL {
         defaultDirectory().appending(path: "swift-session.json", directoryHint: .notDirectory)
+    }
+
+    /// Every folder window has its own session, named after the folder's identity.
+    public static func sessionURL(forFolder folder: URL, in directory: URL = defaultDirectory()) -> URL {
+        let digest = SHA256.hash(data: Data(FileIdentity.key(for: folder).utf8))
+        let name = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return folderSessionsDirectory(in: directory).appending(path: "\(name).json", directoryHint: .notDirectory)
+    }
+
+    /// Sessions of all folders, open or kept for their drafts. Backups and damaged copies have a longer extension.
+    public static func folderSessionURLs(in directory: URL = defaultDirectory()) -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: folderSessionsDirectory(in: directory), includingPropertiesForKeys: nil)
+        return (files ?? [])
+            .filter { $0.pathExtension == "json" && !$0.deletingPathExtension().lastPathComponent.contains(".") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func folderSessionsDirectory(in directory: URL) -> URL {
+        directory.appending(path: "swift-folders", directoryHint: .isDirectory)
+    }
+
+    /// Forgets a session and its backup.
+    public static func remove(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: backupURL(for: url))
     }
 
     static func backupURL(for url: URL) -> URL {
