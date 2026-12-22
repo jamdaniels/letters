@@ -183,28 +183,35 @@ class DocumentTextView: NSTextView {
 
     // MARK: - Cursor
 
-    // NSTextView sets its cursor anywhere in its frame, also below the scroll bar that lies over it.
+    // NSTextView sets its cursor anywhere in its frame, also below the scroll bar and buttons that lie over it.
 
     override func mouseEntered(with event: NSEvent) {
-        if !showsScrollerCursor(event) { super.mouseEntered(with: event) }
+        if !showsArrowCursor(event) { super.mouseEntered(with: event) }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if !showsScrollerCursor(event) { super.mouseMoved(with: event) }
+        if !showsArrowCursor(event) { super.mouseMoved(with: event) }
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if !showsScrollerCursor(event) { super.cursorUpdate(with: event) }
+        if !showsArrowCursor(event) { super.cursorUpdate(with: event) }
     }
 
-    private func showsScrollerCursor(_ event: NSEvent) -> Bool {
-        guard let scrollView = enclosingScrollView, let scroller = scrollView.verticalScroller else { return false }
-        let point = scroller.convert(event.locationInWindow, from: nil)
-        // While faded out, the scroller lets the mouse through. Its middle tells, as its edges always do.
-        let middle = scroller.convert(NSPoint(x: scroller.bounds.midX, y: point.y), to: scrollView.superview)
-        guard scroller.bounds.contains(point), scrollView.hitTest(middle) === scroller else { return false }
+    private func showsArrowCursor(_ event: NSEvent) -> Bool {
+        guard isOverButton(event.locationInWindow) || isOverScroller(event.locationInWindow) else { return false }
         NSCursor.arrow.set()
         return true
+    }
+
+    /// Whether a button of the view is at a point in the window.
+    func isOverButton(_ location: NSPoint) -> Bool { false }
+
+    private func isOverScroller(_ location: NSPoint) -> Bool {
+        guard let scrollView = enclosingScrollView, let scroller = scrollView.verticalScroller else { return false }
+        let point = scroller.convert(location, from: nil)
+        // While faded out, the scroller lets the mouse through. Its middle tells, as its edges always do.
+        let middle = scroller.convert(NSPoint(x: scroller.bounds.midX, y: point.y), to: scrollView.superview)
+        return scroller.bounds.contains(point) && scrollView.hitTest(middle) === scroller
     }
 
     // MARK: - Drag & Drop File Opening

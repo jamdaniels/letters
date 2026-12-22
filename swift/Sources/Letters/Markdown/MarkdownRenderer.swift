@@ -366,7 +366,7 @@ extension NSFont {
 // MARK: - Text blocks
 
 /// A block that draws its own background, inside its margins.
-private class DrawnBlock: NSTextBlock {
+class DrawnBlock: NSTextBlock {
     override init() {
         super.init()
         // AppKit ignores a block without a width when its text has line spacing.
@@ -379,11 +379,16 @@ private class DrawnBlock: NSTextBlock {
     func drawContent(in rect: NSRect) {}
 
     override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView?, characterRange charRange: NSRange, layoutManager: NSLayoutManager) {
+        drawContent(in: contentRect(in: frameRect))
+    }
+
+    /// The block's frame without its margins.
+    func contentRect(in frameRect: NSRect) -> NSRect {
         var rect = frameRect
         rect.origin.x += width(for: .margin, edge: .minX)
         rect.size.width -= width(for: .margin, edge: .minX)
         rect.size.height -= width(for: .margin, edge: .maxY)
-        drawContent(in: rect)
+        return rect
     }
 
     fileprivate func set(_ value: CGFloat, _ layer: NSTextBlock.Layer, _ edge: NSRectEdge) {
@@ -391,7 +396,7 @@ private class DrawnBlock: NSTextBlock {
     }
 }
 
-private final class CodeBlock: DrawnBlock {
+final class CodeBlock: DrawnBlock {
     convenience init(indent: CGFloat, padding: CGFloat, spacing: CGFloat) {
         self.init()
         set(indent, .margin, .minX)

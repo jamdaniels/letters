@@ -36,6 +36,12 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Source line to scroll to once the text is there.
     private var pendingLine: Int?
 
+    private var codeBlocks: [(block: CodeBlock, range: NSRange)] = []
+    private let copyButton = CodeCopyButton()
+    /// The code block under the mouse, which shows the copy button.
+    private var hoveredCode: CodeBlock?
+    private var scrollObserver: (any NSObjectProtocol)?
+
     override init() {
         super.init()
         isEditable = false
@@ -47,6 +53,9 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
             .cursor: NSCursor.pointingHand,
         ]
         setAccessibilityLabel("Markdown")
+        copyButton.isHidden = true
+        copyButton.onCopy = { [weak self] in self?.copyHoveredCode() ?? false }
+        addSubview(copyButton)
     }
 
     @available(*, unavailable)
@@ -85,7 +94,9 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         pendingLine = nil
         let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40)).render(blocks)
         anchors = rendered.anchors
+        hideCopyButton()
         textStorage?.setAttributedString(rendered.text)
+        findCodeBlocks()
         if let line { scroll(toLine: line) }
         onRendered?()
     }
@@ -111,6 +122,93 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
             target = range.location
         }
         scrollToTop(character: target)
+    }
+
+    // MARK: - Copying code
+
+    private func findCodeBlocks() {
+        codeBlocks = []
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let block = (value as? NSParagraphStyle)?.textBlocks.last as? CodeBlock else { return }
+            codeBlocks.append((block, range))
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateCopyButton(at: event.locationInWindow)
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hideCopyButton()
+        super.mouseExited(with: event)
+    }
+
+    override func isOverButton(_ location: NSPoint) -> Bool {
+        !copyButton.isHidden && copyButton.frame.contains(convert(location, from: nil))
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        scrollObserver.map(NotificationCenter.default.removeObserver)
+        scrollObserver = nil
+        hideCopyButton()
+        guard let clipView = superview as? NSClipView else { return }
+        // Scrolling moves the text below the mouse. It hides the button or keeps it in sight, but never brings up another.
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clipView, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let hovered = self.hoveredCode, let window = self.window else { return }
+                self.updateCopyButton(at: window.mouseLocationOutsideOfEventStream, only: hovered)
+            }
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width { hideCopyButton() }
+        super.setFrameSize(newSize)
+    }
+
+    private func updateCopyButton(at location: NSPoint, only block: CodeBlock? = nil) {
+        guard let (code, rect) = code(at: convert(location, from: nil)), block == nil || code === block else { return hideCopyButton() }
+        if code !== hoveredCode { copyButton.reset() }
+        hoveredCode = code
+        let size = CodeCopyButton.diameter
+        let margin = min(6, (rect.height - size) / 2)
+        // At the top right, or of a block that starts further up, as high as it can be seen.
+        let y = min(max(rect.minY, visibleRect.minY) + margin, rect.maxY - margin - size)
+        copyButton.setFrameOrigin(NSPoint(x: (rect.maxX - margin - size).rounded(), y: y.rounded()))
+        copyButton.isHidden = false
+    }
+
+    private func hideCopyButton() {
+        hoveredCode = nil
+        copyButton.isHidden = true
+        copyButton.reset()
+    }
+
+    /// The code block at a point, and its area.
+    private func code(at point: NSPoint) -> (CodeBlock, NSRect)? {
+        guard !codeBlocks.isEmpty, visibleRect.contains(point), let layoutManager, let textContainer else { return nil }
+        let origin = textContainerOrigin
+        let visible = layoutManager.characterRange(
+            forGlyphRange: layoutManager.glyphRange(forBoundingRect: visibleRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer),
+            actualGlyphRange: nil
+        )
+        for (block, range) in codeBlocks where NSIntersectionRange(range, visible).length > 0 {
+            let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
+            let rect = block.contentRect(in: layoutManager.boundsRect(for: block, at: glyph, effectiveRange: nil)).offsetBy(dx: origin.x, dy: origin.y)
+            if rect.contains(point) { return (block, rect) }
+        }
+        return nil
+    }
+
+    private func copyHoveredCode() -> Bool {
+        guard let storage = textStorage, var range = codeBlocks.first(where: { $0.block === hoveredCode })?.range else { return false }
+        if NSMaxRange(range) < storage.length { range.length -= 1 }  // the line break before the next block
+        let code = (storage.string as NSString).substring(with: range)
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(code, forType: .string)
     }
 
     // MARK: - Links
