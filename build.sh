@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds "Letters Swift.app" (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
+# Builds "Letters.app" (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
 # Usage: ./build.sh [build|test|run|install|all]
 set -euo pipefail
 
@@ -8,8 +8,8 @@ cd "$SCRIPT_DIR"
 
 MIN_MACOS="26.0"
 VERSION="0.1.0"
-BUNDLE_ID="app.letters.swift"
-APP_NAME="Letters Swift"
+BUNDLE_ID="com.jamdaniels.letters"
+APP_NAME="Letters"
 BUILD_DIR="$SCRIPT_DIR/.build/app"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 INSTALL_DIR="$HOME/Applications"
