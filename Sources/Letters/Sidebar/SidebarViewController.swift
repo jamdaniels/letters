@@ -137,12 +137,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func rowClicked() {
         guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
         open(node, preview: true)
-        // A click selects the folder's row too.
+        // The keyboard may have left the selection on another row.
         if node.isDirectory { selectActiveFile() }
     }
 
     @objc private func rowDoubleClicked() {
-        guard let node = node(atRow: outlineView.clickedRow), node !== root, !node.isDirectory else { return }
+        guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
+        // Two quick clicks open a folder and close it again.
+        guard !node.isDirectory else { return rowClicked() }
         if node.isText { open(node, preview: false) } else { NSWorkspace.shared.open(node.url) }
     }
 
@@ -220,6 +222,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         (item as? FileNode) !== root
     }
 
+    /// The open file stays selected, whatever else is clicked: only a click that opens another file moves the selection.
+    /// The keyboard reaches every row.
+    func selectionShouldChange(in outlineView: NSOutlineView) -> Bool {
+        guard self.outlineView.isHandlingClick, let event = NSApp.currentEvent else { return true }
+        let row = outlineView.row(at: outlineView.convert(event.locationInWindow, from: nil))
+        guard let node = node(atRow: row), row != outlineView.selectedRow else { return false }
+        return !node.isDirectory && node.isText
+    }
+
     func outlineViewItemDidExpand(_ notification: Notification) { selectActiveFileIfNoneSelected() }
     func outlineViewItemDidCollapse(_ notification: Notification) { selectActiveFileIfNoneSelected() }
 
@@ -240,6 +251,15 @@ private extension FileNode {
     }
 }
 
+private extension NSEvent {
+    var asSingleClick: NSEvent? {
+        NSEvent.mouseEvent(
+            with: type, location: locationInWindow, modifierFlags: modifierFlags, timestamp: timestamp, windowNumber: windowNumber,
+            context: nil, eventNumber: eventNumber, clickCount: 1, pressure: pressure
+        )
+    }
+}
+
 // MARK: - Views
 
 private final class FileOutlineView: NSOutlineView {
@@ -254,6 +274,8 @@ private final class FileOutlineView: NSOutlineView {
     private static let chevronGap: CGFloat = 6
 
     var onOpen: (() -> Void)?
+    /// From the press of the mouse to its release.
+    private(set) var isHandlingClick = false
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         super.frameOfOutlineCell(atRow: row).offsetBy(dx: Self.leading, dy: 0)
@@ -266,6 +288,16 @@ private final class FileOutlineView: NSOutlineView {
         frame.size.width = max(0, bounds.width - x - Self.trailingRowInset - 6)
         frame.origin.x = x
         return frame
+    }
+
+    /// Of several quick clicks on a folder, AppKit drops the third. Here each one counts, so a folder opens and closes as
+    /// fast as it is clicked.
+    override func mouseDown(with event: NSEvent) {
+        isHandlingClick = true
+        defer { isHandlingClick = false }
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        guard event.clickCount > 2, row >= 0, isExpandable(item(atRow: row)), let click = event.asSingleClick else { return super.mouseDown(with: event) }
+        super.mouseDown(with: click)
     }
 
     override func keyDown(with event: NSEvent) {
