@@ -105,6 +105,12 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Called whenever the text was replaced, e.g. to search it again.
     var onRendered: (() -> Void)?
 
+    /// AppKit draws a block's background only along with its text. A strip that shows just the space around the text,
+    /// e.g. while scrolling, would stay empty, so the text nearby is always included.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect.insetBy(dx: 0, dy: -3 * (renderedFont?.pointSize ?? 0)))
+    }
+
     // MARK: - Position in the source
 
     var firstVisibleLine: Int {
