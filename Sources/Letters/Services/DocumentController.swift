@@ -131,7 +131,7 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
-        guard let tab = tabs.tab(id: id) else { return false }
+        guard let tab = tabs.tab(id: id), !tab.isImage else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
@@ -159,7 +159,7 @@ final class DocumentController {
 
     @discardableResult
     func saveAs(_ id: UUID) async -> Bool {
-        guard let window = delegate?.window, let tab = tabs.tab(id: id) else { return false }
+        guard let window = delegate?.window, let tab = tabs.tab(id: id), !tab.isImage else { return false }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = true

@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 public enum TextEncoding: String, Codable, Sendable {
     case utf8
@@ -14,12 +16,14 @@ public enum TextEncoding: String, Codable, Sendable {
 public enum DocumentError: LocalizedError, Equatable, Sendable {
     case unsupportedEncoding
     case binaryContent
+    case unreadableImage
     case folderMissing
 
     public var errorDescription: String? {
         switch self {
         case .unsupportedEncoding: "Letters can only open UTF-8 or UTF-16 plain-text files."
         case .binaryContent: "This file isn’t plain text."
+        case .unreadableImage: "This image is damaged or in a format Letters can’t show."
         case .folderMissing: "The folder containing this file no longer exists."
         }
     }
@@ -61,11 +65,14 @@ public struct LoadedDocument: Equatable, Sendable {
     public let text: String
     public let encoding: TextEncoding
     public let version: FileVersion?
+    /// Images have no text; they are drawn from their file.
+    public let isImage: Bool
 
-    public init(text: String, encoding: TextEncoding = .utf8, version: FileVersion? = nil) {
+    public init(text: String, encoding: TextEncoding = .utf8, version: FileVersion? = nil, isImage: Bool = false) {
         self.text = text
         self.encoding = encoding
         self.version = version
+        self.isImage = isImage
     }
 }
 
@@ -74,8 +81,19 @@ public enum DiskFileIO {
     public static func readDocument(at url: URL) throws -> LoadedDocument {
         // Stat before reading: a change in between then shows up as a conflict instead of going unnoticed.
         let version = currentVersion(of: url)
+        if isImage(fileName: url.lastPathComponent) {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 else { throw DocumentError.unreadableImage }
+            return LoadedDocument(text: "", version: version, isImage: true)
+        }
         let (text, encoding) = try decode(Data(contentsOf: url))
         return LoadedDocument(text: text, encoding: encoding, version: version)
+    }
+
+    /// By its name. SVG files are text.
+    public static func isImage(fileName: String) -> Bool {
+        guard let type = UTType(filenameExtension: (fileName as NSString).pathExtension) else { return false }
+        return type.conforms(to: .image) && !type.conforms(to: .text)
     }
 
     /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.

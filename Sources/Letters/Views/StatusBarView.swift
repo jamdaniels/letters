@@ -219,7 +219,15 @@ final class StatusBarView: NSView {
     /// Without statistics (not counted yet) the word count shows as a dash.
     func update(stats: TextStats?, editedAt: Date?) {
         let words = stats.map { "\($0.words)" } ?? "–"
-        let text = "\(words) \(stats?.words == 1 ? "word" : "words")"
+        update(text: "\(words) \(stats?.words == 1 ? "word" : "words")", editedAt: editedAt)
+    }
+
+    /// Size of an image in pixels; a dash if it can't be shown.
+    func update(imageSize: NSSize?, editedAt: Date?) {
+        update(text: imageSize.map { "\(Int($0.width)) × \(Int($0.height))" } ?? "–", editedAt: editedAt)
+    }
+
+    private func update(text: String, editedAt: Date?) {
         if statsLabel.stringValue != text {
             statsLabel.stringValue = text
         }

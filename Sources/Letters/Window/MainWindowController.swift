@@ -9,7 +9,7 @@ private extension NSToolbarItem.Identifier {
 
 private extension TabPresentation {
     init(_ tab: TabRecord) {
-        self.init(id: tab.id, title: tab.title, filePath: tab.filePath, isDirty: tab.dirty, isPreview: tab.isPreview)
+        self.init(id: tab.id, title: tab.title, filePath: tab.filePath, isDirty: tab.dirty, isPreview: tab.isPreview, canSave: !tab.isImage)
     }
 }
 
@@ -84,6 +84,7 @@ final class MainWindowController: NSWindowController,
     /// caret, selection, and scroll offset across tab switches.
     private var editorPanes: [UUID: EditorPane] = [:]
     private var mountedPaneID: UUID?
+    private let imageView = ImageDocumentView()
 
     /// Per tab: the latest statistics and the content revision they count.
     private var stats: [UUID: (revision: Int, stats: TextStats)] = [:]
@@ -361,9 +362,13 @@ final class MainWindowController: NSWindowController,
         EditorStyle(font: editorFont, contentWidth: settings.contentWidth, spellcheck: settings.spellcheck)
     }
 
-    private var activeEditorPane: EditorPane {
-        ensureEditorPane(for: tabManager.activeTab)
+    /// Nil if the active tab shows an image.
+    private var activeEditorPane: EditorPane? {
+        tabManager.activeTab.isImage ? nil : ensureEditorPane(for: tabManager.activeTab)
     }
+
+    /// What the active tab shows.
+    private var activeView: NSView { activeEditorPane?.textView ?? imageView }
 
     private func discardPane(id: UUID) {
         editorPanes.removeValue(forKey: id)
@@ -375,16 +380,14 @@ final class MainWindowController: NSWindowController,
     /// editors lazily, when they are shown.
     private func mountActiveEditorPane(focus: Bool) {
         let active = tabManager.activeTab
-        let pane = ensureEditorPane(for: active)
+        guard let pane = activeEditorPane else { return mountImage(of: active, focus: focus) }
         pane.update(tab: active, style: editorStyle)
 
         var focus = focus
         if mountedPaneID != active.id || editorScrollView.documentView !== pane.textView {
             let clipView = editorScrollView.contentView
-            if let oldID = mountedPaneID, oldID != active.id, let oldPane = editorPanes[oldID] {
-                oldPane.textView.clearFindHighlights()
-                oldPane.savedScrollOffset = clipView.bounds.minY
-            }
+            leaveMountedPane(for: active.id)
+            imageView.clear()
             // The text view may have missed window resizes while it was not shown.
             pane.textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: pane.textView.frame.height))
             pane.textView.layoutManager?.ensureLayout(
@@ -402,6 +405,26 @@ final class MainWindowController: NSWindowController,
         if focus {
             window?.makeFirstResponder(pane.textView)
         }
+    }
+
+    private func mountImage(of tab: TabRecord, focus: Bool) {
+        var focus = focus
+        if mountedPaneID != tab.id || editorScrollView.documentView !== imageView {
+            leaveMountedPane(for: tab.id)
+            imageView.setFrameSize(editorScrollView.contentSize)
+            editorScrollView.documentView = imageView
+            mountedPaneID = tab.id
+            statusBarView.resetCopied()
+            focus = true
+        }
+        imageView.show(tab)
+        if focus { window?.makeFirstResponder(imageView) }
+    }
+
+    private func leaveMountedPane(for id: UUID) {
+        guard let oldID = mountedPaneID, oldID != id, let oldPane = editorPanes[oldID] else { return }
+        oldPane.textView.clearFindHighlights()
+        oldPane.savedScrollOffset = editorScrollView.contentView.bounds.minY
     }
 
     // MARK: - UI Synchronization
@@ -440,7 +463,8 @@ final class MainWindowController: NSWindowController,
         let revision = tab.revision
         statsTask?.cancel()
         statusBarView.canCopy = !tab.content.isEmpty
-        statusBarView.isReading = activeEditorPane.canRead ? activeEditorPane.isReading : nil
+        statusBarView.isReading = activeEditorPane.flatMap { $0.canRead ? $0.isReading : nil }
+        if tab.isImage { return statusBarView.update(imageSize: imageView.pixelSize, editedAt: tab.editedAt) }
         if let cached = stats[id], cached.revision == revision {
             return statusBarView.update(stats: cached.stats, editedAt: tab.editedAt)
         }
@@ -528,8 +552,7 @@ final class MainWindowController: NSWindowController,
 
     /// Switches a Markdown file between reading and editing, staying at the same place in the text.
     @objc func toggleReading(_ sender: Any?) {
-        let pane = activeEditorPane
-        guard pane.canRead else { return }
+        guard let pane = activeEditorPane, pane.canRead else { return }
         let line = pane.firstVisibleLine
         pane.toggleReading()
         syncAllUI(focusEditor: true)
@@ -649,21 +672,24 @@ final class MainWindowController: NSWindowController,
         guard let window, window.isVisible, window.attachedSheet == nil else { return false }
         switch menuItem.action {
         case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
-            return !documents.isSaving(tabManager.activeTabID)
+            return !tabManager.activeTab.isImage && !documents.isSaving(tabManager.activeTabID)
         case #selector(reopenClosedTab(_:)):
             return !documents.closedTabs.isEmpty
         case #selector(toggleFileSidebar(_:)):
             menuItem.title = windowState.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar"
             return true
         case #selector(toggleReading(_:)):
-            menuItem.title = activeEditorPane.isReading || !activeEditorPane.canRead ? "Edit Markdown" : "Read Markdown"
-            return activeEditorPane.canRead
+            let pane = activeEditorPane
+            menuItem.title = pane?.canRead == true && pane?.isReading == false ? "Read Markdown" : "Edit Markdown"
+            return pane?.canRead == true
+        case #selector(toggleFindBar(_:)):
+            return isFindVisible || !tabManager.activeTab.isImage
         case #selector(showInFinder(_:)):
             return tabManager.activeTab.fileURL != nil
         case #selector(copyAll(_:)):
             return !tabManager.activeTab.content.isEmpty
         case #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)):
-            return !isFindVisible || !currentFindResult.matches.isEmpty
+            return isFindVisible ? !currentFindResult.matches.isEmpty : !tabManager.activeTab.isImage
         case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)):
             return tabManager.tabs.count > 1
         case #selector(increaseTextSize(_:)):
@@ -685,7 +711,7 @@ final class MainWindowController: NSWindowController,
         if tabManager.selectTab(id: id) {
             tabsDidChange(focusEditor: true)
         } else {
-            window?.makeFirstResponder(activeEditorPane.textView)
+            window?.makeFirstResponder(activeView)
         }
     }
 
@@ -716,7 +742,7 @@ final class MainWindowController: NSWindowController,
 
     private func showFindBar() {
         // Pre-fill from a short single-line selection.
-        let editor = activeEditorPane.textView
+        guard let editor = activeEditorPane?.textView else { return }
         let selection = editor.selectedRange()
         if selection.length > 0, selection.length <= 120 {
             let selected = (editor.string as NSString).substring(with: selection)
@@ -734,8 +760,8 @@ final class MainWindowController: NSWindowController,
         guard isFindVisible else { return }
         findBarView.isHidden = true
         currentFindResult = .empty
-        activeEditorPane.textView.clearFindHighlights()
-        window?.makeFirstResponder(activeEditorPane.textView)
+        activeEditorPane?.textView.clearFindHighlights()
+        window?.makeFirstResponder(activeView)
     }
 
     private func stepFind(forward: Bool) {
@@ -743,17 +769,15 @@ final class MainWindowController: NSWindowController,
         guard !currentFindResult.matches.isEmpty else { return }
         currentFindResult = FindEngine.step(result: currentFindResult, forward: forward)
         findBarView.update(result: currentFindResult)
-        activeEditorPane.textView.applyFindHighlights(currentFindResult, selectAndScroll: true)
+        activeEditorPane?.textView.applyFindHighlights(currentFindResult, selectAndScroll: true)
     }
 
     private func rerunFind(preserveActiveIndex: Bool, selectAndScroll: Bool) {
         let query = findBarView.query
-        let pane = activeEditorPane
-
-        if query.isEmpty {
+        guard let pane = activeEditorPane, !query.isEmpty else {
             currentFindResult = .empty
             findBarView.update(result: .empty)
-            pane.textView.clearFindHighlights()
+            activeEditorPane?.textView.clearFindHighlights()
             return
         }
 
@@ -822,7 +846,7 @@ final class MainWindowController: NSWindowController,
             applyGlassSidebar()
         }
         editorFont = FontResolver.resolve(settings: settings).font
-        activeEditorPane.update(tab: tabManager.activeTab, style: editorStyle)
+        activeEditorPane?.update(tab: tabManager.activeTab, style: editorStyle)
         settingsPopover.update(settings: settings)
         autosaver.schedule()
     }

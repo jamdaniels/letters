@@ -10,6 +10,7 @@ public struct PersistedTab: Equatable, Sendable {
     public var diskVersion: FileVersion?
     public var editedAt: Date?
     public var isPreview: Bool
+    public var isImage: Bool
 
     public init(
         id: UUID = UUID(),
@@ -19,7 +20,8 @@ public struct PersistedTab: Equatable, Sendable {
         encoding: TextEncoding = .utf8,
         diskVersion: FileVersion? = nil,
         editedAt: Date? = nil,
-        isPreview: Bool = false
+        isPreview: Bool = false,
+        isImage: Bool = false
     ) {
         self.id = id
         self.content = content
@@ -29,6 +31,7 @@ public struct PersistedTab: Equatable, Sendable {
         self.diskVersion = diskVersion
         self.editedAt = editedAt
         self.isPreview = isPreview
+        self.isImage = isImage
     }
 
     public init(_ tab: TabRecord) {
@@ -40,7 +43,8 @@ public struct PersistedTab: Equatable, Sendable {
             encoding: tab.encoding,
             diskVersion: tab.diskVersion,
             editedAt: tab.editedAt,
-            isPreview: tab.isPreview
+            isPreview: tab.isPreview,
+            isImage: tab.isImage
         )
     }
 
@@ -57,7 +61,8 @@ public struct PersistedTab: Equatable, Sendable {
             encoding: encoding,
             // Sessions from before edit times were stored: fall back to the file's modification date.
             editedAt: editedAt ?? diskVersion?.modificationDate,
-            isPreview: isPreview
+            isPreview: isPreview,
+            isImage: isImage
         )
     }
 }
@@ -72,6 +77,7 @@ extension PersistedTab: Codable {
         case disk_version
         case edited_at
         case preview
+        case image
     }
 
     /// Tolerates missing or invalid optional fields. Missing or non-string content is malformed.
@@ -85,7 +91,8 @@ extension PersistedTab: Codable {
             encoding: (try? c.decodeIfPresent(TextEncoding.self, forKey: .encoding)) ?? .utf8,
             diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
             editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at),
-            isPreview: (try? c.decodeIfPresent(Bool.self, forKey: .preview)) ?? false
+            isPreview: (try? c.decodeIfPresent(Bool.self, forKey: .preview)) ?? false,
+            isImage: (try? c.decodeIfPresent(Bool.self, forKey: .image)) ?? false
         )
     }
 
@@ -99,6 +106,7 @@ extension PersistedTab: Codable {
         try c.encodeIfPresent(diskVersion, forKey: .disk_version)
         try c.encodeIfPresent(editedAt, forKey: .edited_at)
         if isPreview { try c.encode(true, forKey: .preview) }
+        if isImage { try c.encode(true, forKey: .image) }
     }
 }
 

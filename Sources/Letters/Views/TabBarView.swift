@@ -9,6 +9,7 @@ struct TabPresentation {
     let isDirty: Bool
     /// Shown in italics; the next file previewed takes its place.
     let isPreview: Bool
+    let canSave: Bool
 }
 
 @MainActor
@@ -239,7 +240,7 @@ private final class TabItemView: NSView {
             menu.addItem(item)
         }
         menu.autoenablesItems = false
-        add("Save", #selector(menuSave))
+        add("Save", #selector(menuSave), enabled: tab.canSave)
         add("Reveal in Finder", #selector(menuReveal), enabled: tab.filePath != nil)
         menu.addItem(.separator())
         add("Close Tab", #selector(closeClicked))

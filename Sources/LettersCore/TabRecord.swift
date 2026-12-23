@@ -65,6 +65,9 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public private(set) var editedAt: Date?
     /// Opened by a single click in the sidebar: the next file previewed replaces it. Editing or saving keeps it.
     public private(set) var isPreview: Bool
+    /// The file is an image: the tab has no text and is never saved. Kept with the tab, not derived from the name,
+    /// so an image renamed to ".txt" can't be overwritten with text.
+    public private(set) var isImage: Bool
     /// Bumped whenever `content` changes, so derived values (e.g. statistics) can be cached per revision.
     public private(set) var revision = 0
 
@@ -77,12 +80,14 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         diskVersion: FileVersion? = nil,
         encoding: TextEncoding = .utf8,
         editedAt: Date? = nil,
-        isPreview: Bool = false
+        isPreview: Bool = false,
+        isImage: Bool = false
     ) {
         self.id = id
         self.content = content
         self.filePath = filePath?.isEmpty == false ? filePath : nil
-        self.dirty = self.filePath != nil && dirty
+        self.isImage = self.filePath != nil && isImage
+        self.dirty = self.filePath != nil && !self.isImage && dirty
         self.diskSnapshot = diskSnapshot
         self.diskVersion = diskVersion
         self.encoding = encoding
@@ -100,7 +105,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             diskVersion: document.version,
             encoding: document.encoding,
             editedAt: document.version?.modificationDate,
-            isPreview: isPreview
+            isPreview: isPreview,
+            isImage: document.isImage
         )
     }
 
@@ -188,6 +194,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         diskSnapshot = document.text
         diskVersion = document.version
         encoding = document.encoding
+        isImage = document.isImage
         recomputeDirty()
     }
 
@@ -199,7 +206,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     }
 
     private mutating func recomputeDirty() {
-        guard filePath != nil else {
+        guard filePath != nil, !isImage else {
             dirty = false
             return
         }

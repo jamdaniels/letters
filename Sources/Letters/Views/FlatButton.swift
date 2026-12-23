@@ -88,4 +88,10 @@ final class FlatButton: NSButton {
     override func mouseExited(with event: NSEvent) {
         isHovered = false
     }
+
+    /// A button that hides under the mouse gets no `mouseExited`.
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+    }
 }

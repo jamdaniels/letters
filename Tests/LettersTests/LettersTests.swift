@@ -901,3 +901,32 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(!FileManager.default.fileExists(atPath: old.path))
     }
 }
+
+// MARK: - Images
+
+@Test func imageTabsAreNeverDirtyOrMistakenForText() throws {
+    try withTempDir { dir in
+        let png = dir.appending(path: "a.png")
+        try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")).write(to: png)
+        let document = try DiskFileIO.readDocument(at: png)
+        #expect(document.isImage)
+
+        // Renamed to a text file and restored, it stays an image: as empty text it could be saved over the file.
+        let tabs = TabManager()
+        tabs.openLoadedFile(url: png, document: document)
+        try DiskFileIO.rename(png, to: "a.txt")
+        #expect(tabs.followRename(of: png, to: "a.txt"))
+        let encoded = try JSONEncoder().encode(PersistedTab(tabs.activeTab))
+        var restored = try JSONDecoder().decode(PersistedTab.self, from: encoded).toTabRecord()
+        #expect(restored.isImage)
+        restored.markDiskFileMissing()
+        #expect(!restored.dirty)
+
+        let damaged = dir.appending(path: "b.png")
+        try Data("text".utf8).write(to: damaged)
+        #expect(throws: DocumentError.unreadableImage) { try DiskFileIO.readDocument(at: damaged) }
+        let svg = dir.appending(path: "c.svg")
+        try Data("<svg/>".utf8).write(to: svg)
+        #expect(try DiskFileIO.readDocument(at: svg).text == "<svg/>")
+    }
+}

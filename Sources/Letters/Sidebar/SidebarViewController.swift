@@ -155,7 +155,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
         // Two quick clicks open a folder and close it again.
         guard !node.isDirectory else { return rowClicked() }
-        if node.isText { open(node, preview: false) } else { NSWorkspace.shared.open(node.url) }
+        if node.isOpenable { open(node, preview: false) } else { NSWorkspace.shared.open(node.url) }
     }
 
     private func openSelectedRow() {
@@ -170,7 +170,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             } else {
                 outlineView.animator().expandItem(node)
             }
-        } else if node.isText {
+        } else if node.isOpenable {
             delegate?.sidebarDidOpenFile(node.url, preview: preview)
         }
     }
@@ -255,7 +255,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard self.outlineView.isHandlingClick, let event = NSApp.currentEvent else { return true }
         let row = outlineView.row(at: outlineView.convert(event.locationInWindow, from: nil))
         guard let node = node(atRow: row), row != outlineView.selectedRow else { return false }
-        return !node.isDirectory && node.isText
+        return !node.isDirectory && node.isOpenable
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) { selectActiveFileIfNoneSelected() }
@@ -268,12 +268,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 }
 
 private extension FileNode {
-    /// False for images, archives and other files that are certainly not text.
-    var isText: Bool {
+    /// Text and images. False for archives, videos and other files that are certainly neither.
+    var isOpenable: Bool {
+        if DiskFileIO.isImage(fileName: name) { return true }
         let fileExtension = (name as NSString).pathExtension
         // Known code first: ".ts" is also a video format.
         guard !fileExtension.isEmpty, CodeHighlighter.language(fileExtension) == nil, let type = UTType(filenameExtension: fileExtension) else { return true }
-        return ![UTType.image, .audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
+        return ![UTType.audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
             .contains { type.conforms(to: $0) } || type.conforms(to: .text)
     }
 }
@@ -412,7 +413,7 @@ private final class FileCellView: NSTableCellView {
         label.stringValue = node.name
         label.font = .systemFont(ofSize: isTitle ? 12 : 14, weight: isTitle ? .semibold : .regular)
         label.textColor = isTitle ? Palette.textMuted : Palette.text
-        alphaValue = isTitle || node.isDirectory || node.isText ? 1 : 0.45
+        alphaValue = isTitle || node.isDirectory || node.isOpenable ? 1 : 0.45
         toolTip = isTitle ? node.url.path : nil
     }
 }
