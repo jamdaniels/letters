@@ -51,7 +51,7 @@ enum MainMenu {
 
         let view = main.addSubmenu("View")
         view.add("Show Sidebar", #selector(MainWindowController.toggleFileSidebar(_:)), "b")
-        view.add("Edit Markdown", #selector(MainWindowController.toggleReading(_:)), "e")
+        view.add("Edit File", #selector(MainWindowController.toggleReading(_:)), "e")
         view.addItem(.separator())
         view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "+")
         view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "=", hidden: true)

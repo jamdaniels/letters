@@ -96,6 +96,24 @@ public enum DiskFileIO {
         return type.conforms(to: .image) && !type.conforms(to: .text)
     }
 
+    public static func isHTML(fileName: String) -> Bool {
+        ["html", "htm"].contains((fileName as NSString).pathExtension.lowercased())
+    }
+
+    public static func isSVG(fileName: String) -> Bool {
+        (fileName as NSString).pathExtension.lowercased() == "svg"
+    }
+
+    /// A file an HTML page uses and its MIME type. Nil outside `folders`, also through a symlink.
+    public static func readPageResource(at url: URL, in folders: [URL]) -> (Data, String)? {
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard folders.contains(where: { file.pathComponents.starts(with: $0.standardizedFileURL.resolvingSymlinksInPath().pathComponents) }),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let data = try? Data(contentsOf: file)
+        else { return nil }
+        return (data, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+    }
+
     /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.
     @discardableResult
     public static func writeDocument(_ text: String, encoding: TextEncoding, to url: URL) throws -> FileVersion {

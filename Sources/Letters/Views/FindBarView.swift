@@ -108,6 +108,13 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         counterLabel.textColor = (!result.query.isEmpty && !hasMatches) ? Palette.dangerText : .secondaryLabelColor
     }
 
+    /// For a page, whose matches aren't counted.
+    func update(isFound: Bool) {
+        counterLabel.stringValue = isFound ? "" : "0 matches"
+        for segment in 0...1 { navControl.setEnabled(isFound, forSegment: segment) }
+        counterLabel.textColor = Palette.dangerText
+    }
+
     @objc private func navClicked() {
         if navControl.selectedSegment == 0 {
             delegate?.findBarDidRequestPrevious()

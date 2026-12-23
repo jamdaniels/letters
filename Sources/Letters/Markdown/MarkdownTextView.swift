@@ -237,14 +237,4 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         }
         return true
     }
-
-    // MARK: - Keyboard
-
-    override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " {
-            if event.modifierFlags.contains(.shift) { scrollPageUp(nil) } else { scrollPageDown(nil) }
-        } else {
-            super.keyDown(with: event)
-        }
-    }
 }

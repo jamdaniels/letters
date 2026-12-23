@@ -10,20 +10,34 @@ final class LettersTextView: DocumentTextView {
 
     /// Language of the code, or nil for text.
     var language: String? {
-        didSet { if language != oldValue { updateHighlighting() } }
+        didSet {
+            guard language != oldValue else { return }
+            updateHighlighting()
+            // Corrections, completions and spaces added around pasted words would change code.
+            let isProse = language == nil
+            isAutomaticSpellingCorrectionEnabled = isProse && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
+            isAutomaticTextCompletionEnabled = isProse && NSSpellChecker.isAutomaticTextCompletionEnabled
+            smartInsertDeleteEnabled = isProse
+            inlinePredictionType = isProse ? .default : .no
+        }
     }
 
-    static let paragraphStyle: NSParagraphStyle = {
+    private static func paragraphStyle(font: NSFont? = nil) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineHeightMultiple = 1.4
+        if let font, font.isFixedPitch {
+            // The default tab stops don't match the characters and end after twelve.
+            p.tabStops = []
+            p.defaultTabInterval = 4 * (" " as NSString).size(withAttributes: [.font: font]).width
+        }
         return p
-    }()
+    }
 
     override init() {
         super.init()
         isRichText = false
         allowsUndo = true
-        defaultParagraphStyle = LettersTextView.paragraphStyle
+        defaultParagraphStyle = Self.paragraphStyle()
 
         // Plain-text ergonomics: keep native IME/accents, avoid unsolicited smart substitutions.
         isAutomaticQuoteSubstitutionEnabled = false
@@ -38,7 +52,7 @@ final class LettersTextView: DocumentTextView {
     required init?(coder: NSCoder) { nil }
 
     private func textAttributes(font: NSFont) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: Palette.text, .paragraphStyle: LettersTextView.paragraphStyle]
+        [.font: font, .foregroundColor: Palette.text, .paragraphStyle: Self.paragraphStyle(font: font)]
     }
 
     private func adopt(font: NSFont) -> [NSAttributedString.Key: Any] {
@@ -61,12 +75,14 @@ final class LettersTextView: DocumentTextView {
             storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
             storage.endEditing()
         }
+        updateLineNumbers()
         needsDisplay = true
     }
 
     func apply(spellcheck: Bool) {
         if isContinuousSpellCheckingEnabled != spellcheck {
             isContinuousSpellCheckingEnabled = spellcheck
+            if !spellcheck { setSpellingState(0, range: NSRange(location: 0, length: textStorage?.length ?? 0)) }
         }
     }
 
@@ -78,17 +94,19 @@ final class LettersTextView: DocumentTextView {
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
         updateHighlighting()
+        updateLineNumbers()
         needsDisplay = true
     }
 
     // MARK: - Code colors
 
-    /// Small texts are colored right away; larger ones in the background, and edits after a short pause.
+    /// Small texts are colored right away, which takes about 10 ms at most; larger ones in the background, and edits of
+    /// those after a short pause.
     private func updateHighlighting(afterEdit: Bool = false) {
         highlightTask?.cancel()
         guard let language, let length = textStorage?.length, length <= CodeHighlighter.maxLength else { return setHighlighting([]) }
         let code = string
-        guard afterEdit || length > 20_000 else { return setHighlighting(CodeHighlighter.colors(for: code, language: language)) }
+        guard length > 20_000 else { return setHighlighting(CodeHighlighter.colors(for: code, language: language)) }
         highlightTask = Task { [weak self] in
             if afterEdit { try? await Task.sleep(for: .milliseconds(120)) }
             guard !Task.isCancelled else { return }
@@ -107,6 +125,100 @@ final class LettersTextView: DocumentTextView {
         }
     }
 
+    // MARK: - Line breaks and indentation
+
+    /// Keeps the file's kind of line break and, in code, the indentation.
+    override func insertNewline(_ sender: Any?) {
+        let text = string as NSString
+        let firstBreak = text.rangeOfCharacter(from: .newlines).location
+        let isCRLF = firstBreak != NSNotFound && firstBreak + 1 < text.length && text.substring(with: NSRange(location: firstBreak, length: 2)) == "\r\n"
+        let indentation = language == nil ? "" : lineBeforeSelection.prefix { $0 == " " || $0 == "\t" }
+        guard isCRLF || !indentation.isEmpty else { return super.insertNewline(sender) }
+        insertText((isCRLF ? "\r\n" : "\n") + indentation, replacementRange: selectedRange())
+    }
+
+    /// In code, Tab indents like the rest of the file, or all selected lines.
+    override func insertTab(_ sender: Any?) {
+        guard language != nil else { return super.insertTab(sender) }
+        if (string as NSString).substring(with: selectedRange()).contains(where: \.isNewline) {
+            replaceSelectedLines { $0.indented($1) }
+        } else {
+            insertText(indentation.insertion(after: lineBeforeSelection), replacementRange: selectedRange())
+        }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard language != nil else { return super.insertBacktab(sender) }
+        replaceSelectedLines { $0.outdented($1) }
+    }
+
+    private var indentation: CodeIndentation {
+        CodeIndentation(of: string, fallback: ["go", "makefile", "mk"].contains(language) ? "\t" : "    ")
+    }
+
+    private var lineBeforeSelection: String {
+        let text = string as NSString
+        let location = selectedRange().location
+        let start = text.lineRange(for: NSRange(location: location, length: 0)).location
+        return text.substring(with: NSRange(location: start, length: location - start))
+    }
+
+    private func replaceSelectedLines(_ change: (CodeIndentation, String) -> String) {
+        let selection = selectedRange()
+        let range = (string as NSString).lineRange(for: selection)
+        let lines = (string as NSString).substring(with: range)
+        let changed = change(indentation, lines)
+        guard changed != lines else { return }
+        insertText(changed, replacementRange: range)
+        let length = (changed as NSString).length
+        // A caret stays at its place in the line.
+        setSelectedRange(selection.length > 0
+            ? NSRange(location: range.location, length: length)
+            : NSRange(location: max(range.location, selection.location + length - range.length), length: 0))
+    }
+
+    // MARK: - Line numbers
+
+    var showsLineNumbers = false {
+        didSet { if showsLineNumbers != oldValue { updateLineNumbers() } }
+    }
+    /// Where each line starts; empty without line numbers.
+    private var lineStarts: [Int] = []
+
+    private func updateLineNumbers() {
+        let old = lineStarts.count
+        lineStarts = showsLineNumbers ? LineIndex.starts(in: string) : []
+        guard let font = appliedFont, showsLineNumbers || old > 0 else { return }
+        let digits = max(2, String(lineStarts.count).count)
+        gutterWidth = showsLineNumbers ? (CGFloat(digits) * ("0" as NSString).size(withAttributes: [.font: font]).width + 18).rounded(.up) : 0
+        // The lines below an edit move.
+        if lineStarts.count != old { needsDisplay = true }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard showsLineNumbers, let layoutManager, let textContainer, let font = appliedFont, let length = textStorage?.length else { return }
+        let origin = textContainerOrigin
+        guard rect.minX < origin.x else { return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.placeholder]
+        func draw(_ number: Int, y: CGFloat) {
+            let label = "\(number)" as NSString
+            label.draw(at: NSPoint(x: origin.x - 18 - label.size(withAttributes: attributes).width, y: origin.y + y), withAttributes: attributes)
+        }
+        let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -bounds.width, dy: 0), in: textContainer)
+        let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        for line in LineIndex.line(at: characters.location, in: lineStarts)..<lineStarts.count {
+            let start = lineStarts[line]
+            guard start < length else {
+                // The empty line after the last line break.
+                if layoutManager.extraLineFragmentTextContainer != nil { draw(line + 1, y: layoutManager.extraLineFragmentUsedRect.minY) }
+                break
+            }
+            guard start < NSMaxRange(characters) else { break }
+            draw(line + 1, y: layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: start), effectiveRange: nil).minY)
+        }
+    }
+
     // MARK: - Placeholder
 
     override func draw(_ dirtyRect: NSRect) {
@@ -115,7 +227,7 @@ final class LettersTextView: DocumentTextView {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font ?? NSFont.systemFont(ofSize: CGFloat(LettersDefaults.fontSize)),
             .foregroundColor: Palette.placeholder,
-            .paragraphStyle: LettersTextView.paragraphStyle,
+            .paragraphStyle: Self.paragraphStyle(),
         ]
         let origin = textContainerOrigin
         let width = bounds.width - origin.x * 2
@@ -128,6 +240,7 @@ final class LettersTextView: DocumentTextView {
     override func didChangeText() {
         super.didChangeText()
         if language != nil { updateHighlighting(afterEdit: true) }
+        updateLineNumbers()
         // Only the empty <-> non-empty transition affects the placeholder.
         let showsPlaceholder = textStorage?.length == 0
         if showsPlaceholder != showedPlaceholder {

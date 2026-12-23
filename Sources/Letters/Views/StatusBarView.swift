@@ -75,13 +75,13 @@ final class StatusBarView: NSView {
         set { copyButton.isEnabled = newValue }
     }
 
-    /// Whether the tab is shown for reading; nil when it can only be edited.
+    /// Whether the tab is in View mode; nil when it can only be edited.
     var isReading: Bool? {
         didSet {
             readingButton.isHidden = isReading == nil
             guard isReading != oldValue, let isReading else { return }
-            let label = isReading ? "Edit (⌘E)" : "Read (⌘E)"
-            readingButton.image = .symbol(isReading ? "square.and.pencil" : "book", pointSize: 12, weight: .medium, label: label)
+            let label = isReading ? "Edit (⌘E)" : "View (⌘E)"
+            readingButton.image = .symbol(isReading ? "square.and.pencil" : "eye", pointSize: 12, weight: .medium, label: label)
             readingButton.toolTip = label
         }
     }

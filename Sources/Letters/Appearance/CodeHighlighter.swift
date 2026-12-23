@@ -6,6 +6,8 @@ import LettersCore
 enum DocumentKind: Equatable {
     case text
     case markdown
+    case html
+    case svg
     case code(language: String)
 
     init(fileName: String?) {
@@ -13,10 +15,23 @@ enum DocumentKind: Equatable {
         let fileExtension = (fileName as NSString).pathExtension
         if MarkdownDocument.isMarkdown(fileName: fileName) {
             self = .markdown
+        } else if DiskFileIO.isHTML(fileName: fileName) {
+            self = .html
+        } else if DiskFileIO.isSVG(fileName: fileName) {
+            self = .svg
         } else if let language = CodeHighlighter.language(fileExtension.isEmpty ? fileName : fileExtension) {
             self = .code(language: language)
         } else {
             self = .text
+        }
+    }
+
+    /// Language its source is colored in; nil for prose.
+    var codeLanguage: String? {
+        switch self {
+        case .text, .markdown: nil
+        case .html, .svg: CodeHighlighter.language("html")
+        case .code(let language): language
         }
     }
 }

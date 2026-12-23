@@ -89,6 +89,11 @@ class DocumentTextView: NSTextView {
         didSet { if maxColumnWidth != oldValue { layoutColumn(forWidth: frame.width) } }
     }
 
+    /// Room for line numbers left of the text.
+    var gutterWidth: CGFloat = 0 {
+        didSet { if gutterWidth != oldValue { layoutColumn(forWidth: frame.width) } }
+    }
+
     var documentLayoutManager: DocumentLayoutManager? { layoutManager as? DocumentLayoutManager }
 
     /// TextKit 1 stack with non-contiguous layout: fast for plain text and large files.
@@ -124,7 +129,7 @@ class DocumentTextView: NSTextView {
     /// while the window or sidebar changes size.
     private func layoutColumn(forWidth width: CGFloat) {
         guard let textContainer else { return }
-        let column = min(maxColumnWidth ?? .greatestFiniteMagnitude, max(0, width - Self.minSideInset * 2)).rounded(.down)
+        let column = min(maxColumnWidth ?? .greatestFiniteMagnitude, max(0, width - gutterWidth - Self.minSideInset * 2)).rounded(.down)
         if textContainer.size.width != column {
             textContainer.size.width = column
             scheduleFullLayout()
@@ -140,7 +145,7 @@ class DocumentTextView: NSTextView {
 
     override var textContainerOrigin: NSPoint {
         guard let textContainer else { return super.textContainerOrigin }
-        return NSPoint(x: max(0, (bounds.width - textContainer.size.width) / 2).rounded(.down), y: textContainerInset.height)
+        return NSPoint(x: gutterWidth + max(0, (bounds.width - gutterWidth - textContainer.size.width) / 2).rounded(.down), y: textContainerInset.height)
     }
 
     // MARK: - Full layout
@@ -182,6 +187,30 @@ class DocumentTextView: NSTextView {
         let target = NSPoint(x: 0, y: line)
         clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
         scrollView.reflectScrolledClipView(clipView)
+    }
+
+    /// Keeps the first visible line where it is while `change` lays the text out differently.
+    func keepingScrollPosition(_ change: () -> Void) {
+        guard let layoutManager, let clipView = enclosingScrollView?.contentView, let length = textStorage?.length, length > 0 else { return change() }
+        let character = min(firstVisibleCharacter, length - 1)
+        func top() -> CGFloat { layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: character), effectiveRange: nil).minY }
+        let old = top()
+        change()
+        let origin = NSPoint(x: 0, y: clipView.bounds.minY + top() - old)
+        guard enclosingScrollView != nil, origin.y != clipView.bounds.minY else { return }
+        clipView.scroll(to: origin)
+        enclosingScrollView?.reflectScrolledClipView(clipView)
+    }
+
+    // MARK: - Keyboard
+
+    /// While the text is read-only, Space scrolls.
+    override func keyDown(with event: NSEvent) {
+        if !isEditable, event.charactersIgnoringModifiers == " " {
+            if event.modifierFlags.contains(.shift) { scrollPageUp(nil) } else { scrollPageDown(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
     }
 
     // MARK: - Find Highlights

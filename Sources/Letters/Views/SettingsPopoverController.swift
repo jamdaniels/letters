@@ -78,6 +78,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         target: self,
         action: #selector(increaseContentWidth)
     )
+    private let openModeSegment = NSSegmentedControl(
+        labels: OpenMode.allCases.map(\.label),
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
+    )
     private let glassSwitch = NSSwitch()
     private let spellcheckSwitch = NSSwitch()
 
@@ -244,7 +250,18 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         content.addArrangedSubview(widthRow)
         widthRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
-        // 6. Switches
+        // 6. Mode of newly opened files
+        openModeSegment.translatesAutoresizingMaskIntoConstraints = false
+        openModeSegment.segmentDistribution = .fillEqually
+        openModeSegment.target = self
+        openModeSegment.action = #selector(openModeChanged)
+
+        let openModeGroup = makeVerticalGroup(label: makeSectionLabel("Open Files In"), control: openModeSegment)
+        content.addArrangedSubview(openModeGroup)
+        openModeGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        openModeSegment.widthAnchor.constraint(equalTo: openModeGroup.widthAnchor).isActive = true
+
+        // 7. Switches
         let glassRow = makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled))
         let spellRow = makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled))
         for row in [glassRow, spellRow] {
@@ -324,6 +341,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             }
         }
 
+        openModeSegment.selectedSegment = OpenMode.allCases.firstIndex(of: s.openMode) ?? 0
         glassSwitch.state = s.glassSidebar ? .on : .off
         spellcheckSwitch.state = s.spellcheck ? .on : .off
         // Fit the content: the hint row comes and goes.
@@ -373,6 +391,11 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customFontCommit?.cancel()
         customFontField.stringValue = ""
         settings.customFont = ""
+        delegate?.settingsDidChange(settings)
+    }
+
+    @objc private func openModeChanged() {
+        settings.openMode = OpenMode.allCases[openModeSegment.selectedSegment]
         delegate?.settingsDidChange(settings)
     }
 

@@ -68,6 +68,20 @@ public enum FontPreset: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// How files that can be edited open.
+public enum OpenMode: String, CaseIterable, Codable, Sendable {
+    /// Read-only, with Markdown, HTML and SVG rendered.
+    case view
+    case edit
+
+    public var label: String {
+        switch self {
+        case .view: "View"
+        case .edit: "Edit"
+        }
+    }
+}
+
 public struct Settings: Equatable, Sendable {
     public var theme: ThemePref
     /// Always within `minFontSize...maxFontSize`.
@@ -87,6 +101,7 @@ public struct Settings: Equatable, Sendable {
 
     /// Liquid Glass behind the sidebar instead of the plain background.
     public var glassSidebar: Bool
+    public var openMode: OpenMode
 
     public init(
         theme: ThemePref = .auto,
@@ -95,7 +110,8 @@ public struct Settings: Equatable, Sendable {
         customFont: String = "",
         spellcheck: Bool = true,
         contentWidth: Int? = LettersDefaults.contentWidth,
-        glassSidebar: Bool = true
+        glassSidebar: Bool = true,
+        openMode: OpenMode = .view
     ) {
         self.theme = theme
         self.fontSize = Settings.clampFontSize(fontSize)
@@ -104,6 +120,7 @@ public struct Settings: Equatable, Sendable {
         self.spellcheck = spellcheck
         self.contentWidth = contentWidth.map(Settings.clampContentWidth)
         self.glassSidebar = glassSidebar
+        self.openMode = openMode
     }
 
     public static func clampContentWidth(_ width: Int) -> Int {
@@ -132,6 +149,7 @@ extension Settings: Codable {
         /// 0 is the full window width.
         case content_width
         case glass_sidebar
+        case open_mode
     }
 
     public init(from decoder: any Decoder) throws {
@@ -150,7 +168,8 @@ extension Settings: Codable {
             customFont: string(.custom_font) ?? "",
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
             contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth,
-            glassSidebar: (try? c.decodeIfPresent(Bool.self, forKey: .glass_sidebar)) ?? true
+            glassSidebar: (try? c.decodeIfPresent(Bool.self, forKey: .glass_sidebar)) ?? true,
+            openMode: string(.open_mode).flatMap(OpenMode.init) ?? .view
         )
     }
 
@@ -163,5 +182,6 @@ extension Settings: Codable {
         try c.encode(spellcheck, forKey: .spellcheck)
         try c.encode(contentWidth ?? 0, forKey: .content_width)
         try c.encode(glassSidebar, forKey: .glass_sidebar)
+        try c.encode(openMode, forKey: .open_mode)
     }
 }

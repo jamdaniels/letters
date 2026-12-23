@@ -107,7 +107,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
                 PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
-            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false),
+            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit),
             recentlyClosed: history,
             window: WindowState(folder: "/tmp/notes", isOpen: false, isSidebarVisible: true, frame: "0 0 900 640")
         )

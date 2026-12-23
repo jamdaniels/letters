@@ -1,0 +1,190 @@
+import Cocoa
+import LettersCore
+import WebKit
+
+/// Shows an HTML or SVG file as a page, only to look at: scripts and the network are blocked, and the view never leaves
+/// the page. It can use files from its own folder and, if it lies in there, from the folder in the sidebar.
+///
+/// Scripts stay off because they could get data out: when a script clicks a link, WebKit connects to its address before
+/// it asks the app. Content rules, Lockdown Mode, a dead proxy and a sandboxed frame don't prevent that (macOS 27.3).
+final class HTMLPageView: WKWebView, WKNavigationDelegate {
+    var onOpenFile: ((URL) -> Void)?
+
+    private let files: PageFiles
+
+    /// `openFolder`: the one in the sidebar, if any.
+    init(openFolder: URL?) {
+        files = PageFiles(openFolder: openFolder)
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(files, forURLScheme: PageFiles.scheme)
+        super.init(frame: .zero, configuration: configuration)
+        autoresizingMask = [.width, .height]
+        allowsLinkPreview = false  // would load the link
+        navigationDelegate = self
+        unregisterDraggedTypes()  // dropped files open, like anywhere in the window
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    /// Loads the page if its text or file changed. `reload` also picks up changes to the files it uses.
+    func show(_ text: String, of file: URL, reload: Bool = false) {
+        guard reload || files.text != text || files.page != file else { return }
+        files.text = text
+        files.page = file
+        Task {
+            // Without the rules nothing is loaded.
+            guard let rules = await Self.networkBlocker.value else { return }
+            configuration.userContentController.add(rules)
+            // Reloading keeps the scroll position.
+            if let url, isPage(url) { self.reload() } else { load(URLRequest(url: files.pageURL)) }
+        }
+    }
+
+    /// Turning off JavaScript doesn't stop images, styles and fonts from the web.
+    private static let networkBlocker = Task { @MainActor () -> WKContentRuleList? in
+        let rules = """
+        [{"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+         {"trigger": {"url-filter": "^\(PageFiles.scheme):"}, "action": {"type": "ignore-previous-rules"}},
+         {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}}]
+        """
+        return try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "BlockNetwork", encodedContentRuleList: rules)
+    }
+
+    private func isPage(_ url: URL) -> Bool {
+        PageFiles.file(for: url) == files.page.path
+    }
+
+    /// Selects the next match and scrolls to it.
+    func find(_ query: String, forward: Bool, fromStart: Bool) async -> Bool {
+        // The app's own scripts still run.
+        if fromStart { _ = try? await evaluateJavaScript("getSelection().removeAllRanges()", in: nil, contentWorld: .defaultClient) }
+        let options = WKFindConfiguration()
+        options.backwards = !forward
+        return (try? await find(query, configuration: options).matchFound) ?? false
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences
+    ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        preferences.allowsContentJavaScript = false
+        guard let url = action.request.url else { return (.cancel, preferences) }
+        let file = PageFiles.file(for: url)
+        if action.navigationType == .linkActivated {
+            // Links within the page scroll.
+            if isPage(url), action.targetFrame?.isMainFrame == true { return (.allow, preferences) }
+            open(url, file: file)
+            return (.cancel, preferences)
+        }
+        let isAllowed = action.targetFrame?.isMainFrame == false ? file != nil || ["about", "data"].contains(url.scheme) : isPage(url)
+        return (isAllowed ? .allow : .cancel, preferences)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        reload()
+    }
+
+    private func open(_ url: URL, file: String?) {
+        if let file {
+            onOpenFile?(URL(fileURLWithPath: file))
+        } else if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
+            NSWorkspace.shared.open(url)
+        } else {
+            // Other schemes could launch any app.
+            NSSound.beep()
+        }
+    }
+
+    // MARK: - Context Menu
+
+    /// Without the commands that leave the page or load from the web.
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        menu.items.removeAll { item in
+            guard let id = item.identifier?.rawValue else { return false }
+            return ["OpenLink", "NewWindow", "Download"].contains(where: id.contains)
+        }
+    }
+}
+
+/// Serves the page's text, saved or not, and the files it can use. WebKit itself gets no access to files.
+@MainActor
+private final class PageFiles: NSObject, WKURLSchemeHandler {
+    nonisolated static let scheme = "letters-page"
+
+    var page = URL(fileURLWithPath: "/")
+    var text: String?
+    private let openFolder: URL?
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    init(openFolder: URL?) {
+        self.openFolder = openFolder
+    }
+
+    var isSVG: Bool { DiskFileIO.isSVG(fileName: page.lastPathComponent) }
+
+    /// An SVG is shown as the image of a page around it, which centers it. Images can't run scripts or load anything.
+    var pageURL: URL {
+        let url = Self.url(for: page)
+        return isSVG ? url.appending(queryItems: [URLQueryItem(name: "view", value: nil)]) : url
+    }
+
+    private var imagePage: String {
+        let source = Self.url(for: page).absoluteString.replacing("&", with: "&amp;")
+        // The app's background, centered and scaled like other images.
+        return """
+        <!DOCTYPE html><style>
+        :root { color-scheme: light dark; background: light-dark(#faf9f7, #1e1f22) }
+        body { margin: 0; height: 100vh; display: grid; place-items: center }
+        img { max-width: calc(100vw - 48px); max-height: calc(100vh - 48px) }
+        </style><img src="\(source)">
+        """
+    }
+
+    private static func url(for file: URL) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "file"
+        components.path = file.path
+        return components.url!
+    }
+
+    /// Path of the file a URL in the page stands for; nil for URLs elsewhere.
+    static func file(for url: URL) -> String? {
+        url.scheme == scheme && url.host() == "file" ? url.standardized.path(percentEncoded: false) : nil
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        let id = ObjectIdentifier(task)
+        running[id] = Task {
+            let result = await response(to: task.request.url)
+            guard !Task.isCancelled else { return }
+            running[id] = nil
+            guard let url = task.request.url, let (data, type) = result else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+            // The page's text is no longer in the file's encoding.
+            task.didReceive(URLResponse(url: url, mimeType: type, expectedContentLength: data.count, textEncodingName: "utf-8"))
+            task.didReceive(data)
+            task.didFinish()
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        running.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+    }
+
+    private func response(to url: URL?) async -> (Data, String)? {
+        guard let path = url.flatMap(Self.file(for:)) else { return nil }
+        if path == page.path, let text {
+            guard isSVG else { return (Data(text.utf8), "text/html") }
+            return url?.query() == "view" ? (Data(imagePage.utf8), "text/html") : (Data(text.utf8), "image/svg+xml")
+        }
+        let folders = [page.deletingLastPathComponent()] + [openFolder].compactMap(\.self).filter { FileIdentity.contains($0, page) }
+        return await Task.detached(priority: .userInitiated) {
+            DiskFileIO.readPageResource(at: URL(fileURLWithPath: path), in: folders)
+        }.value
+    }
+}

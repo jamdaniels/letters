@@ -13,7 +13,8 @@ struct EditorStyle: Equatable {
 
 /// The window has a single editor scroll view; each tab's text view is swapped in as its document view.
 /// One scroll view keeps the titlebar's scroll edge effect (and its hover state) stable across tab switches.
-/// Markdown files have two text views, for reading and editing, each created when first shown.
+/// Files are viewed or edited: Markdown has a text view for each, created when first shown, HTML and SVG are viewed as a
+/// page, which scrolls by itself, and other text is viewed in its editor, made read-only. Notes are always edited.
 @MainActor
 final class EditorPane: NSObject, NSTextViewDelegate {
     let tabID: UUID
@@ -30,7 +31,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     var onRendered: ((UUID) -> Void)?
 
     private var kind: DocumentKind
-    private var folder: URL?
+    private var file: URL?
+    private var folder: URL? { file?.deletingLastPathComponent() }
     private var style: EditorStyle
     /// The text until the editor exists, which then owns it.
     private var source: String
@@ -38,20 +40,29 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     private var editorIfLoaded: LettersTextView?
     private var readerIfLoaded: MarkdownTextView?
+    private var pageIfLoaded: HTMLPageView?
 
-    init(tab: TabRecord, style: EditorStyle) {
+    /// The folder in the sidebar, if any.
+    private let openFolder: URL?
+
+    init(tab: TabRecord, style: EditorStyle, openFolder: URL?, mode: OpenMode) {
+        self.openFolder = openFolder
         self.tabID = tab.id
         self.style = style
         self.source = tab.content
         self.kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
-        self.folder = tab.fileURL?.deletingLastPathComponent()
-        self.isReading = kind == .markdown && !tab.content.isEmpty
+        self.file = tab.fileURL
+        self.isReading = mode == .view && tab.fileURL != nil && !tab.content.isEmpty
     }
 
-    var canRead: Bool { kind == .markdown }
+    var canRead: Bool { file != nil }
+    var isMarkdown: Bool { kind == .markdown }
+    private var isPage: Bool { kind == .html || kind == .svg }
     var text: String { editorIfLoaded?.string ?? source }
-    /// The text view on screen.
-    var textView: DocumentTextView { isReading ? reader : editor }
+    /// The text view on screen; nil while a page is shown.
+    var textView: DocumentTextView? { page != nil ? nil : isReading && isMarkdown ? reader : editor }
+    /// The page on screen, if any.
+    var page: HTMLPageView? { isReading && isPage ? loadedPage : nil }
 
     private var editor: LettersTextView {
         if let editorIfLoaded { return editorIfLoaded }
@@ -78,21 +89,31 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         return reader
     }
 
+    private var loadedPage: HTMLPageView {
+        if let pageIfLoaded { return pageIfLoaded }
+        let page = HTMLPageView(openFolder: openFolder)
+        pageIfLoaded = page
+        page.onOpenFile = { [weak self] url in self?.onOpenLinkedFile?(url) }
+        return page
+    }
+
     // MARK: - Style
 
     private var editorFont: NSFont {
-        if case .code = kind { MarkdownRenderer.codeFont(for: style.font, scale: 0.95) } else { style.font }
+        kind.codeLanguage == nil ? style.font : MarkdownRenderer.codeFont(for: style.font, scale: 0.95)
     }
 
     private func applyStyle(to editor: LettersTextView) {
         editor.apply(font: editorFont)
-        if case .code(let language) = kind {
+        editor.isEditable = !isReading
+        editor.showsLineNumbers = !isReading && kind.codeLanguage != nil
+        if let language = kind.codeLanguage {
             editor.language = language
             editor.apply(spellcheck: false)
             editor.maxColumnWidth = nil  // wrapped code is hard to read
         } else {
             editor.language = nil
-            editor.apply(spellcheck: style.spellcheck)
+            editor.apply(spellcheck: style.spellcheck && !isReading)
             editor.maxColumnWidth = columnWidth
         }
     }
@@ -110,30 +131,41 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     func update(tab: TabRecord, style: EditorStyle) {
         self.style = style
         kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
-        folder = tab.fileURL?.deletingLastPathComponent()
+        file = tab.fileURL
         if !canRead { isReading = false }
-        if isReading { applyStyle(to: reader) } else { applyStyle(to: editor) }
+        refresh()
+    }
+
+    private func refresh(reloadPage: Bool = false) {
+        if let page, let file {
+            page.show(text, of: file, reload: reloadPage)
+        } else if isReading, isMarkdown {
+            applyStyle(to: reader)
+        } else {
+            applyStyle(to: editor)
+        }
     }
 
     /// The text changed outside the editor, e.g. on disk.
     func replaceText(_ text: String) {
         source = text
+        undoManager.removeAllActions()
         editorIfLoaded?.setPlainText(text, font: editorFont)
-        if isReading { applyStyle(to: reader) }
+        if isReading { refresh() }
     }
 
     // MARK: - Reading and editing
 
     /// First line of the source on screen, to continue there after switching.
     var firstVisibleLine: Int {
-        guard !isReading else { return reader.firstVisibleLine }
+        guard !(isReading && isMarkdown) else { return reader.firstVisibleLine }
         let editor = editor
         let head = (editor.string as NSString).substring(to: editor.firstVisibleCharacter)
         return head.utf8.count { $0 == 0x0A } + 1
     }
 
     func scroll(toLine line: Int) {
-        guard !isReading else { return reader.scroll(toLine: line) }
+        guard !(isReading && isMarkdown) else { return reader.scroll(toLine: line) }
         let text = editor.string as NSString
         var location = 0
         for _ in 1..<max(1, line) {
@@ -147,15 +179,16 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     func toggleReading() {
         guard canRead else { return }
-        textView.clearFindHighlights()
+        textView?.clearFindHighlights()
         isReading.toggle()
-        if isReading { applyStyle(to: reader) } else { applyStyle(to: editor) }
+        refresh(reloadPage: true)
     }
 
     // MARK: - NSTextViewDelegate
 
+    /// None in View mode, so that Undo can't change the text.
     func undoManager(for view: NSTextView) -> UndoManager? {
-        undoManager
+        isReading ? nil : undoManager
     }
 
     func textDidChange(_ notification: Notification) {
