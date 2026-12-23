@@ -25,6 +25,8 @@ final class SidebarSplitViewController: NSSplitViewController {
     private(set) var sidebarWidth: CGFloat = 0
     /// Where the text beside the sidebar starts.
     var contentMinX: CGFloat { sidebarWidth > 0 ? sidebarWidth + splitView.dividerThickness + contentInset : 0 }
+    /// Where the line beside the sidebar is drawn.
+    var edgeX: CGFloat { sidebarWidth > 0 ? sidebarWidth + SidebarDividerView.lineX : 0 }
     /// Keeps the text out of the strip that drags the divider: a text view would show its own cursor there, even under
     /// another view. Slides in with the sidebar and is 0 without one.
     var contentInset: CGFloat { min(SidebarDividerView.width - splitView.dividerThickness, sidebarWidth) }
@@ -59,6 +61,7 @@ private final class SidebarSplitView: NSSplitView {
 /// A hairline over the window's full height, stronger under the mouse. The strip around it takes the mouse.
 final class SidebarDividerView: NSView {
     static let width: CGFloat = 11
+    static let lineX: CGFloat = (width - 1) / 2
 
     fileprivate weak var splitView: NSSplitView?
 
@@ -115,6 +118,6 @@ final class SidebarDividerView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         (isHovered ? Palette.hairlineHover : Palette.hairline).setFill()
-        NSRect(x: (bounds.width - 1) / 2, y: 0, width: 1, height: bounds.height).fill()
+        NSRect(x: Self.lineX, y: 0, width: 1, height: bounds.height).fill()
     }
 }

@@ -78,6 +78,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         target: self,
         action: #selector(increaseContentWidth)
     )
+    private let glassSwitch = NSSwitch()
     private let spellcheckSwitch = NSSwitch()
 
     private var customFontCommit: Task<Void, Never>?
@@ -243,27 +244,35 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         content.addArrangedSubview(widthRow)
         widthRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
-        // 6. Spellcheck native NSSwitch toggle
-        let spellRow = NSView()
-        spellRow.translatesAutoresizingMaskIntoConstraints = false
-        let spellLabel = makeSectionLabel("Spellcheck")
-        spellcheckSwitch.translatesAutoresizingMaskIntoConstraints = false
-        spellcheckSwitch.controlSize = .small
-        spellcheckSwitch.target = self
-        spellcheckSwitch.action = #selector(spellcheckToggled)
+        // 6. Switches
+        let glassRow = makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled))
+        let spellRow = makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled))
+        for row in [glassRow, spellRow] {
+            content.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        }
+    }
 
-        spellRow.addSubview(spellLabel)
-        spellRow.addSubview(spellcheckSwitch)
+    private func makeSwitchRow(_ title: String, _ control: NSSwitch, action: Selector) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let label = makeSectionLabel(title)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.controlSize = .small
+        control.target = self
+        control.action = action
+        control.setAccessibilityLabel(title)
+
+        row.addSubview(label)
+        row.addSubview(control)
         NSLayoutConstraint.activate([
-            spellRow.heightAnchor.constraint(equalToConstant: 24),
-            spellLabel.leadingAnchor.constraint(equalTo: spellRow.leadingAnchor),
-            spellLabel.centerYAnchor.constraint(equalTo: spellRow.centerYAnchor),
-            spellcheckSwitch.trailingAnchor.constraint(equalTo: spellRow.trailingAnchor),
-            spellcheckSwitch.centerYAnchor.constraint(equalTo: spellRow.centerYAnchor),
+            row.heightAnchor.constraint(equalToConstant: 24),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
         ])
-
-        content.addArrangedSubview(spellRow)
-        spellRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        return row
     }
 
     private func makeVerticalGroup(label: NSTextField, control: NSView) -> NSStackView {
@@ -315,6 +324,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             }
         }
 
+        glassSwitch.state = s.glassSidebar ? .on : .off
         spellcheckSwitch.state = s.spellcheck ? .on : .off
         // Fit the content: the hint row comes and goes.
         preferredContentSize = NSSize(width: view.frame.width, height: view.fittingSize.height)
@@ -363,6 +373,11 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customFontCommit?.cancel()
         customFontField.stringValue = ""
         settings.customFont = ""
+        delegate?.settingsDidChange(settings)
+    }
+
+    @objc private func glassSidebarToggled() {
+        settings.glassSidebar = (glassSwitch.state == .on)
         delegate?.settingsDidChange(settings)
     }
 

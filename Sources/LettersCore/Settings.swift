@@ -85,13 +85,17 @@ public struct Settings: Equatable, Sendable {
         didSet { contentWidth = contentWidth.map(Settings.clampContentWidth) }
     }
 
+    /// Liquid Glass behind the sidebar instead of the plain background.
+    public var glassSidebar: Bool
+
     public init(
         theme: ThemePref = .auto,
         fontSize: Int = LettersDefaults.fontSize,
         fontPreset: FontPreset = .sans,
         customFont: String = "",
         spellcheck: Bool = true,
-        contentWidth: Int? = LettersDefaults.contentWidth
+        contentWidth: Int? = LettersDefaults.contentWidth,
+        glassSidebar: Bool = true
     ) {
         self.theme = theme
         self.fontSize = Settings.clampFontSize(fontSize)
@@ -99,6 +103,7 @@ public struct Settings: Equatable, Sendable {
         self.customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines)
         self.spellcheck = spellcheck
         self.contentWidth = contentWidth.map(Settings.clampContentWidth)
+        self.glassSidebar = glassSidebar
     }
 
     public static func clampContentWidth(_ width: Int) -> Int {
@@ -126,6 +131,7 @@ extension Settings: Codable {
         case spellcheck
         /// 0 is the full window width.
         case content_width
+        case glass_sidebar
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,7 +149,8 @@ extension Settings: Codable {
             fontPreset: FontPreset(normalized: string(.font_preset)),
             customFont: string(.custom_font) ?? "",
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
-            contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth
+            contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth,
+            glassSidebar: (try? c.decodeIfPresent(Bool.self, forKey: .glass_sidebar)) ?? true
         )
     }
 
@@ -155,5 +162,6 @@ extension Settings: Codable {
         try c.encode(customFont, forKey: .custom_font)
         try c.encode(spellcheck, forKey: .spellcheck)
         try c.encode(contentWidth ?? 0, forKey: .content_width)
+        try c.encode(glassSidebar, forKey: .glass_sidebar)
     }
 }

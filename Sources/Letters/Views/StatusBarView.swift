@@ -61,6 +61,13 @@ final class StatusBarView: NSView {
     }
     private lazy var sidebarConstraint = editedLabel.trailingAnchor.constraint(lessThanOrEqualTo: leadingAnchor)
 
+    /// Hides the sidebar's line while it slides past the text. Off for a glass sidebar, which it would cover.
+    var hasBacking: Bool {
+        get { !backing.isHidden }
+        set { backing.isHidden = !newValue }
+    }
+    private let backing = NSBox()
+
     var settingsAnchorView: NSView { settingsButton }
 
     var canCopy: Bool {
@@ -90,8 +97,6 @@ final class StatusBarView: NSView {
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
 
-        // Hides the sidebar's line while it slides past the text.
-        let backing = NSBox()
         backing.translatesAutoresizingMaskIntoConstraints = false
         backing.boxType = .custom
         backing.borderWidth = 0

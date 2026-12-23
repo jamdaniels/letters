@@ -57,6 +57,8 @@ final class MainWindowController: NSWindowController,
     private var windowState: WindowState
 
     private let rootView = RootCanvasView()
+    /// Liquid Glass behind the sidebar over the window's full height, if turned on.
+    private let sidebarGlass = NSGlassEffectView()
     private let splitViewController = SidebarSplitViewController()
     private let sidebar: SidebarViewController
     private let sidebarItem: NSSplitViewItem
@@ -109,7 +111,6 @@ final class MainWindowController: NSWindowController,
         window.minSize = NSSize(width: LettersDefaults.minWindowWidth, height: LettersDefaults.minWindowHeight)
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
-        window.backgroundColor = Palette.bg
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
@@ -125,6 +126,7 @@ final class MainWindowController: NSWindowController,
         restoreWindowFrame()
         updateTabStripWidth()
         applyTheme()
+        applyGlassSidebar()
         syncAllUI(focusEditor: true)
     }
 
@@ -264,6 +266,15 @@ final class MainWindowController: NSWindowController,
         // under the title bar would each get their own piece of it from AppKit.
         let view = splitViewController.view
         view.translatesAutoresizingMaskIntoConstraints = false
+        sidebarGlass.cornerRadius = 0
+        // Not `tintColor`: the system drops that while the window is inactive.
+        let tint = NSBox()
+        tint.boxType = .custom
+        tint.borderWidth = 0
+        tint.fillColor = Palette.sidebarTint
+        sidebarGlass.contentView = tint
+        sidebarGlass.autoresizingMask = .height
+        rootView.addSubview(sidebarGlass)
         rootView.addSubview(view)
         rootView.addSubview(splitViewController.dividerView)
         rootView.addSubview(statusBarView)
@@ -272,6 +283,7 @@ final class MainWindowController: NSWindowController,
             let width = splitViewController.sidebarWidth
             contentLeading.constant = splitViewController.contentInset
             statusBarView.sidebarWidth = width > 0 ? width : nil
+            placeSidebarGlass()
             updateTabStripWidth()
         }
         NSLayoutConstraint.activate([
@@ -711,6 +723,22 @@ final class MainWindowController: NSWindowController,
         settingsPopover.appearance = appearance
     }
 
+    /// Only a window that isn't opaque shows what is behind it.
+    private func applyGlassSidebar() {
+        let isGlass = settings.glassSidebar
+        window?.isOpaque = !isGlass
+        window?.backgroundColor = isGlass ? .clear : Palette.bg
+        statusBarView.hasBacking = !isGlass
+        placeSidebarGlass()
+    }
+
+    private func placeSidebarGlass() {
+        let width = settings.glassSidebar ? splitViewController.edgeX : 0
+        sidebarGlass.isHidden = width == 0
+        sidebarGlass.frame = NSRect(x: 0, y: 0, width: width, height: rootView.bounds.height)
+        rootView.canvasMinX = width
+    }
+
     func toggleSettings() {
         settingsPopover.toggle(relativeTo: statusBarView.settingsAnchorView)
     }
@@ -736,6 +764,9 @@ final class MainWindowController: NSWindowController,
         settings = newSettings
         if settings.theme != old.theme {
             applyTheme()
+        }
+        if settings.glassSidebar != old.glassSidebar {
+            applyGlassSidebar()
         }
         editorFont = FontResolver.resolve(settings: settings).font
         activeEditorPane.update(tab: tabManager.activeTab, style: editorStyle)

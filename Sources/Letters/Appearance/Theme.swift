@@ -23,6 +23,14 @@ enum Palette {
 
     static let bg = dynamic(light: srgb(0xFAF9F7), dark: srgb(0x1E1F22))
 
+    /// Over the sidebar's glass, to keep its text readable on any desktop.
+    static let sidebarTint = dynamic(
+        light: srgb(0xFAF9F7, alpha: 0.7),
+        dark: srgb(0x1E1F22, alpha: 0.7),
+        highContrastLight: srgb(0xFAF9F7, alpha: 0.9),
+        highContrastDark: srgb(0x1E1F22, alpha: 0.9)
+    )
+
     /// Flat track the tabs sit in (Safari-style); the active tab is raised on it.
     static let tabTrack = dynamic(
         light: NSColor(white: 0, alpha: 0.06),
