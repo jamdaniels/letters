@@ -46,7 +46,7 @@ private final class TabItemView: NSView {
             target: self,
             action: #selector(closeClicked)
         )
-        button.isGhost = true
+        button.style = .ghost
         return button
     }()
 

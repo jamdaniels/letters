@@ -7,10 +7,12 @@ protocol SidebarDelegate: AnyObject {
     /// A single click previews a file, a double click keeps its tab.
     func sidebarDidOpenFile(_ url: URL, preview: Bool)
     func sidebarDidRequestOpenFolder()
+    func sidebarDidRequestRename(_ url: URL, isDirectory: Bool)
+    func sidebarDidRequestMoveToTrash(_ url: URL)
 }
 
 /// The folder of the window as a tree: the folder's name, then its contents, all collapsed at first.
-final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     weak var delegate: SidebarDelegate?
 
     private let root: FileNode?
@@ -74,9 +76,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.doubleAction = #selector(rowDoubleClicked)
         outlineView.onOpen = { [weak self] in self?.openSelectedRow() }
         outlineView.setAccessibilityLabel("Files")
-        let menu = NSMenu()
-        menu.delegate = self
-        outlineView.menu = menu
+        outlineView.menuForRow = { [weak self] row in self?.menu(forRow: row) }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = false
@@ -97,7 +97,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     // MARK: - Content
 
-    private func refresh() {
+    func refresh() {
         guard let root else { return }
         let changed = root.refresh()
         guard !changed.isEmpty else { return }
@@ -107,6 +107,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         let row = selected.map(outlineView.row(forItem:)) ?? -1
         if row >= 0 { outlineView.selectRowIndexes([row], byExtendingSelection: false) } else { selectActiveFile() }
+    }
+
+    /// A renamed folder is a new one to the tree, so what was open in it is opened again.
+    func itemWasRenamed(_ item: URL, to name: String) {
+        guard let root, isViewLoaded else { return }
+        let expanded = (0..<outlineView.numberOfRows).compactMap(node(atRow:))
+            .filter { outlineView.isItemExpanded($0) }
+            .compactMap { FileIdentity.url($0.url, afterRenaming: item, to: name) }
+        refresh()
+        for url in expanded { root.loadedNode(for: url).map { outlineView.expandItem($0) } }
     }
 
     /// Marks the file of the active tab. Folders stay as they are: a collapsed one isn't opened for it.
@@ -165,23 +175,40 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        guard let node = node(atRow: outlineView.clickedRow) else { return }
-        for (title, action) in [("Show in Finder", #selector(showInFinder(_:))), ("Copy Path", #selector(copyPath(_:)))] {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = node.url
+    private func menu(forRow row: Int) -> NSMenu? {
+        guard let node = node(atRow: row) else { return nil }
+        let menu = NSMenu()
+        var groups: [[(String, Selector)]] = [[("Show in Finder", #selector(showInFinder(_:))), ("Copy Path", #selector(copyPath(_:)))]]
+        // The window can't follow its own folder.
+        if node !== root { groups.append([("Rename…", #selector(rename(_:))), ("Move to Trash", #selector(moveToTrash(_:)))]) }
+        for (index, group) in groups.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            for (title, action) in group {
+                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = node
+            }
         }
+        return menu
+    }
+
+    @objc private func rename(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode else { return }
+        delegate?.sidebarDidRequestRename(node.url, isDirectory: node.isDirectory)
+    }
+
+    @objc private func moveToTrash(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode else { return }
+        delegate?.sidebarDidRequestMoveToTrash(node.url)
     }
 
     @objc private func showInFinder(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
+        guard let url = (sender.representedObject as? FileNode)?.url else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     @objc private func copyPath(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
+        guard let url = (sender.representedObject as? FileNode)?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.path, forType: .string)
     }
@@ -299,8 +326,10 @@ private final class FileOutlineView: NSOutlineView {
     private static let chevronGap: CGFloat = 6
 
     var onOpen: (() -> Void)?
+    var menuForRow: ((Int) -> NSMenu?)?
     /// From the press of the mouse to its release.
     private(set) var isHandlingClick = false
+    private weak var menuRowView: FileRowView?
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         super.frameOfOutlineCell(atRow: row).offsetBy(dx: Self.leading, dy: 0)
@@ -323,6 +352,25 @@ private final class FileOutlineView: NSOutlineView {
         let row = row(at: convert(event.locationInWindow, from: nil))
         guard event.clickCount > 2, row >= 0, isExpandable(item(atRow: row)), let click = event.asSingleClick else { return super.mouseDown(with: event) }
         super.mouseDown(with: click)
+    }
+
+    /// Not the table's own menu: its outline around the row is square and as wide as the sidebar.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0, let menu = menuForRow?(row) else { return nil }
+        menuRowView = rowView(atRow: row, makeIfNecessary: false) as? FileRowView
+        return menu
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        menuRowView?.isMenuOpen = true
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        menuRowView?.isMenuOpen = false
+        menuRowView = nil
     }
 
     override func keyDown(with event: NSEvent) {
@@ -369,10 +417,13 @@ private final class FileCellView: NSTableCellView {
     }
 }
 
-/// Flat rows like the tabs: a soft fill for the selection and a fainter one on hover.
+/// Flat rows like the tabs: a soft fill for the selection and a fainter one on hover. An open menu outlines its row.
 private final class FileRowView: NSTableRowView {
     static let identifier = NSUserInterfaceItemIdentifier("row")
     var isHoverable = true
+    var isMenuOpen = false {
+        didSet { if isMenuOpen != oldValue { needsDisplay = true } }
+    }
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
@@ -389,6 +440,7 @@ private final class FileRowView: NSTableRowView {
     override func prepareForReuse() {
         super.prepareForReuse()
         isHovered = false
+        isMenuOpen = false
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = isHoverable }
@@ -407,11 +459,24 @@ private final class FileRowView: NSTableRowView {
         fill(Palette.tabTrack)
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isMenuOpen else { return }
+        let outline = highlightPath(inset: 1)
+        outline.lineWidth = 2
+        NSColor.controlAccentColor.setStroke()
+        outline.stroke()
+    }
+
     private func fill(_ color: NSColor) {
         color.setFill()
+        highlightPath().fill()
+    }
+
+    private func highlightPath(inset: CGFloat = 0) -> NSBezierPath {
         var rect = bounds.insetBy(dx: 0, dy: FileOutlineView.rowGap / 2)
         rect.origin.x += FileOutlineView.rowInset
         rect.size.width -= FileOutlineView.rowInset + FileOutlineView.trailingRowInset
-        NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+        return NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), xRadius: 7 - inset, yRadius: 7 - inset)
     }
 }

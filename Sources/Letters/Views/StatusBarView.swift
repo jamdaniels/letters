@@ -23,7 +23,7 @@ final class StatusBarView: NSView {
             target: self,
             action: #selector(copyButtonClicked)
         )
-        button.isGhost = true
+        button.style = .plain
         return button
     }()
     private lazy var readingButton: FlatButton = {
@@ -35,7 +35,7 @@ final class StatusBarView: NSView {
             target: self,
             action: #selector(readingButtonClicked)
         )
-        button.isGhost = true
+        button.style = .plain
         return button
     }()
     private lazy var settingsButton: FlatButton = {
@@ -47,7 +47,7 @@ final class StatusBarView: NSView {
             target: self,
             action: #selector(settingsButtonClicked)
         )
-        button.isGhost = true
+        button.style = .plain
         return button
     }()
 

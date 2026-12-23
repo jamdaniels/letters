@@ -827,3 +827,77 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     guard case .table(let table)? = blocks.last?.kind else { Issue.record("no table"); return }
     #expect(table.rows.last?.first?.map(\.text).joined() == "cell <")
 }
+
+// MARK: - Renaming files
+
+@Test func openFilesFollowRenames() throws {
+    try withTempDir { dir in
+        let folder = dir.appending(path: "old", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder.appending(path: "sub"), withIntermediateDirectories: true)
+        let file = folder.appending(path: "sub/a.md")
+        let neighbor = dir.appending(path: "older.md")
+        for url in [file, neighbor] { try Data("text".utf8).write(to: url) }
+        let link = dir.appending(path: "link", directoryHint: .notDirectory)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+
+        let tabs = TabManager()
+        for url in [file, neighbor, link.appending(path: "sub/a.md")] {
+            tabs.append([TabRecord(url: url, document: try DiskFileIO.readDocument(at: url))])
+        }
+        let id = tabs.tabs[1].id
+        tabs.updateContent(id: id, content: "edited")
+        var history = ClosedTabHistory()
+        history.push(tabs.tabs[1], index: 1)
+
+        try DiskFileIO.rename(folder, to: "new")
+        #expect(tabs.followRename(of: folder, to: "new"))
+        history.followRename(of: folder, to: "new")
+        let renamed = dir.appending(path: "new/sub/a.md").path
+        #expect(tabs.tab(id: id)?.filePath == renamed)
+        #expect(tabs.tab(id: id)?.dirty == true)
+        #expect(tabs.tab(id: id)?.content == "edited")
+        #expect(DiskFileIO.currentVersion(of: URL(fileURLWithPath: renamed)) == tabs.tab(id: id)?.diskVersion, "saving is no conflict")
+        #expect(history.entries.first?.tab.filePath == renamed)
+        #expect(tabs.tabs[2].filePath == neighbor.path)
+        #expect(!tabs.followRename(of: folder, to: "other"))
+
+        // The link is renamed, not the folder it points to.
+        try DiskFileIO.rename(link, to: "link2")
+        #expect(tabs.followRename(of: link, to: "link2"))
+        #expect(tabs.tabs[3].filePath == dir.appending(path: "link2/sub/a.md").path)
+        #expect(tabs.tab(id: id)?.filePath == renamed)
+    }
+}
+
+@Test func renamingNeverReplacesAFile() throws {
+    try withTempDir { dir in
+        let (a, b) = (dir.appending(path: "a.md"), dir.appending(path: "b.md"))
+        try Data("a".utf8).write(to: a)
+        try Data("b".utf8).write(to: b)
+        #expect(throws: FileNameError.taken("b.md")) { try DiskFileIO.rename(a, to: "b.md") }
+        #expect(throws: FileNameError.separator) { try DiskFileIO.rename(a, to: "../c.md") }
+        #expect(throws: FileNameError.leadingDot) { try DiskFileIO.rename(a, to: ".c.md") }
+        #expect(throws: FileNameError.invalid) { try DiskFileIO.rename(a, to: String(repeating: "n", count: 300)) }
+        #expect(try Data(contentsOf: b) == Data("b".utf8))
+        try DiskFileIO.rename(a, to: "A.md")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["A.md", "b.md"])
+    }
+}
+
+@Test func draftsOfAClosedFolderFollowItsRename() throws {
+    try withTempDir { dir in
+        let folder = dir.appending(path: "old", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sessions = dir.appending(path: "sessions", directoryHint: .isDirectory)
+        let old = SessionStore.sessionURL(forFolder: folder, in: sessions)
+        try SessionStore.save(SessionData(tabs: [PersistedTab(content: "note")], window: WindowState(folder: folder.path, isOpen: false)), to: old)
+
+        try DiskFileIO.rename(folder, to: "new")
+        SessionStore.followRename(of: folder, to: "new", in: sessions)
+        let new = SessionStore.sessionURL(forFolder: dir.appending(path: "new"), in: sessions)
+        let session = SessionStore.load(from: new).session
+        #expect(session.tabs.map(\.content) == ["note"])
+        #expect(session.window.folder == dir.appending(path: "new").path)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+    }
+}

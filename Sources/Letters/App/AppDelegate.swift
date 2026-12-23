@@ -118,6 +118,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         DispatchQueue.main.async { self.otherControllers.removeAll { $0 === controller } }
     }
 
+    // MARK: - Renaming and trashing files
+
+    func hasUnsavedChanges(in item: URL) -> Bool {
+        controllers.contains { $0.hasUnsavedChanges(in: item) }
+    }
+
+    func rename(_ item: URL, to name: String) throws {
+        try checkNotInUse(item)
+        try DiskFileIO.rename(item, to: name)
+        SessionStore.followRename(of: item, to: name)
+        controllers.forEach { $0.itemWasRenamed(item, to: name) }
+    }
+
+    func moveToTrash(_ item: URL) throws {
+        try checkNotInUse(item)
+        try FileManager.default.trashItem(at: item, resultingItemURL: nil)
+        controllers.forEach { $0.itemWasTrashed(item) }
+    }
+
+    /// A window can't follow its own folder, and a save in progress would write to the old place.
+    private func checkNotInUse(_ item: URL) throws {
+        if let folder = otherControllers.lazy.filter(\.isOpen).compactMap(\.folderURL).first(where: { FileIdentity.contains(item, $0) }) {
+            throw FileInUseError.openInWindow(folder.lastPathComponent)
+        }
+        if controllers.contains(where: { $0.isSaving(in: item) }) { throw FileInUseError.saving }
+    }
+
     /// Files inside an open folder open in its window, others in the main one.
     private func open(_ urls: [URL]) {
         var others: [URL] = []

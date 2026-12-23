@@ -156,6 +156,15 @@ public final class TabManager {
         mutateTab(id: id) { $0.updateDiskBaseline(from: document) }
     }
 
+    /// Keeps tabs linked to their files after `item`, a file or a folder, was renamed. Returns whether any was affected.
+    public func followRename(of item: URL, to name: String) -> Bool {
+        tabs.indices.reduce(false) { tabs[$1].followRename(of: item, to: name) || $0 }
+    }
+
+    public func tabs(in item: URL) -> [TabRecord] {
+        tabs.filter { $0.fileURL.map { FileIdentity.contains(item, $0) } == true }
+    }
+
     public func markDiskFileMissing(id: UUID) {
         mutateTab(id: id) { $0.markDiskFileMissing() }
     }

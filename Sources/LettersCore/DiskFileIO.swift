@@ -25,6 +25,22 @@ public enum DocumentError: LocalizedError, Equatable, Sendable {
     }
 }
 
+public enum FileNameError: LocalizedError, Equatable, Sendable {
+    case taken(String)
+    case separator
+    case leadingDot
+    case invalid
+
+    public var errorDescription: String? {
+        switch self {
+        case .taken(let name): "The name “\(name)” is already taken. Choose a different name."
+        case .separator: "A name can’t contain “/” or “:”."
+        case .leadingDot: "A name can’t start with a dot, because the file would be hidden."
+        case .invalid: "This name can’t be used. It may be too long."
+        }
+    }
+}
+
 /// Identifies a file's on-disk state so external changes can be detected before overwriting it.
 public struct FileVersion: Codable, Equatable, Sendable {
     public var modificationDate: Date
@@ -82,6 +98,20 @@ public enum DiskFileIO {
         let replacement = directory.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
         try data.write(to: replacement)
         _ = try fileManager.replaceItemAt(url, withItemAt: replacement)
+    }
+
+    /// Renames a file or folder in place. Never replaces another one.
+    public static func rename(_ item: URL, to name: String) throws {
+        guard !name.contains(where: { "/:".contains($0) }) else { throw FileNameError.separator }
+        guard !name.hasPrefix(".") else { throw FileNameError.leadingDot }
+        guard !name.allSatisfy(\.isWhitespace) else { throw FileNameError.invalid }
+        do {
+            try FileManager.default.moveItem(at: item, to: item.deletingLastPathComponent().appending(path: name))
+        } catch CocoaError.fileWriteFileExists {
+            throw FileNameError.taken(name)
+        } catch CocoaError.fileWriteInvalidFileName {
+            throw FileNameError.invalid
+        }
     }
 
     /// Version of the file `url` points to (symlinks followed).

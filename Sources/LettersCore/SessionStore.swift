@@ -70,6 +70,23 @@ public enum SessionStore {
         directory.appending(path: "swift-windows", directoryHint: .isDirectory)
     }
 
+    /// Keeps the drafts of closed folder windows with their folder after it or a folder above it was renamed.
+    /// An existing session of the new path is left alone.
+    public static func followRename(of item: URL, to name: String, in directory: URL = defaultDirectory()) {
+        for url in folderSessionURLs(in: directory) {
+            guard var session = try? decode(Data(contentsOf: url)), let folder = session.window.folder,
+                  let renamed = FileIdentity.url(URL(fileURLWithPath: folder), afterRenaming: item, to: name)
+            else { continue }
+            let target = sessionURL(forFolder: renamed, in: directory)
+            guard target != url, !FileManager.default.fileExists(atPath: target.path) else { continue }
+            session.window.folder = renamed.path
+            session.recentlyClosed.followRename(of: item, to: name)
+            // A damaged session stays as it is, for `load` to report.
+            guard session.skippedEntries == 0, (try? save(session, to: target)) != nil else { continue }
+            remove(at: url)
+        }
+    }
+
     /// Forgets a session and its backup.
     public static func remove(at url: URL) {
         try? FileManager.default.removeItem(at: url)

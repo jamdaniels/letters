@@ -8,7 +8,7 @@ final class CodeCopyButton: NSView {
     private var copiedTask: Task<Void, Never>?
     private lazy var button: FlatButton = {
         let button = FlatButton(symbolName: "doc.on.doc", pointSize: 11.5, tooltip: "Copy Code", diameter: Self.diameter, target: self, action: #selector(copyCode))
-        button.isGhost = true
+        button.style = .ghost
         return button
     }()
 

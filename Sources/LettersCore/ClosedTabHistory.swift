@@ -46,6 +46,16 @@ public struct ClosedTabHistory: Equatable, Sendable {
         entries.insert(contentsOf: other.entries.filter { !$0.isFileReference && !known.contains($0.tab.id) }, at: 0)
     }
 
+    /// Keeps closed files reopenable after `item`, a file or a folder, was renamed.
+    public mutating func followRename(of item: URL, to name: String) {
+        entries = entries.map { entry in
+            guard let path = entry.tab.filePath, let url = FileIdentity.url(URL(fileURLWithPath: path), afterRenaming: item, to: name) else { return entry }
+            var tab = entry.tab
+            tab.filePath = url.path
+            return Entry(tab: tab, index: entry.index)
+        }
+    }
+
     public mutating func popLast() -> Entry? {
         entries.popLast()
     }

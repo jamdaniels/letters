@@ -1,12 +1,25 @@
 import Cocoa
 
-/// A flat button filled like the tab track (new tab, settings, find bar), darker on hover: a circle for an icon,
-/// a capsule for a title. A ghost button has no fill until hovered.
+/// A flat button: a circle for an icon, a capsule for a title.
 final class FlatButton: NSButton {
+    enum Style {
+        /// Filled like the tab track, stronger on hover.
+        case filled
+        /// No fill until hovered.
+        case ghost
+        /// Never a fill; the icon itself gets stronger on hover.
+        case plain
+    }
+
     private static let titlePadding: CGFloat = 12
 
-    private var isHovered = false
-    var isGhost = false {
+    private var isHovered = false {
+        didSet {
+            if style == .plain { contentTintColor = isHovered ? Palette.text : Palette.textSecondary }
+            needsDisplay = true
+        }
+    }
+    var style = Style.filled {
         didSet { needsDisplay = true }
     }
 
@@ -60,7 +73,7 @@ final class FlatButton: NSButton {
     override func updateLayer() {
         super.updateLayer()
         let active = isEnabled && (isHovered || isHighlighted)
-        if isGhost && !active {
+        if style == .plain || (style == .ghost && !active) {
             layer?.backgroundColor = nil
             return
         }
@@ -70,11 +83,9 @@ final class FlatButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        needsDisplay = true
     }
 }

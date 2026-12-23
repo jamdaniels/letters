@@ -22,6 +22,10 @@ protocol MainWindowHost: AnyObject {
     /// Moves the notes of a closing window without a folder to the main window, and saves them there.
     func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws
     func windowDidClose(_ controller: MainWindowController)
+    /// Files can be open in any window, so these reach all of them.
+    func hasUnsavedChanges(in item: URL) -> Bool
+    func rename(_ item: URL, to name: String) throws
+    func moveToTrash(_ item: URL) throws
     var isQuitting: Bool { get }
 }
 
@@ -177,7 +181,7 @@ final class MainWindowController: NSWindowController,
     ) -> NSToolbarItem? {
         switch itemIdentifier {
         case .sidebar:
-            return makeButtonItem(itemIdentifier, label: "Sidebar", symbolName: "sidebar.left", tooltip: "Sidebar (⌘B)", leading: 2, isGhost: true, action: #selector(toggleFileSidebar(_:)))
+            return makeButtonItem(itemIdentifier, label: "Sidebar", symbolName: "sidebar.left", tooltip: "Sidebar (⌘B)", leading: 2, action: #selector(toggleFileSidebar(_:)))
         case .tabs:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Tabs"
@@ -193,13 +197,13 @@ final class MainWindowController: NSWindowController,
     }
 
     private func makeButtonItem(
-        _ identifier: NSToolbarItem.Identifier, label: String, symbolName: String, tooltip: String, leading: CGFloat, isGhost: Bool = false, action: Selector
+        _ identifier: NSToolbarItem.Identifier, label: String, symbolName: String, tooltip: String, leading: CGFloat, action: Selector
     ) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         // A plain container: an NSButton hosted directly gets the system glass platter.
         let button = FlatButton(symbolName: symbolName, pointSize: 12, tooltip: tooltip, diameter: TabBarView.height, target: self, action: action)
-        button.isGhost = isGhost
+        button.style = .plain
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
@@ -540,6 +544,55 @@ final class MainWindowController: NSWindowController,
 
     func sidebarDidRequestOpenFolder() {
         Task { openFiles(urls: await documents.runOpenPanel(foldersOnly: true)) }
+    }
+
+    /// Asks again, with the reason, until the name works or the user cancels.
+    func sidebarDidRequestRename(_ url: URL, isDirectory: Bool) {
+        Task {
+            var name = url.lastPathComponent
+            var problem: String?
+            while let newName = await RenameAlert(item: url, isDirectory: isDirectory, name: name, problem: problem).present(for: window) {
+                do {
+                    try host?.rename(url, to: newName)
+                    return
+                } catch {
+                    (name, problem) = (newName, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func sidebarDidRequestMoveToTrash(_ url: URL) {
+        Task {
+            let alert = NSAlert()
+            alert.messageText = "Move “\(url.lastPathComponent)” to the Trash?"
+            if host?.hasUnsavedChanges(in: url) == true { alert.informativeText = "Unsaved changes stay open in their tabs." }
+            alert.addButton(withTitle: "Move to Trash")
+            alert.addButton(withTitle: "Cancel")
+            guard await alert.present(for: window) == .alertFirstButtonReturn else { return }
+            do {
+                try host?.moveToTrash(url)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t move “\(url.lastPathComponent)” to the Trash"
+                alert.informativeText = error.localizedDescription
+                _ = await alert.present(for: window)
+            }
+        }
+    }
+
+    func hasUnsavedChanges(in item: URL) -> Bool { tabManager.tabs(in: item).contains(where: \.dirty) }
+    func isSaving(in item: URL) -> Bool { documents.isSaving(in: item) }
+
+    func itemWasRenamed(_ item: URL, to name: String) {
+        documents.itemWasRenamed(item, to: name)
+        sidebar.itemWasRenamed(item, to: name)
+        autosaver.schedule()
+    }
+
+    func itemWasTrashed(_ item: URL) {
+        documents.itemWasTrashed(item)
+        sidebar.refresh()
     }
 
     @objc func saveDocument(_ sender: Any?) {

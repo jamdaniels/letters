@@ -16,6 +16,36 @@ public enum FileIdentity {
         return a.isEqual(b)
     }
 
+    /// Whether `url` is `item` or lies inside it. A symlink counts as the link itself, not as its target.
+    public static func contains(_ item: URL, _ url: URL) -> Bool {
+        locate(item, in: url) != nil
+    }
+
+    /// Where `url` is after `item`, which is `url` itself or a folder above it, was renamed. Nil if it isn't affected.
+    public static func url(_ url: URL, afterRenaming item: URL, to name: String) -> URL? {
+        locate(item, in: url).map { parent, rest in
+            rest.reduce(parent.appending(path: name)) { $0.appending(path: $1) }
+        }
+    }
+
+    /// Splits `url` at `item`, which may be gone by now: only the folder containing it is looked up.
+    private static func locate(_ item: URL, in url: URL) -> (parent: URL, rest: ArraySlice<String>)? {
+        let name = item.lastPathComponent
+        let itemParent = item.deletingLastPathComponent()
+        let components = url.pathComponents
+        for index in components.indices.dropFirst() where components[index].caseInsensitiveCompare(name) == .orderedSame {
+            let parent = URL(fileURLWithPath: NSString.path(withComponents: Array(components[..<index])), isDirectory: true)
+            if isSame(parent, itemParent), components[index] == name || !isCaseSensitive(parent) {
+                return (parent, components[(index + 1)...])
+            }
+        }
+        return nil
+    }
+
+    private static func isCaseSensitive(_ folder: URL) -> Bool {
+        (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? true
+    }
+
     private static func fileIdentifier(atPath path: String) -> (any NSObjectProtocol)? {
         try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
     }
@@ -136,6 +166,13 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         diskVersion = version
         self.encoding = encoding
         recomputeDirty()
+    }
+
+    /// Follows the file after it or a folder above it was renamed. Returns false if it isn't affected.
+    mutating func followRename(of item: URL, to name: String) -> Bool {
+        guard let url = fileURL.flatMap({ FileIdentity.url($0, afterRenaming: item, to: name) }) else { return false }
+        filePath = url.path
+        return true
     }
 
     /// Replaces the content with the disk contents; the tab becomes clean.

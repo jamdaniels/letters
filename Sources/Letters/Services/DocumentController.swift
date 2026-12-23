@@ -223,6 +223,26 @@ final class DocumentController {
         }
     }
 
+    // MARK: - Renamed and trashed files
+
+    func isSaving(in item: URL) -> Bool {
+        tabs.tabs(in: item).contains { isSaving($0.id) }
+    }
+
+    func itemWasRenamed(_ item: URL, to name: String) {
+        closedTabs.followRename(of: item, to: name)
+        if tabs.followRename(of: item, to: name) { notify() }
+    }
+
+    /// Closes the tabs of files that are now in the Trash. Unsaved edits stay open: their tab is the only copy.
+    func itemWasTrashed(_ item: URL) {
+        let affected = tabs.tabs(in: item)
+        guard !affected.isEmpty else { return }
+        for tab in affected where tab.dirty { tabs.markDiskFileMissing(id: tab.id) }
+        let removed = tabs.closeTabs(ids: Set(affected.filter { !$0.dirty }.map(\.id)))
+        notify(removed: Set(removed.map(\.id)))
+    }
+
     // MARK: - Close
 
     /// Closes tabs per the close policy: unsaved files ask to save first, scratchpads with text go to the
