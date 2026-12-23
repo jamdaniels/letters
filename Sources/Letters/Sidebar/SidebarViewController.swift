@@ -29,7 +29,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        view = NSView()
+        view = SidebarView(outlineView: outlineView)
         guard let root else { return setupEmptyState() }
         setupTree()
         watcher = FolderWatcher(folder: root.url) { [weak self] in self?.refresh() }
@@ -261,6 +261,31 @@ private extension NSEvent {
 }
 
 // MARK: - Views
+
+/// Space without rows drags the window, like the title bar. It takes the mouse itself, so the text keeps the focus.
+private final class SidebarView: NSView {
+    private let outlineView: NSOutlineView
+
+    init(outlineView: NSOutlineView) {
+        self.outlineView = outlineView
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === outlineView, outlineView.row(at: outlineView.convert(point, from: superview)) < 0 else { return hit }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
 
 private final class FileOutlineView: NSOutlineView {
     /// Space between the sidebar's edge and the rows' background.
