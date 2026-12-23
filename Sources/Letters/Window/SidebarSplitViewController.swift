@@ -56,10 +56,9 @@ private final class SidebarSplitView: NSSplitView {
     }
 }
 
-/// A hairline over the window's full height with a small grip in the middle. The strip around it takes the mouse.
+/// A hairline over the window's full height, stronger under the mouse. The strip around it takes the mouse.
 final class SidebarDividerView: NSView {
     static let width: CGFloat = 11
-    private static let gripSize = NSSize(width: 5, height: 36)
 
     fileprivate weak var splitView: NSSplitView?
 
@@ -115,18 +114,7 @@ final class SidebarDividerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Palette.hairline.setFill()
+        (isHovered ? Palette.hairlineHover : Palette.hairline).setFill()
         NSRect(x: (bounds.width - 1) / 2, y: 0, width: 1, height: bounds.height).fill()
-
-        let grip = NSRect(
-            x: bounds.midX - Self.gripSize.width / 2, y: (dragRect.midY - Self.gripSize.height / 2).rounded(),
-            width: Self.gripSize.width, height: Self.gripSize.height
-        )
-        let path = NSBezierPath(roundedRect: grip, xRadius: Self.gripSize.width / 2, yRadius: Self.gripSize.width / 2)
-        // Opaque, so the line doesn't show through.
-        Palette.bg.setFill()
-        path.fill()
-        (isHovered ? Palette.gripHover : Palette.grip).setFill()
-        path.fill()
     }
 }

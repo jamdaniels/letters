@@ -91,15 +91,13 @@ enum Palette {
         highContrastLight: NSColor(white: 0, alpha: 0.35),
         highContrastDark: NSColor(white: 1, alpha: 0.35)
     )
-
-    /// Grip of the sidebar's divider.
-    static let grip = dynamic(
-        light: NSColor(white: 0, alpha: 0.2),
-        dark: NSColor(white: 1, alpha: 0.24),
-        highContrastLight: NSColor(white: 0, alpha: 0.5),
-        highContrastDark: NSColor(white: 1, alpha: 0.5)
+    /// The sidebar's edge under the mouse.
+    static let hairlineHover = dynamic(
+        light: NSColor(white: 0, alpha: 0.22),
+        dark: NSColor(white: 1, alpha: 0.26),
+        highContrastLight: NSColor(white: 0, alpha: 0.55),
+        highContrastDark: NSColor(white: 1, alpha: 0.55)
     )
-    static let gripHover = dynamic(light: NSColor(white: 0, alpha: 0.42), dark: NSColor(white: 1, alpha: 0.5))
 
     // Code: a few muted hues, all at least 4.5 against `bg`; everything else keeps the text color.
     static let codeKeyword = dynamic(light: srgb(0x8A4A6C), dark: srgb(0xCBA3BA))
