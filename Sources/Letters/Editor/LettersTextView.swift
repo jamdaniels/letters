@@ -125,6 +125,14 @@ final class LettersTextView: DocumentTextView {
         }
     }
 
+    // MARK: - Clicks
+
+    /// Overriding this makes AppKit select text the way it did before macOS 27. The gesture recognizers it uses since then
+    /// put the caret at the end of the last line with text for clicks on or below an empty last line (TextKit 1, macOS 27.3).
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+    }
+
     // MARK: - Line breaks and indentation
 
     /// Keeps the file's kind of line break and, in code, the indentation.
