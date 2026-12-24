@@ -37,6 +37,9 @@ final class GlassButton: NSButton {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// A page below would show its own cursor. WebKit leaves it alone in cursor rects.
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
     override func scrollWheel(with event: NSEvent) {
         if let onScroll { onScroll(event) } else { super.scrollWheel(with: event) }
     }

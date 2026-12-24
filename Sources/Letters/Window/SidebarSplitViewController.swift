@@ -31,6 +31,9 @@ final class SidebarSplitViewController: NSSplitViewController {
     /// another view. Slides in with the sidebar and is 0 without one.
     var contentInset: CGFloat { min(SidebarDividerView.width - splitView.dividerThickness, sidebarWidth) }
 
+    /// Like `contentInset`, but only up to the line. For images, which don't mind the strip over them.
+    var edgeInset: CGFloat { sidebarWidth > 0 ? SidebarDividerView.lineX + 1 - splitView.dividerThickness : 0 }
+
     private func placeDivider() {
         guard let sidebar = splitView.arrangedSubviews.first, let container = dividerView.superview else { return }
         let width = splitView.isSubviewCollapsed(sidebar) ? 0 : max(0, sidebar.frame.maxX)

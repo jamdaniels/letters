@@ -168,6 +168,8 @@ func pinchingZoomsAndMovesTheSlider(isSVG: Bool) async throws {
     page.setZoom(10, at: NSPoint(x: 200, y: 150))
     #expect(try await frame() == "-300,-250,1000,800")
 
+    #expect(try await page.evaluateJavaScript("getComputedStyle(document.images[0]).cursor") as? String == "grab")
+
     // With 24 around, and clear of the buttons at the end.
     _ = try await page.evaluateJavaScript("scrollTo(9999, 9999)")
     #expect(try await frame() == "-624,-556,1000,800")
@@ -175,4 +177,55 @@ func pinchingZoomsAndMovesTheSlider(isSVG: Bool) async throws {
     #expect(try await frame() == "24,24,1000,800")
     page.resetZoom()
     #expect(try await frame() == "150,110,100,80")
+    #expect(try await page.evaluateJavaScript("getComputedStyle(document.images[0]).cursor") as? String == "auto")
+}
+
+@MainActor
+private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, in window: NSWindow) throws -> NSEvent {
+    try #require(NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    ))
+}
+
+@MainActor
+@Test func zoomedImagesFollowTheMouse() throws {
+    let view = try makeView(width: 1504, height: 1004)
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let root = NSView(frame: view.frame)
+    window.contentView = root
+    root.addSubview(view)
+    let control = ZoomControl()
+    control.target = view
+    root.addSubview(control)
+    NSLayoutConstraint.activate([control.leadingAnchor.constraint(equalTo: root.leadingAnchor), control.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+    root.layoutSubtreeIfNeeded()
+    window.orderBack(nil)
+    defer { window.close() }
+    func cursor(_ x: CGFloat, _ y: CGFloat) throws -> NSCursor {
+        view.mouseMoved(with: try mouse(.mouseMoved, x, y, in: window))
+        return NSCursor.current
+    }
+
+    // A hand only where there is something to move: not in the default size, over the control or in the title bar.
+    NSCursor.iBeam.set()
+    #expect(try cursor(400, 300) == .arrow)
+    view.setZoom(1, at: nil)
+    #expect(try cursor(400, 300) == .openHand)
+    #expect(try cursor(50, 16) == .arrow)
+    #expect(try cursor(400, 300) == .openHand)
+    #expect(try cursor(400, 580) == .arrow)
+    let start = try imageFrame(in: view)
+
+    let target = try #require(view.hitTest(NSPoint(x: 400, y: 300)))
+    target.mouseDown(with: try mouse(.leftMouseDown, 400, 300, in: window))
+    #expect(NSCursor.current == .closedHand)
+    target.mouseDragged(with: try mouse(.leftMouseDragged, 430, 280, in: window))
+    #expect(try isClose(imageFrame(in: view), start.offsetBy(dx: 30, dy: 20)))
+    // Not further than to its edges.
+    target.mouseDragged(with: try mouse(.leftMouseDragged, 4000, 280, in: window))
+    target.mouseUp(with: try mouse(.leftMouseUp, 400, 280, in: window))
+    #expect(NSCursor.current == .openHand)
+    #expect(try abs(imageFrame(in: view).minX - 24) < 1)
 }

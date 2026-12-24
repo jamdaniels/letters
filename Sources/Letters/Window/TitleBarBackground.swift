@@ -35,6 +35,9 @@ final class TitleBarBackground: NSVisualEffectView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// A page below would show its own cursor. WebKit leaves it alone in cursor rects.
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
     var isShown = false {
         didSet {
             guard isShown != oldValue else { return }

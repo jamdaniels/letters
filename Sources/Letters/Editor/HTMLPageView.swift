@@ -105,10 +105,58 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         }
         const now = image.getBoundingClientRect();
         scrollBy(now.left + (x - old.left) / old.width * now.width - x, now.top + (y - old.top) / old.height * now.height - y);
+        \(Self.canMoveScript)
         """
         let arguments: [String: Any] = ["zoom": zoom, "x": point.x, "y": point.y - topInset, "clearance": GlassButton.clearance]
         // The app's own scripts still run.
-        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient)
+        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
+            self?.canMove = (try? result.get()) as? Bool ?? false
+        }
+    }
+
+    // MARK: - Dragging
+
+    /// Where the mouse was last while it drags the SVG, in the window.
+    private var dragPoint: NSPoint?
+
+    /// Whether a part of the SVG is out of view.
+    private var canMove = false
+
+    /// Shows an open hand where the SVG can be dragged, and returns whether it can.
+    private static let canMoveScript = """
+    const root = document.documentElement, canMove = root.scrollWidth > innerWidth || root.scrollHeight > innerHeight;
+    root.style.cursor = canMove ? 'grab' : '';
+    return canMove;
+    """
+
+    /// A larger window can show all of it.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard isSVG, zoom > 1 else { return }
+        callAsyncJavaScript(Self.canMoveScript, in: nil, in: .defaultClient) { [weak self] result in
+            self?.canMove = (try? result.get()) as? Bool ?? false
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isSVG, canMove, convert(event.locationInWindow, from: nil).y >= topInset else { return super.mouseDown(with: event) }
+        window?.makeFirstResponder(self)
+        dragPoint = event.locationInWindow
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let last = dragPoint else { return super.mouseDragged(with: event) }
+        let point = event.locationInWindow
+        dragPoint = point
+        callAsyncJavaScript("scrollBy(x, y)", arguments: ["x": last.x - point.x, "y": point.y - last.y], in: nil, in: .defaultClient)
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragPoint != nil else { return super.mouseUp(with: event) }
+        dragPoint = nil
+        NSCursor.openHand.set()
     }
 
     override func magnify(with event: NSEvent) {

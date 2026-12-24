@@ -66,6 +66,7 @@ final class MainWindowController: NSWindowController,
     private let sidebarItem: NSSplitViewItem
     /// The Find bar, if shown, above the text. Without it the text goes on below the title bar.
     private let contentView = NSStackView()
+    private lazy var contentLeading = contentView.leadingAnchor.constraint(equalTo: splitViewController.splitViewItems[1].viewController.view.leadingAnchor)
     private lazy var contentTop = contentView.topAnchor.constraint(equalTo: rootView.topAnchor)
     private let titleBarBackground = TitleBarBackground()
     private var titleBarHeight: CGFloat = 0
@@ -273,7 +274,6 @@ final class MainWindowController: NSWindowController,
         let content = NSViewController()
         content.view = NSView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
-        let contentLeading = contentView.leadingAnchor.constraint(equalTo: content.view.leadingAnchor)
         // Right after the line beside the sidebar, which would change its color on it. The text starts a little later.
         let titleBarLeading = titleBarBackground.leadingAnchor.constraint(equalTo: rootView.leadingAnchor)
         let contentItem = NSSplitViewItem(viewController: content)
@@ -302,7 +302,7 @@ final class MainWindowController: NSWindowController,
         rootView.addSubview(noticeView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
-            contentLeading.constant = splitViewController.contentInset
+            layOutContentLeading()
             titleBarLeading.constant = splitViewController.edgeX > 0 ? splitViewController.edgeX + 1 : 0
             placeSidebarGlass()
             updateTabStripWidth()
@@ -334,6 +334,11 @@ final class MainWindowController: NSWindowController,
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
         splitView.autosaveName = "LettersSidebar"
         sidebarItem.isCollapsed = !windowState.isSidebarVisible
+    }
+
+    /// Images go on to the line beside the sidebar. Text starts a little later.
+    private func layOutContentLeading() {
+        contentLeading.constant = zoomable == nil ? splitViewController.contentInset : splitViewController.edgeInset
     }
 
     /// Lets the content go on below the title bar, unless the Find bar is between them. The text stays where it is
@@ -441,6 +446,7 @@ final class MainWindowController: NSWindowController,
         var focus = focus
         if mountedPaneID != active.id || editorScrollView.documentView !== view {
             leaveMountedPane(for: active.id)
+            layOutContentLeading()
             layOutContentTop()
             if let pane, let textView {
                 // The text view may have missed window resizes while it was not shown.

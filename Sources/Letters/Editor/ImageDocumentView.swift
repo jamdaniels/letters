@@ -40,6 +40,11 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         messageLabel.maximumNumberOfLines = 0
         messageLabel.isHidden = true
         addSubview(messageLabel)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        ))
     }
 
     @available(*, unavailable)
@@ -147,6 +152,62 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         guard magnification != lastZoom else { return }
         lastZoom = magnification
         onZoom?()
+        if let window, window.isKeyWindow { updateCursor(at: window.mouseLocationOutsideOfEventStream) }
+    }
+
+    // MARK: - Dragging
+
+    /// Where the mouse was last while it drags the image, in the window.
+    private var dragPoint: NSPoint?
+
+    /// Whether a part of the image is out of view.
+    private var canMove: Bool {
+        guard hasImage else { return false }
+        let size = imageView.frame.size
+        return size.width * zoom > area.width + 0.5 || size.height * zoom > area.height + 0.5
+    }
+
+    /// Clicks on the image arrive here, those on a scroller there.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let view = super.hitTest(point)
+        return view?.isDescendant(of: contentView) == true ? self : view
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard canMove, isBelowTitleBar(event.locationInWindow) else { return super.mouseDown(with: event) }
+        dragPoint = event.locationInWindow
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let last = dragPoint else { return super.mouseDragged(with: event) }
+        let point = event.locationInWindow
+        dragPoint = point
+        let bounds = contentView.bounds.offsetBy(dx: (last.x - point.x) / magnification, dy: (last.y - point.y) / magnification)
+        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
+        reflectScrolledClipView(contentView)
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragPoint != nil else { return super.mouseUp(with: event) }
+        dragPoint = nil
+        updateCursor(at: event.locationInWindow)
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateCursor(at: event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { updateCursor(at: event.locationInWindow) }
+    override func cursorUpdate(with event: NSEvent) { updateCursor(at: event.locationInWindow) }
+
+    private func isBelowTitleBar(_ location: NSPoint) -> Bool {
+        convert(location, from: nil).y >= topInset  // flipped
+    }
+
+    /// An open hand where the image can be dragged. Only the strip that drags the sidebar's edge has its own cursor.
+    private func updateCursor(at location: NSPoint) {
+        guard dragPoint == nil, bounds.contains(convert(location, from: nil)),
+              let view = window?.contentView?.hitTest(location), !(view is SidebarDividerView) else { return }
+        (view === self && canMove && isBelowTitleBar(location) ? NSCursor.openHand : .arrow).set()
     }
 }
 

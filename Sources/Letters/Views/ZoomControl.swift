@@ -113,6 +113,9 @@ final class ZoomControl: NSGlassEffectView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// Otherwise the one of the image or page below would stay.
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
     // Gestures over the control reach the image, like anywhere else on it.
     override func scrollWheel(with event: NSEvent) { target?.scrollWheel(with: event) }
     override func magnify(with event: NSEvent) { target?.magnify(with: event) }
