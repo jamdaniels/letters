@@ -23,21 +23,16 @@ final class ImageDocumentView: NSView {
         messageLabel.alignment = .center
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.maximumNumberOfLines = 0
-        for view in [imageView, messageLabel] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] { view.setContentCompressionResistancePriority(.defaultLow, for: axis) }
-            addSubview(view)
-        }
-        let edges = [
-            imageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
-            imageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin),
-            imageView.topAnchor.constraint(equalTo: topAnchor, constant: Self.margin),
-            imageView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.margin),
-            messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
-            messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin),
-        ]
-        edges.forEach { $0.priority = .defaultHigh }  // the view has no size before it is shown
-        NSLayoutConstraint.activate(edges + [messageLabel.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        for view in [imageView, messageLabel] { addSubview(view) }
+    }
+
+    /// Without constraints: they would shrink this view to the height of a small image, at the top of the window.
+    override func layout() {
+        super.layout()
+        let area = bounds.insetBy(dx: min(Self.margin, bounds.width / 2), dy: min(Self.margin, bounds.height / 2))
+        imageView.frame = area
+        let height = messageLabel.sizeThatFits(area.size).height
+        messageLabel.frame = NSRect(x: area.minX, y: (area.midY - height / 2).rounded(), width: area.width, height: height)
     }
 
     @available(*, unavailable)
