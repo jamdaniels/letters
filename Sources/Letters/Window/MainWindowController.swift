@@ -75,9 +75,15 @@ final class MainWindowController: NSWindowController,
     private lazy var tabStripLeading = tabBarView.leadingAnchor.constraint(equalTo: tabStripContainer.leadingAnchor)
     private let findBarView = FindBarView()
     private let editorScrollView = EditorScrollView()
+    private static let modeButtonWidth: CGFloat = 44
     /// Switches between View and Edit.
-    private lazy var modeButton = GlassButton(symbolName: "eye", tooltip: "View (⌘E)", width: 44, target: self, action: #selector(toggleReading(_:)))
+    private lazy var modeButton = GlassButton(symbolName: "eye", tooltip: "View (⌘E)", width: Self.modeButtonWidth, target: self, action: #selector(toggleReading(_:)))
+    private let zoomControl = ZoomControl()
+    /// Beside the mode button, if that is shown.
+    private lazy var zoomTrailing = zoomControl.trailingAnchor.constraint(equalTo: rootView.trailingAnchor)
     private let noticeView = NoticeView()
+    /// Above the zoom control, if that is shown: a small window has no room beside it.
+    private lazy var noticeBottom = noticeView.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor)
     private weak var sidebarToggle: NSView?
     private let settingsPopover: SettingsPopoverController
 
@@ -292,6 +298,7 @@ final class MainWindowController: NSWindowController,
         rootView.addSubview(titleBarBackground)
         rootView.addSubview(splitViewController.dividerView)
         rootView.addSubview(modeButton)
+        rootView.addSubview(zoomControl)
         rootView.addSubview(noticeView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
@@ -318,8 +325,10 @@ final class MainWindowController: NSWindowController,
 
             modeButton.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -GlassButton.margin),
             modeButton.bottomAnchor.constraint(equalTo: rootView.bottomAnchor, constant: -GlassButton.margin),
+            zoomTrailing,
+            zoomControl.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
             noticeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            noticeView.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
+            noticeBottom,
         ])
         rootView.layoutSubtreeIfNeeded()
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
@@ -404,6 +413,12 @@ final class MainWindowController: NSWindowController,
     /// What the active tab shows.
     private var activeView: NSView { activeTextView ?? activeEditorPane?.page ?? imageView }
 
+    /// The image on screen, if any.
+    private var zoomable: (any Zoomable)? {
+        guard let pane = activeEditorPane else { return imageView.hasImage ? imageView : nil }
+        return pane.page.flatMap { $0.isSVG ? $0 : nil }
+    }
+
     private func discardPane(id: UUID) {
         editorPanes.removeValue(forKey: id)
         if mountedPaneID == id { mountedPaneID = nil }
@@ -468,6 +483,7 @@ final class MainWindowController: NSWindowController,
         mountActiveView(focus: focusEditor)
         syncWindowDocumentState()
         syncModeButton()
+        syncZoomControl()
         sidebar.setActiveFile(tabManager.activeTab.fileURL)
         if isFindVisible {
             rerunFind(preserveActiveIndex: false, selectAndScroll: false)
@@ -492,6 +508,12 @@ final class MainWindowController: NSWindowController,
         } else {
             modeButton.setSymbol("eye", tooltip: "View (⌘E)")
         }
+    }
+
+    private func syncZoomControl() {
+        zoomControl.target = zoomable
+        zoomTrailing.constant = -GlassButton.margin - (modeButton.isHidden ? 0 : Self.modeButtonWidth + 8)
+        noticeBottom.constant = zoomControl.isHidden ? 0 : -GlassButton.height - 8
     }
 
     private func editorTextDidChange(tabID: UUID) {
@@ -676,9 +698,18 @@ final class MainWindowController: NSWindowController,
         noticeView.show("Copied")
     }
 
-    @objc func increaseTextSize(_ sender: Any?) { updateFontSize(settings.fontSize + 1) }
-    @objc func decreaseTextSize(_ sender: Any?) { updateFontSize(settings.fontSize - 1) }
-    @objc func resetTextSize(_ sender: Any?) { updateFontSize(LettersDefaults.fontSize) }
+    // These zoom an image instead of changing the text size, which wouldn't be visible.
+    @objc func increaseTextSize(_ sender: Any?) {
+        if let zoomable { zoomable.zoomIn() } else { updateFontSize(settings.fontSize + 1) }
+    }
+
+    @objc func decreaseTextSize(_ sender: Any?) {
+        if let zoomable { zoomable.zoomOut() } else { updateFontSize(settings.fontSize - 1) }
+    }
+
+    @objc func resetTextSize(_ sender: Any?) {
+        if let zoomable { zoomable.resetZoom() } else { updateFontSize(LettersDefaults.fontSize) }
+    }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let window, window.isVisible, window.attachedSheet == nil else { return false }
@@ -706,11 +737,14 @@ final class MainWindowController: NSWindowController,
         case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)):
             return tabManager.tabs.count > 1
         case #selector(increaseTextSize(_:)):
-            return settings.fontSize < LettersDefaults.maxFontSize
+            menuItem.title = zoomable == nil ? "Increase Font Size" : "Zoom In"
+            return zoomable?.canZoomIn ?? (settings.fontSize < LettersDefaults.maxFontSize)
         case #selector(decreaseTextSize(_:)):
-            return settings.fontSize > LettersDefaults.minFontSize
+            menuItem.title = zoomable == nil ? "Decrease Font Size" : "Zoom Out"
+            return zoomable?.canZoomOut ?? (settings.fontSize > LettersDefaults.minFontSize)
         case #selector(resetTextSize(_:)):
-            return settings.fontSize != LettersDefaults.fontSize
+            menuItem.title = zoomable == nil ? "Reset Font Size" : "Default Size"
+            return zoomable?.canZoomOut ?? (settings.fontSize != LettersDefaults.fontSize)
         default:
             return true
         }

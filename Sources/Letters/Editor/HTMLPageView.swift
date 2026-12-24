@@ -7,8 +7,9 @@ import WebKit
 ///
 /// Scripts stay off because they could get data out: when a script clicks a link, WebKit connects to its address before
 /// it asks the app. Content rules, Lockdown Mode, a dead proxy and a sandboxed frame don't prevent that (macOS 27.3).
-final class HTMLPageView: WKWebView, WKNavigationDelegate {
+final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     var onOpenFile: ((URL) -> Void)?
+    var onZoom: (() -> Void)?
 
     /// Height of the title bar, below which the page scrolls on.
     var topInset: CGFloat = 0 {
@@ -73,7 +74,59 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate {
         return (try? await find(query, configuration: options).matchFound) ?? false
     }
 
+    // MARK: - Zoomable
+
+    /// Only an SVG can be zoomed in.
+    var isSVG: Bool { files.isSVG }
+    private(set) var zoom: CGFloat = 1
+    var zoomRange: ClosedRange<CGFloat> { 1...10 }
+
+    func setZoom(_ zoom: CGFloat, at point: NSPoint?) {
+        self.zoom = clamped(zoom)
+        onZoom?()
+        applyZoom(at: point)
+    }
+
+    /// Resizes the image in its page, which scrolls when it gets too large. WebKit's own magnification would scale the
+    /// empty space around the image too, jumps to a corner when set and ends pinching at three times the size.
+    private func applyZoom(at point: NSPoint? = nil) {
+        guard isSVG else { return }
+        let point = point ?? NSPoint(x: bounds.midX, y: (bounds.height + topInset) / 2)
+        let script = """
+        const image = document.images[0], old = image?.getBoundingClientRect();
+        if (!old?.width) return;
+        const style = image.style, page = document.body.style;
+        style.width = style.maxWidth = style.maxHeight = page.paddingBottom = '';
+        if (zoom > 1) {
+            const fit = image.getBoundingClientRect();
+            style.maxWidth = style.maxHeight = 'none';
+            style.width = fit.width * zoom + 'px';
+            if (fit.height * zoom > innerHeight - 48) page.paddingBottom = clearance + 'px';
+        }
+        const now = image.getBoundingClientRect();
+        scrollBy(now.left + (x - old.left) / old.width * now.width - x, now.top + (y - old.top) / old.height * now.height - y);
+        """
+        let arguments: [String: Any] = ["zoom": zoom, "x": point.x, "y": point.y - topInset, "clearance": GlassButton.clearance]
+        // The app's own scripts still run.
+        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient)
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard isSVG else { return super.magnify(with: event) }
+        pinch(with: event)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        guard isSVG else { return super.smartMagnify(with: event) }
+        toggleZoom(with: event)
+    }
+
     // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // The page starts in its default size.
+        if zoom > 1 { applyZoom() }
+    }
 
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences
@@ -135,7 +188,7 @@ private final class PageFiles: NSObject, WKURLSchemeHandler {
         return """
         <!DOCTYPE html><style>
         :root { color-scheme: light dark; background: light-dark(#faf9f7, #1e1f22) }
-        body { margin: 0; height: 100vh; display: grid; place-items: center }
+        body { margin: 0; box-sizing: border-box; min-width: max-content; min-height: 100vh; padding: 24px; display: grid; place-items: center }
         img { max-width: calc(100vw - 48px); max-height: calc(100vh - 48px) }
         </style><img src="\(source)">
         """
