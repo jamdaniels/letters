@@ -29,7 +29,7 @@ protocol MainWindowHost: AnyObject {
     var isQuitting: Bool { get }
 }
 
-/// Coordinates a window: sidebar, tab strip, editors, Find, status bar and settings. Documents and session
+/// Coordinates a window: sidebar, tab strip, editors, Find and settings. Documents and session
 /// persistence are handled by `DocumentController` and `SessionAutosaver`. The main window keeps notes and loose
 /// files; every opened folder has a window of its own, and there can be further windows without a folder.
 final class MainWindowController: NSWindowController,
@@ -42,8 +42,6 @@ final class MainWindowController: NSWindowController,
                                   SidebarDelegate,
                                   DocumentControllerDelegate {
     private static let frameAutosaveName = "LettersMainWindow"
-    /// Above this size (UTF-16 units) statistics are counted in the background.
-    private static let liveStatsLimit = 200_000
 
     weak var host: MainWindowHost?
     /// The folder in the sidebar, if any.
@@ -74,7 +72,10 @@ final class MainWindowController: NSWindowController,
     private lazy var tabStripLeading = tabBarView.leadingAnchor.constraint(equalTo: tabStripContainer.leadingAnchor)
     private let findBarView = FindBarView()
     private let editorScrollView = EditorScrollView()
-    private let statusBarView = StatusBarView()
+    /// Switches between View and Edit.
+    private lazy var modeButton = GlassButton(symbolName: "eye", tooltip: "View (⌘E)", width: 44, target: self, action: #selector(toggleReading(_:)))
+    private let noticeView = NoticeView()
+    private weak var sidebarToggle: NSView?
     private let settingsPopover: SettingsPopoverController
 
     private var currentFindResult: FindResult = .empty
@@ -85,10 +86,6 @@ final class MainWindowController: NSWindowController,
     private var editorPanes: [UUID: EditorPane] = [:]
     private var mountedPaneID: UUID?
     private let imageView = ImageDocumentView()
-
-    /// Per tab: the latest statistics and the content revision they count.
-    private var stats: [UUID: (revision: Int, stats: TextStats)] = [:]
-    private var statsTask: Task<Void, Never>?
 
     /// `sharedSettings`: those of the other windows, which take precedence over the session's.
     init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, isMain: Bool = true, sharedSettings: Settings? = nil) {
@@ -208,6 +205,7 @@ final class MainWindowController: NSWindowController,
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
+        if identifier == .sidebar { sidebarToggle = button }
         NSLayoutConstraint.activate([
             button.topAnchor.constraint(equalTo: container.topAnchor),
             button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -235,9 +233,7 @@ final class MainWindowController: NSWindowController,
         editorScrollView.autohidesScrollers = true
         editorScrollView.scrollerStyle = .overlay
         editorScrollView.automaticallyAdjustsContentInsets = false
-        statusBarView.onCopyAll = { [weak self] in self?.copyAll(nil) }
-        statusBarView.onReadingToggle = { [weak self] in self?.toggleReading(nil) }
-        statusBarView.onSettingsToggle = { [weak self] in self?.toggleSettings() }
+        modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 
         findBarView.delegate = self
         findBarView.isHidden = true
@@ -267,8 +263,8 @@ final class MainWindowController: NSWindowController,
         contentItem.minimumThickness = 300
         splitViewController.addSplitViewItem(contentItem)
 
-        // The split lies between the title bar and the status bar, which both span the whole window. Panes that reach
-        // under the title bar would each get their own piece of it from AppKit.
+        // The split lies below the title bar, which spans the whole window. Panes that reach under it would each get their
+        // own piece of it from AppKit.
         let view = splitViewController.view
         view.translatesAutoresizingMaskIntoConstraints = false
         sidebarGlass.cornerRadius = 0
@@ -282,12 +278,11 @@ final class MainWindowController: NSWindowController,
         rootView.addSubview(sidebarGlass)
         rootView.addSubview(view)
         rootView.addSubview(splitViewController.dividerView)
-        rootView.addSubview(statusBarView)
+        rootView.addSubview(modeButton)
+        rootView.addSubview(noticeView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
-            let width = splitViewController.sidebarWidth
             contentLeading.constant = splitViewController.contentInset
-            statusBarView.sidebarWidth = width > 0 ? width : nil
             placeSidebarGlass()
             updateTabStripWidth()
         }
@@ -300,11 +295,12 @@ final class MainWindowController: NSWindowController,
             view.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
             view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
+            view.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
 
-            statusBarView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            statusBarView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            statusBarView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            modeButton.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -GlassButton.margin),
+            modeButton.bottomAnchor.constraint(equalTo: rootView.bottomAnchor, constant: -GlassButton.margin),
+            noticeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            noticeView.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
         ])
         rootView.layoutSubtreeIfNeeded()
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
@@ -376,7 +372,6 @@ final class MainWindowController: NSWindowController,
     private func discardPane(id: UUID) {
         editorPanes.removeValue(forKey: id)
         if mountedPaneID == id { mountedPaneID = nil }
-        stats[id] = nil
     }
 
     /// Mounts what the active tab shows (focusing it when that changed). Typography changes reach
@@ -412,7 +407,7 @@ final class MainWindowController: NSWindowController,
                 editorScrollView.documentView = view
             }
             mountedPaneID = active.id
-            statusBarView.resetCopied()
+            noticeView.hide()
             focus = true
         }
         textView?.layOutFullText()
@@ -437,7 +432,7 @@ final class MainWindowController: NSWindowController,
         tabBarView.reload(tabs: tabManager.tabs.map(TabPresentation.init), activeID: tabManager.activeTabID)
         mountActiveView(focus: focusEditor)
         syncWindowDocumentState()
-        syncStatusBar()
+        syncModeButton()
         sidebar.setActiveFile(tabManager.activeTab.fileURL)
         if isFindVisible {
             rerunFind(preserveActiveIndex: false, selectAndScroll: false)
@@ -453,35 +448,14 @@ final class MainWindowController: NSWindowController,
         if window.isDocumentEdited != active.dirty { window.isDocumentEdited = active.dirty }
     }
 
-    /// Statistics are cached per tab revision. Large texts are counted from a snapshot in the background, debounced;
-    /// until then the latest (possibly outdated) count of this tab is shown, or none.
-    private func syncStatusBar() {
-        let tab = tabManager.activeTab
-        let id = tab.id
-        let revision = tab.revision
-        statsTask?.cancel()
-        statusBarView.canCopy = !tab.content.isEmpty
-        statusBarView.isReading = activeEditorPane.flatMap { $0.canRead ? $0.isReading : nil }
-        if tab.isImage { return statusBarView.update(imageSize: imageView.pixelSize, editedAt: tab.editedAt) }
-        if let cached = stats[id], cached.revision == revision {
-            return statusBarView.update(stats: cached.stats, editedAt: tab.editedAt)
-        }
-        let text = tab.content
-        guard text.utf16.count > Self.liveStatsLimit else {
-            let counted = TextStats.compute(for: text)
-            stats[id] = (revision, counted)
-            return statusBarView.update(stats: counted, editedAt: tab.editedAt)
-        }
-        statusBarView.update(stats: stats[id]?.stats, editedAt: tab.editedAt)
-        statsTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            let counted = await Task.detached(priority: .utility) { TextStats.compute(for: text) }.value
-            guard let self, tabManager.index(of: id) != nil, stats[id]?.revision ?? -1 < revision else { return }
-            stats[id] = (revision, counted)
-            if tabManager.activeTabID == id {
-                statusBarView.update(stats: counted, editedAt: tabManager.activeTab.editedAt)
-            }
+    /// Images and notes have only one mode, so no button.
+    private func syncModeButton() {
+        let pane = activeEditorPane
+        modeButton.isHidden = pane?.canRead != true
+        if pane?.isReading == true {
+            modeButton.setSymbol("square.and.pencil", tooltip: "Edit (⌘E)")
+        } else {
+            modeButton.setSymbol("eye", tooltip: "View (⌘E)")
         }
     }
 
@@ -495,7 +469,6 @@ final class MainWindowController: NSWindowController,
         }
         if tabID == tabManager.activeTabID {
             syncWindowDocumentState()
-            syncStatusBar()
             if isFindVisible {
                 rerunFind(preserveActiveIndex: true, selectAndScroll: false)
             }
@@ -508,8 +481,6 @@ final class MainWindowController: NSWindowController,
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>) {
         removed.forEach(discardPane(id:))
         for id in replaced {
-            // A replaced record (e.g. a reused Untitled tab) restarts its revision count.
-            stats[id] = nil
             if let pane = editorPanes[id], let tab = tabManager.tab(id: id) {
                 pane.replaceText(tab.content)
             }
@@ -539,6 +510,7 @@ final class MainWindowController: NSWindowController,
 
     /// Not `toggleSidebar`: the split view controller has its own, which would get the menu item first.
     @objc func toggleFileSidebar(_ sender: Any?) {
+        settingsPopover.close()  // its button moves away
         windowState.isSidebarVisible.toggle()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
@@ -574,6 +546,8 @@ final class MainWindowController: NSWindowController,
     func sidebarDidRequestOpenFolder() {
         Task { openFiles(urls: await documents.runOpenPanel(foldersOnly: true)) }
     }
+
+    func sidebarDidRequestSettings() { toggleSettings() }
 
     /// Asks again, with the reason, until the name works or the user cancels.
     func sidebarDidRequestRename(_ url: URL, isDirectory: Bool) {
@@ -664,7 +638,7 @@ final class MainWindowController: NSWindowController,
         guard !content.isEmpty else { return }
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(content, forType: .string) else { return }
-        statusBarView.showCopied()
+        noticeView.show("Copied")
     }
 
     @objc func increaseTextSize(_ sender: Any?) { updateFontSize(settings.fontSize + 1) }
@@ -823,7 +797,6 @@ final class MainWindowController: NSWindowController,
         let isGlass = settings.glassSidebar
         window?.isOpaque = !isGlass
         window?.backgroundColor = isGlass ? .clear : Palette.bg
-        statusBarView.hasBacking = !isGlass
         placeSidebarGlass()
     }
 
@@ -835,7 +808,11 @@ final class MainWindowController: NSWindowController,
     }
 
     func toggleSettings() {
-        settingsPopover.toggle(relativeTo: statusBarView.settingsAnchorView)
+        if windowState.isSidebarVisible {
+            settingsPopover.toggle(relativeTo: sidebar.settingsButton, opensUpwards: true)
+        } else {
+            settingsPopover.toggle(relativeTo: sidebarToggle ?? rootView, opensUpwards: false)
+        }
     }
 
     private func updateFontSize(_ newSize: Int) {

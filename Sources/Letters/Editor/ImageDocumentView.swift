@@ -9,9 +9,6 @@ final class ImageDocumentView: NSView {
     private let messageLabel = NSTextField(labelWithString: DocumentError.unreadableImage.localizedDescription)
     private var shown: (path: String?, version: FileVersion?)?
 
-    /// Nil if the image can't be shown.
-    private(set) var pixelSize: NSSize?
-
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
@@ -48,14 +45,12 @@ final class ImageDocumentView: NSView {
         let image = tab.fileURL.flatMap(NSImage.init(contentsOf:))
         imageView.image = image
         imageView.setAccessibilityLabel(tab.title)
-        pixelSize = image?.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
         messageLabel.isHidden = image != nil
     }
 
     /// Frees the image while a text is shown.
     func clear() {
         shown = nil
-        pixelSize = nil
         imageView.image = nil
     }
 }

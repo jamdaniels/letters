@@ -76,6 +76,9 @@ final class DocumentLayoutManager: NSLayoutManager {
 /// highlights, and dropping files to open them.
 class DocumentTextView: NSTextView {
     static let minSideInset: CGFloat = 26
+    private static let topInset: CGFloat = 10
+    /// Lets the end of the text scroll clear of the buttons. Part of the view, so clicks there reach the last line.
+    private static let bottomInset: CGFloat = GlassButton.clearance + 8
     /// Up to this size (UTF-16 units) the whole text is laid out when shown, which takes about 0.1 s at most.
     private static let fullLayoutLimit = 300_000
 
@@ -116,7 +119,7 @@ class DocumentTextView: NSTextView {
         isVerticallyResizable = true
         autoresizingMask = [.width]
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textContainerInset = NSSize(width: Self.minSideInset, height: 10)
+        textContainerInset = NSSize(width: Self.minSideInset, height: (Self.topInset + Self.bottomInset) / 2)  // the origin puts the rest below
         registerForDraggedTypes([.fileURL])
     }
 
@@ -145,7 +148,7 @@ class DocumentTextView: NSTextView {
 
     override var textContainerOrigin: NSPoint {
         guard let textContainer else { return super.textContainerOrigin }
-        return NSPoint(x: gutterWidth + max(0, (bounds.width - gutterWidth - textContainer.size.width) / 2).rounded(.down), y: textContainerInset.height)
+        return NSPoint(x: gutterWidth + max(0, (bounds.width - gutterWidth - textContainer.size.width) / 2).rounded(.down), y: Self.topInset)
     }
 
     // MARK: - Full layout
@@ -170,23 +173,31 @@ class DocumentTextView: NSTextView {
 
     // MARK: - Scroll position
 
-    /// The first visible character.
+    /// The first character below the fade.
     var firstVisibleCharacter: Int {
         guard let layoutManager, let textContainer, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return 0 }
-        let top = scrollView.contentView.bounds.minY - textContainerOrigin.y
-        guard top > 0 else { return 0 }
+        let offset = scrollView.contentView.bounds.minY
+        let top = offset + EditorScrollView.topFade - textContainerOrigin.y
+        guard offset > 0, top > 0 else { return 0 }
         return layoutManager.characterIndex(for: NSPoint(x: 0, y: top + 1), in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
     }
 
-    /// Scrolls the line of a character to the top.
+    /// Scrolls the line of a character to the top, just below the fade.
     func scrollToTop(character: Int) {
         guard let layoutManager, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(character, length - 1))
-        let line = character == 0 ? 0 : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y
+        let line = character == 0 ? 0 : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y - EditorScrollView.topFade
         let clipView = scrollView.contentView
         let target = NSPoint(x: 0, y: line)
         clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
         scrollView.reflectScrolledClipView(clipView)
+    }
+
+    /// Keeps the caret and Find matches out of the fades and clear of the buttons.
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        let (top, bottom) = (EditorScrollView.topFade, GlassButton.clearance)
+        guard rect.height + top + bottom <= visibleRect.height else { return super.scrollToVisible(rect) }
+        return super.scrollToVisible(NSRect(x: rect.minX, y: rect.minY - top, width: rect.width, height: rect.height + top + bottom).intersection(bounds))
     }
 
     // MARK: - Keyboard
@@ -238,9 +249,14 @@ class DocumentTextView: NSTextView {
     }
 
     private func showsArrowCursor(_ event: NSEvent) -> Bool {
-        guard isOverButton(event.locationInWindow) || isOverScroller(event.locationInWindow) else { return false }
+        guard isCovered(event.locationInWindow) || isOverButton(event.locationInWindow) || isOverScroller(event.locationInWindow) else { return false }
         NSCursor.arrow.set()
         return true
+    }
+
+    /// Whether a button that floats over the text is at a point in the window.
+    private func isCovered(_ location: NSPoint) -> Bool {
+        window?.contentView?.hitTest(location) is GlassButton
     }
 
     /// Whether a button of the view is at a point in the window.

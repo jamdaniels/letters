@@ -19,31 +19,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     LoadedDocument(text: text, encoding: .utf8, version: nil)
 }
 
-// MARK: - Text statistics
-
-@Test func textStatsEmptyAndWhitespace() {
-    #expect(TextStats.compute(for: "") == TextStats(words: 0))
-    #expect(TextStats.compute(for: "   \t\n\r\n  ") == TextStats(words: 0))
-}
-
-@Test func textStatsASCIIAndMultiline() {
-    let s = "Hello, world!\nSecond\tline   here."
-    let stats = TextStats.compute(for: s)
-    #expect(stats.words == 5)
-}
-
-@Test func textStatsUnicodeAccentsCJKAndEmoji() {
-    // Precomposed + decomposed accents, CJK, NBSP and a compound emoji: 5 words.
-    let stats = TextStats.compute(for: "café\u{00A0}naïve こんにちは 👋🏽 e\u{0301}")
-    #expect(stats.words == 5)
-}
-
-@Test func textStatsAcrossChunksAndUnicodeWhitespace() {
-    // Longer than one scan chunk; every Unicode space separates words, emoji surrogates and ZWSP don't.
-    #expect(TextStats.compute(for: String(repeating: "word 👋🏽\n", count: 3000)).words == 6000)
-    #expect(TextStats.compute(for: "a\u{0085}b\u{2003}c\u{3000}d\u{2028}e\u{200B}f").words == 5)
-}
-
 // MARK: - Find
 
 @Test func findMatchIndicesOverlappingARange() {

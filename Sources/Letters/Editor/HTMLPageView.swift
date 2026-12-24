@@ -34,6 +34,8 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate {
         guard reload || files.text != text || files.page != file else { return }
         files.text = text
         files.page = file
+        // The end of a page scrolls clear of the button. An SVG is centered in the whole window instead.
+        obscuredContentInsets.bottom = files.isSVG ? 0 : GlassButton.clearance
         Task {
             // Without the rules nothing is loaded.
             guard let rules = await Self.networkBlocker.value else { return }

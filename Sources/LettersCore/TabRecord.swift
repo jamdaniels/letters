@@ -68,8 +68,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// The file is an image: the tab has no text and is never saved. Kept with the tab, not derived from the name,
     /// so an image renamed to ".txt" can't be overwritten with text.
     public private(set) var isImage: Bool
-    /// Bumped whenever `content` changes, so derived values (e.g. statistics) can be cached per revision.
-    public private(set) var revision = 0
 
     public init(
         id: UUID = UUID(),
@@ -160,7 +158,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         content = newContent
         isPreview = false
         editedAt = Date()
-        revision += 1
         recomputeDirty()
     }
 
@@ -185,7 +182,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
         editedAt = document.version?.modificationDate ?? editedAt
-        revision += 1
         updateDiskBaseline(from: document)
     }
 

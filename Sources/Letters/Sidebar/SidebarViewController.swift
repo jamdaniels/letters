@@ -7,6 +7,7 @@ protocol SidebarDelegate: AnyObject {
     /// A single click previews a file, a double click keeps its tab.
     func sidebarDidOpenFile(_ url: URL, preview: Bool)
     func sidebarDidRequestOpenFolder()
+    func sidebarDidRequestSettings()
     func sidebarDidRequestRename(_ url: URL, isDirectory: Bool)
     func sidebarDidRequestMoveToTrash(_ url: URL)
 }
@@ -19,6 +20,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var watcher: FolderWatcher?
     private let outlineView = FileOutlineView()
     private let scrollView = EditorScrollView()
+    /// Floats over the end of the tree.
+    private(set) lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
     /// File of the active tab, selected while it is visible in the tree.
     private var activeFile: URL?
 
@@ -32,9 +35,17 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     override func loadView() {
         view = SidebarView(outlineView: outlineView)
-        guard let root else { return setupEmptyState() }
-        setupTree()
-        watcher = FolderWatcher(folder: root.url) { [weak self] in self?.refresh() }
+        if let root {
+            setupTree()
+            watcher = FolderWatcher(folder: root.url) { [weak self] in self?.refresh() }
+        } else {
+            setupEmptyState()
+        }
+        view.addSubview(settingsButton)
+        NSLayoutConstraint.activate([
+            settingsButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: GlassButton.margin),
+            settingsButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -GlassButton.margin),
+        ])
     }
 
     override func viewDidLayout() {
@@ -53,6 +64,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     @objc private func openFolder() {
         delegate?.sidebarDidRequestOpenFolder()
+    }
+
+    @objc private func openSettings() {
+        delegate?.sidebarDidRequestSettings()
     }
 
     private func setupTree() {
@@ -84,6 +99,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets.bottom = GlassButton.clearance
         scrollView.documentView = outlineView
         view.addSubview(scrollView)
         NSLayoutConstraint.activate([
@@ -305,8 +322,14 @@ private final class SidebarView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        guard hit === outlineView, outlineView.row(at: outlineView.convert(point, from: superview)) < 0 else { return hit }
-        return self
+        let isEmpty = hit === outlineView.enclosingScrollView || hit === outlineView.superview
+            || hit === outlineView && outlineView.row(at: outlineView.convert(point, from: superview)) < 0
+        return isEmpty ? self : hit
+    }
+
+    /// Also from the button over the tree.
+    override func scrollWheel(with event: NSEvent) {
+        if let scrollView = outlineView.enclosingScrollView { scrollView.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

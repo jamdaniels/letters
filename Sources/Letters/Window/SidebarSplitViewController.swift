@@ -81,7 +81,7 @@ final class SidebarDividerView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// Only between the title bar and the status bar.
+    /// Only below the title bar.
     private var dragRect: NSRect {
         guard let splitView else { return .zero }
         return bounds.intersection(NSRect(x: 0, y: convert(splitView.bounds, from: splitView).minY, width: bounds.width, height: splitView.bounds.height))

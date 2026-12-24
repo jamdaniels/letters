@@ -446,12 +446,12 @@ final class SettingsPopoverController {
         set { popover.appearance = newValue }
     }
 
-    func toggle(relativeTo anchor: NSView) {
+    func toggle(relativeTo anchor: NSView, opensUpwards: Bool) {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            // Open upwards from the bottom-right gear (buttons use flipped coordinates).
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .minY : .maxY)
+            // Upwards from the button in the sidebar, downwards from the toolbar (buttons use flipped coordinates).
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped == opensUpwards ? .minY : .maxY)
         }
     }
 
