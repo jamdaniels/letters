@@ -553,12 +553,10 @@ final class MainWindowController: NSWindowController,
         guard let pane = activeEditorPane, pane.canRead else { return }
         guard pane.isMarkdown else {
             // A page and its source each keep their own place.
-            if let textView = pane.textView {
+            if pane.textView != nil {
                 pane.savedScrollOffset = editorScrollView.contentView.bounds.minY
-                textView.keepingScrollPosition { pane.toggleReading() }
-            } else {
-                pane.toggleReading()
             }
+            pane.toggleReading()
             return syncAllUI(focusEditor: true)
         }
         let line = pane.firstVisibleLine

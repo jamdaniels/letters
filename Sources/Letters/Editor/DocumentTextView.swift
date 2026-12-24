@@ -75,7 +75,7 @@ final class DocumentLayoutManager: NSLayoutManager {
 /// What the editor and the Markdown reader share: a text column of limited width, centered in the view, Find
 /// highlights, and dropping files to open them.
 class DocumentTextView: NSTextView {
-    private static let minSideInset: CGFloat = 26
+    static let minSideInset: CGFloat = 26
     /// Up to this size (UTF-16 units) the whole text is laid out when shown, which takes about 0.1 s at most.
     private static let fullLayoutLimit = 300_000
 
@@ -89,7 +89,7 @@ class DocumentTextView: NSTextView {
         didSet { if maxColumnWidth != oldValue { layoutColumn(forWidth: frame.width) } }
     }
 
-    /// Room for line numbers left of the text.
+    /// More room left of the text, for line numbers that don't fit in the margin.
     var gutterWidth: CGFloat = 0 {
         didSet { if gutterWidth != oldValue { layoutColumn(forWidth: frame.width) } }
     }
@@ -187,19 +187,6 @@ class DocumentTextView: NSTextView {
         let target = NSPoint(x: 0, y: line)
         clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
         scrollView.reflectScrolledClipView(clipView)
-    }
-
-    /// Keeps the first visible line where it is while `change` lays the text out differently.
-    func keepingScrollPosition(_ change: () -> Void) {
-        guard let layoutManager, let clipView = enclosingScrollView?.contentView, let length = textStorage?.length, length > 0 else { return change() }
-        let character = min(firstVisibleCharacter, length - 1)
-        func top() -> CGFloat { layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: character), effectiveRange: nil).minY }
-        let old = top()
-        change()
-        let origin = NSPoint(x: 0, y: clipView.bounds.minY + top() - old)
-        guard origin.y != clipView.bounds.minY else { return }
-        clipView.scroll(to: origin)
-        enclosingScrollView?.reflectScrolledClipView(clipView)
     }
 
     // MARK: - Keyboard
