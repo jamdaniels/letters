@@ -5,6 +5,11 @@ import LettersCore
 final class ImageDocumentView: NSView {
     private static let margin: CGFloat = 24
 
+    /// Height of the title bar, which covers the top of the view.
+    var topInset: CGFloat = 0 {
+        didSet { if topInset != oldValue { needsLayout = true } }
+    }
+
     private let imageView = NSImageView()
     private let messageLabel = NSTextField(labelWithString: DocumentError.unreadableImage.localizedDescription)
     private var shown: (path: String?, version: FileVersion?)?
@@ -26,6 +31,8 @@ final class ImageDocumentView: NSView {
     /// Without constraints: they would shrink this view to the height of a small image, at the top of the window.
     override func layout() {
         super.layout()
+        var bounds = bounds
+        bounds.size.height -= topInset  // the view isn't flipped
         let area = bounds.insetBy(dx: min(Self.margin, bounds.width / 2), dy: min(Self.margin, bounds.height / 2))
         imageView.frame = area
         let height = messageLabel.sizeThatFits(area.size).height

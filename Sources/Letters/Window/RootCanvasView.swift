@@ -4,6 +4,10 @@ import Cocoa
 final class RootCanvasView: NSView {
     var onFileURLsDropped: (([URL]) -> Void)?
     var onCancel: (() -> Void)?
+    /// Called with the title bar's height whenever the view was laid out.
+    var onLayout: ((CGFloat) -> Void)?
+    var onTitleBarHover: ((Bool) -> Void)?
+    private var titleBarArea: NSTrackingArea?
 
     /// Where the canvas starts: left of it, the window is see-through for the sidebar's glass.
     var canvasMinX: CGFloat = 0 {
@@ -21,6 +25,30 @@ final class RootCanvasView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        onLayout?(safeAreaInsets.top)
+    }
+
+    /// The toolbar lies above this view, but tracking areas don't mind.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        titleBarArea.map(removeTrackingArea)
+        let height = safeAreaInsets.top
+        let area = NSTrackingArea(
+            rect: NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height),
+            options: [.mouseEnteredAndExited, .activeInActiveApp], owner: self
+        )
+        addTrackingArea(area)
+        titleBarArea = area
+        // The mouse may be somewhere else now, relative to the title bar.
+        guard let window else { return }
+        onTitleBarHover?(NSApp.isActive && area.rect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onTitleBarHover?(true) }
+    override func mouseExited(with event: NSEvent) { onTitleBarHover?(false) }
 
     override var isOpaque: Bool { canvasMinX == 0 }
 

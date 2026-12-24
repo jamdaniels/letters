@@ -99,7 +99,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
-        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets.bottom = GlassButton.clearance
         scrollView.documentView = outlineView
         view.addSubview(scrollView)

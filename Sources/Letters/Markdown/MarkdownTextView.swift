@@ -189,7 +189,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         let size = CodeCopyButton.diameter
         let margin = min(6, (rect.height - size) / 2)
         // At the top right, or of a block that starts further up, as high as it can be seen.
-        let y = min(max(rect.minY, visibleRect.minY) + margin, rect.maxY - margin - size)
+        let y = min(max(rect.minY, uncoveredRect.minY) + margin, rect.maxY - margin - size)
         copyButton.setFrameOrigin(NSPoint(x: (rect.maxX - margin - size).rounded(), y: y.rounded()))
         copyButton.isHidden = false
     }
@@ -202,7 +202,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
 
     /// The code block at a point, and its area.
     private func code(at point: NSPoint) -> (CodeBlock, NSRect)? {
-        guard !codeBlocks.isEmpty, visibleRect.contains(point), let layoutManager, let textContainer else { return nil }
+        guard !codeBlocks.isEmpty, uncoveredRect.contains(point), let layoutManager, let textContainer else { return nil }
         let origin = textContainerOrigin
         let visible = layoutManager.characterRange(
             forGlyphRange: layoutManager.glyphRange(forBoundingRect: visibleRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer),

@@ -173,31 +173,42 @@ class DocumentTextView: NSTextView {
 
     // MARK: - Scroll position
 
+    private var editorScrollView: EditorScrollView? { enclosingScrollView as? EditorScrollView }
+
+    /// What is visible and not below the title bar.
+    var uncoveredRect: NSRect {
+        var rect = visibleRect
+        guard let scrollView = editorScrollView else { return rect }
+        let covered = max(0, scrollView.contentView.bounds.minY + scrollView.titleBarHeight - rect.minY)
+        rect.origin.y += covered
+        rect.size.height = max(0, rect.height - covered)
+        return rect
+    }
+
     /// The first character below the fade.
     var firstVisibleCharacter: Int {
-        guard let layoutManager, let textContainer, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return 0 }
-        let offset = scrollView.contentView.bounds.minY
-        let top = offset + EditorScrollView.topFade - textContainerOrigin.y
-        guard offset > 0, top > 0 else { return 0 }
+        guard let layoutManager, let textContainer, let scrollView = editorScrollView, let length = textStorage?.length, length > 0 else { return 0 }
+        let top = scrollView.contentView.bounds.minY + scrollView.topClearance - textContainerOrigin.y
+        guard scrollView.scrollOffset > 0, top > 0 else { return 0 }
         return layoutManager.characterIndex(for: NSPoint(x: 0, y: top + 1), in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
     }
 
     /// Scrolls the line of a character to the top, just below the fade.
     func scrollToTop(character: Int) {
-        guard let layoutManager, let scrollView = enclosingScrollView, let length = textStorage?.length, length > 0 else { return }
+        guard let layoutManager, let scrollView = editorScrollView, let length = textStorage?.length, length > 0 else { return }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(character, length - 1))
-        let line = character == 0 ? 0 : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y - EditorScrollView.topFade
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y
         let clipView = scrollView.contentView
-        let target = NSPoint(x: 0, y: line)
+        let target = NSPoint(x: 0, y: character == 0 ? -scrollView.contentInsets.top : line - scrollView.topClearance)
         clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
         scrollView.reflectScrolledClipView(clipView)
     }
 
     /// Keeps the caret and Find matches out of the fades and clear of the buttons.
     override func scrollToVisible(_ rect: NSRect) -> Bool {
-        let (top, bottom) = (EditorScrollView.topFade, GlassButton.clearance)
+        let (top, bottom) = (editorScrollView?.topClearance ?? 0, GlassButton.clearance)
         guard rect.height + top + bottom <= visibleRect.height else { return super.scrollToVisible(rect) }
-        return super.scrollToVisible(NSRect(x: rect.minX, y: rect.minY - top, width: rect.width, height: rect.height + top + bottom).intersection(bounds))
+        return super.scrollToVisible(NSRect(x: rect.minX, y: rect.minY - top, width: rect.width, height: rect.height + top + bottom))
     }
 
     // MARK: - Keyboard
@@ -254,9 +265,9 @@ class DocumentTextView: NSTextView {
         return true
     }
 
-    /// Whether a button that floats over the text is at a point in the window.
+    /// Whether the title bar or a button that floats over the text is at a point in the window.
     private func isCovered(_ location: NSPoint) -> Bool {
-        window?.contentView?.hitTest(location) is GlassButton
+        !uncoveredRect.contains(convert(location, from: nil)) || window?.contentView?.hitTest(location) is GlassButton
     }
 
     /// Whether a button of the view is at a point in the window.

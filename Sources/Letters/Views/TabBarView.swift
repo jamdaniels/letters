@@ -52,6 +52,10 @@ private final class TabItemView: NSView {
     }()
 
     private var isHovered = false
+    /// While dragged, the tab is opaque, so its neighbors don't show through.
+    var isLifted = false {
+        didSet { if isLifted != oldValue { refreshVisuals() } }
+    }
 
     private static let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
     private static let previewTitleFont = titleFont.adding(.italic)
@@ -258,11 +262,11 @@ private final class TabItemView: NSView {
     }
 
     func refreshVisuals() {
-        let bg: NSColor = isActive ? Palette.tabRaised : (isHovered ? Palette.tabHover : .clear)
+        let bg: NSColor = isLifted ? Palette.tabRaised : isActive ? Palette.tabTrackHover : isHovered ? Palette.tabHover : .clear
         layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
-        layer?.borderWidth = isActive ? 0.5 : 0
-        layer?.borderColor = isActive ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
-        layer?.shadowOpacity = isActive ? 1 : 0
+        layer?.borderWidth = isLifted ? 0.5 : 0
+        layer?.borderColor = isLifted ? Palette.cgColor(Palette.tabRaisedBorder, for: effectiveAppearance) : nil
+        layer?.shadowOpacity = isLifted ? 1 : 0
 
         let foreground = isActive ? Palette.text : Palette.textSecondary
         titleField.textColor = foreground
@@ -297,7 +301,7 @@ private final class TabScrollView: NSScrollView {
     }
 }
 
-// MARK: - Tab Strip (hosted in a borderless toolbar item; draws its own flat track)
+// MARK: - Tab Strip (hosted in a borderless toolbar item; on its own Liquid Glass)
 
 final class TabBarView: NSView {
     static let height: CGFloat = 32
@@ -308,6 +312,7 @@ final class TabBarView: NSView {
         didSet { tabViews.values.forEach { $0.delegate = delegate } }
     }
 
+    private let glass = NSGlassEffectView()
     private let scrollView = TabScrollView()
     private let stackView = NSStackView()
     private var tabViews: [UUID: TabItemView] = [:]
@@ -346,14 +351,17 @@ final class TabBarView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
-        wantsLayer = true
-        layer?.cornerRadius = TabBarView.height / 2
-        layer?.cornerCurve = .continuous
-        // Tabs scrolled past an edge are cut by the track's (concentric) curve rather than a straight line.
-        layer?.masksToBounds = true
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        glass.cornerRadius = TabBarView.height / 2
+        glass.contentView = scrollView
+        addSubview(glass)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.wantsLayer = true
+        // Tabs scrolled past an edge are cut by the glass's (concentric) curve rather than a straight line.
+        scrollView.layer?.cornerRadius = TabBarView.height / 2
+        scrollView.layer?.cornerCurve = .continuous
+        scrollView.layer?.masksToBounds = true
         scrollView.layer?.mask = edgeFade
         scrollView.drawsBackground = false
         scrollView.hasHorizontalScroller = false
@@ -370,7 +378,6 @@ final class TabBarView: NSView {
         stackView.spacing = 2
         stackView.edgeInsets = NSEdgeInsets(top: 0, left: TabBarView.inset, bottom: 0, right: TabBarView.inset)
         scrollView.documentView = stackView
-        addSubview(scrollView)
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         stackView.postsFrameChangedNotifications = true
@@ -383,22 +390,16 @@ final class TabBarView: NSView {
             heightAnchor.constraint(equalToConstant: TabBarView.height),
             widthConstraint,
 
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.topAnchor.constraint(equalTo: topAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             stackView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
         ])
     }
-
-    override func updateLayer() {
-        layer?.backgroundColor = Palette.cgColor(Palette.tabTrack, for: effectiveAppearance)
-    }
-
-    override var wantsUpdateLayer: Bool { true }
 
     override func layout() {
         super.layout()
@@ -598,6 +599,7 @@ final class TabBarView: NSView {
         /// Puts the tab view into the strip at `index`, replacing the placeholder.
         func drop(at index: Int) {
             cancelReorder = nil
+            tabView.isLifted = false
             stackView.removeArrangedSubview(placeholder)
             placeholder.removeFromSuperview()
             tabView.translatesAutoresizingMaskIntoConstraints = false
@@ -606,6 +608,7 @@ final class TabBarView: NSView {
 
         func lift() {
             isDragging = true
+            tabView.isLifted = true
             cancelReorder = {
                 isCancelled = true
                 drop(at: fromIndex)

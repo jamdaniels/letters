@@ -38,4 +38,18 @@ struct TextEndTests {
         #expect(gaps(at: 100).above >= EditorScrollView.topFade)
         withExtendedLifetime(window) {}
     }
+
+    @Test func textStaysClearOfTheTitleBar() {
+        let (view, scrollView, window) = editor(String(repeating: "line\n", count: 100))
+        scrollView.titleBarHeight = 52
+        scrollView.contentInsets.top = 52
+        view.scrollToBeginningOfDocument(nil)
+        #expect(scrollView.scrollOffset == 0)
+        view.scrollToEndOfDocument(nil)
+        view.setSelectedRange(NSRange(location: 100, length: 0))
+        view.scrollRangeToVisible(view.selectedRange())
+        let line = view.layoutManager!.lineFragmentUsedRect(forGlyphAt: 100, effectiveRange: nil).offsetBy(dx: 0, dy: view.textContainerOrigin.y)
+        #expect(line.minY - scrollView.contentView.bounds.minY >= 52)
+        withExtendedLifetime(window) {}
+    }
 }

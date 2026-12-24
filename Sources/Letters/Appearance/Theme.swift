@@ -23,28 +23,29 @@ enum Palette {
 
     static let bg = dynamic(light: srgb(0xFAF9F7), dark: srgb(0x1E1F22))
 
-    /// Over the sidebar's glass, to keep its text readable on any desktop.
-    static let sidebarTint = dynamic(
+    /// Over the sidebar's glass, to keep its text readable on any desktop, and over the title bar's blur.
+    static let glassTint = dynamic(
         light: srgb(0xFAF9F7, alpha: 0.7),
         dark: srgb(0x1E1F22, alpha: 0.7),
         highContrastLight: srgb(0xFAF9F7, alpha: 0.9),
         highContrastDark: srgb(0x1E1F22, alpha: 0.9)
     )
 
-    /// Flat track the tabs sit in (Safari-style); the active tab is raised on it.
+    /// Fill of flat buttons and selected files.
     static let tabTrack = dynamic(
         light: NSColor(white: 0, alpha: 0.06),
         dark: NSColor(white: 1, alpha: 0.07),
         highContrastLight: NSColor(white: 0, alpha: 0.12),
         highContrastDark: NSColor(white: 1, alpha: 0.14)
     )
+    /// Fill of the active tab and of flat buttons under the mouse.
     static let tabTrackHover = dynamic(
         light: NSColor(white: 0, alpha: 0.1),
         dark: NSColor(white: 1, alpha: 0.12),
         highContrastLight: NSColor(white: 0, alpha: 0.18),
         highContrastDark: NSColor(white: 1, alpha: 0.2)
     )
-    /// Opaque, so the tabs under a dragged tab don't show through.
+    /// A dragged tab. Opaque, so the tabs under it don't show through.
     static let tabRaised = dynamic(light: srgb(0xFFFFFF), dark: srgb(0x4E5053), highContrastDark: srgb(0x6D6E71))
     static let tabRaisedBorder = dynamic(
         light: NSColor(white: 0, alpha: 0.1),

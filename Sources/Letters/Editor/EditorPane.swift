@@ -12,14 +12,12 @@ struct EditorStyle: Equatable {
 // MARK: - Per-Tab Editor Pane (text views + own undo stack + scroll position)
 
 /// The window has a single editor scroll view; each tab's text view is swapped in as its document view.
-/// One scroll view keeps the titlebar's scroll edge effect (and its hover state) stable across tab switches.
 /// Files are viewed or edited: Markdown has a text view for each, created when first shown, HTML and SVG are viewed as a
 /// page, which scrolls by itself, and other text is viewed in its editor, made read-only. Notes are always edited.
 @MainActor
 final class EditorPane: NSObject, NSTextViewDelegate {
     let tabID: UUID
-    /// How far the text was scrolled when this pane was last shown, measured from the bottom of the toolbar and
-    /// Find bar, because the bar can open or close while another tab is shown.
+    /// The scroll view's `scrollOffset` when this pane was last shown.
     var savedScrollOffset: CGFloat = 0
     /// Each tab keeps its own undo history (otherwise all text views share the window's UndoManager).
     private let undoManager = UndoManager()

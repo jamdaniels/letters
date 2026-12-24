@@ -64,8 +64,11 @@ final class MainWindowController: NSWindowController,
     private let splitViewController = SidebarSplitViewController()
     private let sidebar: SidebarViewController
     private let sidebarItem: NSSplitViewItem
-    /// The Find bar, if shown, above the text.
+    /// The Find bar, if shown, above the text. Without it the text goes on below the title bar.
     private let contentView = NSStackView()
+    private lazy var contentTop = contentView.topAnchor.constraint(equalTo: rootView.topAnchor)
+    private let titleBarBackground = TitleBarBackground()
+    private var titleBarHeight: CGFloat = 0
     private let tabBarView = TabBarView()
     /// The strip with a space before it, which moves the centered strip to the middle of the text beside the sidebar.
     private let tabStripContainer = NSView()
@@ -113,6 +116,7 @@ final class MainWindowController: NSWindowController,
         window.minSize = NSSize(width: LettersDefaults.minWindowWidth, height: LettersDefaults.minWindowHeight)
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
+        window.titlebarAppearsTransparent = true  // the title bar has its own background
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
@@ -179,7 +183,12 @@ final class MainWindowController: NSWindowController,
     ) -> NSToolbarItem? {
         switch itemIdentifier {
         case .sidebar:
-            return makeButtonItem(itemIdentifier, label: "Sidebar", symbolName: "sidebar.left", tooltip: "Sidebar (⌘B)", leading: 2, action: #selector(toggleFileSidebar(_:)))
+            let button = FlatButton(
+                symbolName: "sidebar.left", pointSize: 12, tooltip: "Sidebar (⌘B)", diameter: TabBarView.height, target: self, action: #selector(toggleFileSidebar(_:))
+            )
+            button.style = .plain
+            sidebarToggle = button
+            return makeButtonItem(itemIdentifier, label: "Sidebar", button: button, leading: 2)
         case .tabs:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Tabs"
@@ -188,24 +197,20 @@ final class MainWindowController: NSWindowController,
             item.visibilityPriority = .high
             return item
         case .newTab:
-            return makeButtonItem(itemIdentifier, label: "New Tab", symbolName: "plus", tooltip: "New Tab (⌘T)", leading: 4, action: #selector(newTab(_:)))
+            let button = GlassButton(symbolName: "plus", tooltip: "New Tab (⌘T)", target: self, action: #selector(newTab(_:)))
+            return makeButtonItem(itemIdentifier, label: "New Tab", button: button, leading: Self.newTabGap)
         default:
             return nil
         }
     }
 
-    private func makeButtonItem(
-        _ identifier: NSToolbarItem.Identifier, label: String, symbolName: String, tooltip: String, leading: CGFloat, action: Selector
-    ) -> NSToolbarItem {
+    private func makeButtonItem(_ identifier: NSToolbarItem.Identifier, label: String, button: NSButton, leading: CGFloat) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         // A plain container: an NSButton hosted directly gets the system glass platter.
-        let button = FlatButton(symbolName: symbolName, pointSize: 12, tooltip: tooltip, diameter: TabBarView.height, target: self, action: action)
-        button.style = .plain
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
-        if identifier == .sidebar { sidebarToggle = button }
         NSLayoutConstraint.activate([
             button.topAnchor.constraint(equalTo: container.topAnchor),
             button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -222,6 +227,12 @@ final class MainWindowController: NSWindowController,
         guard let window else { return }
         rootView.onFileURLsDropped = { [weak self] urls in self?.openFiles(urls: urls) }
         rootView.onCancel = { [weak self] in self?.hideFindBar() }
+        rootView.onLayout = { [weak self] height in
+            guard let self, height != titleBarHeight else { return }
+            titleBarHeight = height
+            layOutContentTop()
+        }
+        rootView.onTitleBarHover = { [weak self] isHovered in self?.titleBarBackground.isShown = isHovered }
         window.contentView = rootView
 
         tabBarView.delegate = self
@@ -232,7 +243,6 @@ final class MainWindowController: NSWindowController,
         editorScrollView.hasHorizontalScroller = false
         editorScrollView.autohidesScrollers = true
         editorScrollView.scrollerStyle = .overlay
-        editorScrollView.automaticallyAdjustsContentInsets = false
         modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 
         findBarView.delegate = self
@@ -257,14 +267,15 @@ final class MainWindowController: NSWindowController,
         let content = NSViewController()
         content.view = NSView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
-        content.view.addSubview(contentView)
         let contentLeading = contentView.leadingAnchor.constraint(equalTo: content.view.leadingAnchor)
+        // Right after the line beside the sidebar, which would change its color on it. The text starts a little later.
+        let titleBarLeading = titleBarBackground.leadingAnchor.constraint(equalTo: rootView.leadingAnchor)
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 300
         splitViewController.addSplitViewItem(contentItem)
 
         // The split lies below the title bar, which spans the whole window. Panes that reach under it would each get their
-        // own piece of it from AppKit.
+        // own piece of it from AppKit. So the content, which does, only follows its pane instead of being in it.
         let view = splitViewController.view
         view.translatesAutoresizingMaskIntoConstraints = false
         sidebarGlass.cornerRadius = 0
@@ -272,25 +283,33 @@ final class MainWindowController: NSWindowController,
         let tint = NSBox()
         tint.boxType = .custom
         tint.borderWidth = 0
-        tint.fillColor = Palette.sidebarTint
+        tint.fillColor = Palette.glassTint
         sidebarGlass.contentView = tint
         sidebarGlass.autoresizingMask = .height
         rootView.addSubview(sidebarGlass)
         rootView.addSubview(view)
+        rootView.addSubview(contentView)
+        rootView.addSubview(titleBarBackground)
         rootView.addSubview(splitViewController.dividerView)
         rootView.addSubview(modeButton)
         rootView.addSubview(noticeView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
             contentLeading.constant = splitViewController.contentInset
+            titleBarLeading.constant = splitViewController.edgeX > 0 ? splitViewController.edgeX + 1 : 0
             placeSidebarGlass()
             updateTabStripWidth()
         }
         NSLayoutConstraint.activate([
             contentLeading,
             contentView.trailingAnchor.constraint(equalTo: content.view.trailingAnchor),
-            contentView.topAnchor.constraint(equalTo: content.view.topAnchor),
+            contentTop,
             contentView.bottomAnchor.constraint(equalTo: content.view.bottomAnchor),
+
+            titleBarBackground.topAnchor.constraint(equalTo: rootView.topAnchor),
+            titleBarLeading,
+            titleBarBackground.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            titleBarBackground.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
 
             view.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
             view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -306,6 +325,22 @@ final class MainWindowController: NSWindowController,
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
         splitView.autosaveName = "LettersSidebar"
         sidebarItem.isCollapsed = !windowState.isSidebarVisible
+    }
+
+    /// Lets the content go on below the title bar, unless the Find bar is between them. The text stays where it is
+    /// scrolled to.
+    private func layOutContentTop() {
+        let offset = editorScrollView.scrollOffset
+        let covered = isFindVisible ? 0 : titleBarHeight
+        contentTop.constant = isFindVisible ? titleBarHeight : 0
+        editorScrollView.titleBarHeight = covered
+        // Images and pages are as large as the scroll view and keep clear of the title bar by themselves.
+        let isText = !tabManager.activeTab.isImage && activeEditorPane?.page == nil
+        editorScrollView.contentInsets.top = isText ? covered : 0
+        imageView.topInset = covered
+        activeEditorPane?.page?.topInset = covered
+        contentView.layoutSubtreeIfNeeded()
+        editorScrollView.scrollOffset = offset
     }
 
     /// AppKit autosaves the frame; the first launch centers the window.
@@ -391,6 +426,7 @@ final class MainWindowController: NSWindowController,
         var focus = focus
         if mountedPaneID != active.id || editorScrollView.documentView !== view {
             leaveMountedPane(for: active.id)
+            layOutContentTop()
             if let pane, let textView {
                 // The text view may have missed window resizes while it was not shown.
                 textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: textView.frame.height))
@@ -399,8 +435,7 @@ final class MainWindowController: NSWindowController,
                     in: textView.textContainer!
                 )
                 editorScrollView.documentView = textView
-                editorScrollView.contentView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset))
-                editorScrollView.reflectScrolledClipView(editorScrollView.contentView)
+                editorScrollView.scrollOffset = pane.savedScrollOffset
             } else {
                 // An image or a page is as large as the scroll view.
                 view.setFrameSize(editorScrollView.contentSize)
@@ -417,7 +452,7 @@ final class MainWindowController: NSWindowController,
     private func leaveMountedPane(for id: UUID) {
         guard let oldID = mountedPaneID, oldID != id, let oldPane = editorPanes[oldID], let textView = oldPane.textView else { return }
         textView.clearFindHighlights()
-        oldPane.savedScrollOffset = editorScrollView.contentView.bounds.minY
+        oldPane.savedScrollOffset = editorScrollView.scrollOffset
     }
 
     // MARK: - UI Synchronization
@@ -526,7 +561,7 @@ final class MainWindowController: NSWindowController,
         guard pane.isMarkdown else {
             // A page and its source each keep their own place.
             if pane.textView != nil {
-                pane.savedScrollOffset = editorScrollView.contentView.bounds.minY
+                pane.savedScrollOffset = editorScrollView.scrollOffset
             }
             pane.toggleReading()
             return syncAllUI(focusEditor: true)
@@ -728,7 +763,7 @@ final class MainWindowController: NSWindowController,
             }
         }
         findBarView.isHidden = false
-        contentView.layoutSubtreeIfNeeded()  // before scrolling to a match
+        layOutContentTop()  // before scrolling to a match
         rerunFind(preserveActiveIndex: false, selectAndScroll: !findBarView.query.isEmpty)
         findBarView.focusField()
     }
@@ -736,6 +771,7 @@ final class MainWindowController: NSWindowController,
     private func hideFindBar() {
         guard isFindVisible else { return }
         findBarView.isHidden = true
+        layOutContentTop()
         currentFindResult = .empty
         activeTextView?.clearFindHighlights()
         window?.makeFirstResponder(activeView)
@@ -986,23 +1022,28 @@ final class MainWindowController: NSWindowController,
     /// Where the toolbar's room for the tab strip starts: after the traffic lights and the sidebar button.
     private var tabStripMinX: CGFloat { window?.styleMask.contains(.fullScreen) == true ? 56 : 136 }
     /// The `+` button and its space, which are centered together with the strip.
-    private static let newTabWidth: CGFloat = 36
+    private static let newTabWidth: CGFloat = GlassButton.height + newTabGap
+    private static let newTabGap: CGFloat = 8
+    /// Kept free after the `+` button, to drag the window.
+    private static let tabStripTrailing: CGFloat = 40
 
     /// Room for the tab strip: window width minus what is left of it (the buttons or the sidebar), `+` and margins.
     private func updateTabStripWidth() {
         guard let window else { return }
-        let left = max(tabStripMinX, splitViewController.contentMinX + 10)
-        tabBarView.availableWidth = max(120, window.frame.width - left - Self.newTabWidth - 40)
+        let left = max(tabStripMinX, splitViewController.contentMinX + 25)
+        tabBarView.availableWidth = max(120, window.frame.width - left - Self.newTabWidth - Self.tabStripTrailing)
         centerTabStrip(width: tabBarView.stripWidth)
     }
 
     /// The toolbar centers the strip in the window. With a space as wide as the sidebar before it, that is the middle
-    /// of the text. A long strip has less room on its left, where the toolbar's buttons are.
+    /// of the text. A long strip has less room on its left, where the toolbar's buttons are, and moves left to keep the
+    /// space after `+`.
     private func centerTabStrip(width: CGFloat, isAnimated: Bool = false) {
         guard let window else { return }
         let minX = splitViewController.contentMinX
-        let margin = (window.frame.width - minX - width - Self.newTabWidth) / 2
-        let space = max(0, min(minX, minX + margin - tabStripMinX)).rounded()
+        let room = window.frame.width - width - Self.newTabWidth
+        let stripMinX = min((minX + room) / 2, room - Self.tabStripTrailing)
+        let space = max(0, min(2 * stripMinX - room, stripMinX - tabStripMinX)).rounded()
         guard tabStripLeading.constant != space else { return }
         if isAnimated { tabStripLeading.animator().constant = space } else { tabStripLeading.constant = space }
     }

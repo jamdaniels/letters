@@ -10,6 +10,11 @@ import WebKit
 final class HTMLPageView: WKWebView, WKNavigationDelegate {
     var onOpenFile: ((URL) -> Void)?
 
+    /// Height of the title bar, below which the page scrolls on.
+    var topInset: CGFloat = 0 {
+        didSet { if topInset != oldValue { obscuredContentInsets.top = topInset } }
+    }
+
     private let files: PageFiles
 
     /// `openFolder`: the one in the sidebar, if any.
