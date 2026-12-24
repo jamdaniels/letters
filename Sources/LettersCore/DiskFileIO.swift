@@ -96,14 +96,6 @@ public enum DiskFileIO {
         return type.conforms(to: .image) && !type.conforms(to: .text)
     }
 
-    public static func isHTML(fileName: String) -> Bool {
-        ["html", "htm"].contains((fileName as NSString).pathExtension.lowercased())
-    }
-
-    public static func isSVG(fileName: String) -> Bool {
-        (fileName as NSString).pathExtension.lowercased() == "svg"
-    }
-
     /// A file an HTML page uses and its MIME type. Nil outside `folders`, also through a symlink.
     public static func readPageResource(at url: URL, in folders: [URL]) -> (Data, String)? {
         let file = url.standardizedFileURL.resolvingSymlinksInPath()

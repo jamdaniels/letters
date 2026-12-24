@@ -178,16 +178,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func menu(forRow row: Int) -> NSMenu? {
         guard let node = node(atRow: row) else { return nil }
         let menu = NSMenu()
-        var groups: [[(String, Selector)]] = [[("Show in Finder", #selector(showInFinder(_:))), ("Copy Path", #selector(copyPath(_:)))]]
+        func add(_ title: String, _ action: Selector) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = node
+        }
+        add("Show in Finder", #selector(showInFinder(_:)))
+        add("Copy Path", #selector(copyPath(_:)))
         // The window can't follow its own folder.
-        if node !== root { groups.append([("Rename…", #selector(rename(_:))), ("Move to Trash", #selector(moveToTrash(_:)))]) }
-        for (index, group) in groups.enumerated() {
-            if index > 0 { menu.addItem(.separator()) }
-            for (title, action) in group {
-                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-                item.target = self
-                item.representedObject = node
-            }
+        if node !== root {
+            menu.addItem(.separator())
+            add("Rename…", #selector(rename(_:)))
+            add("Move to Trash", #selector(moveToTrash(_:)))
         }
         return menu
     }
@@ -253,7 +255,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// The keyboard reaches every row.
     func selectionShouldChange(in outlineView: NSOutlineView) -> Bool {
         guard self.outlineView.isHandlingClick, let event = NSApp.currentEvent else { return true }
-        let row = outlineView.row(at: outlineView.convert(event.locationInWindow, from: nil))
+        let row = self.outlineView.row(at: event)
         guard let node = node(atRow: row), row != outlineView.selectedRow else { return false }
         return !node.isDirectory && node.isOpenable
     }
@@ -270,12 +272,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 private extension FileNode {
     /// Text and images. False for archives, videos and other files that are certainly neither.
     var isOpenable: Bool {
-        if DiskFileIO.isImage(fileName: name) { return true }
         let fileExtension = (name as NSString).pathExtension
         // Known code first: ".ts" is also a video format.
         guard !fileExtension.isEmpty, CodeHighlighter.language(fileExtension) == nil, let type = UTType(filenameExtension: fileExtension) else { return true }
         return ![UTType.audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
-            .contains { type.conforms(to: $0) } || type.conforms(to: .text)
+            .contains { type.conforms(to: $0) } || type.conforms(to: .text) || type.conforms(to: .image)
     }
 }
 
@@ -345,19 +346,23 @@ private final class FileOutlineView: NSOutlineView {
         return frame
     }
 
+    func row(at event: NSEvent) -> Int {
+        row(at: convert(event.locationInWindow, from: nil))
+    }
+
     /// Of several quick clicks on a folder, AppKit drops the third. Here each one counts, so a folder opens and closes as
     /// fast as it is clicked.
     override func mouseDown(with event: NSEvent) {
         isHandlingClick = true
         defer { isHandlingClick = false }
-        let row = row(at: convert(event.locationInWindow, from: nil))
+        let row = row(at: event)
         guard event.clickCount > 2, row >= 0, isExpandable(item(atRow: row)), let click = event.asSingleClick else { return super.mouseDown(with: event) }
         super.mouseDown(with: click)
     }
 
     /// Not the table's own menu: its outline around the row is square and as wide as the sidebar.
     override func menu(for event: NSEvent) -> NSMenu? {
-        let row = row(at: convert(event.locationInWindow, from: nil))
+        let row = row(at: event)
         guard row >= 0, let menu = menuForRow?(row) else { return nil }
         menuRowView = rowView(atRow: row, makeIfNecessary: false) as? FileRowView
         return menu

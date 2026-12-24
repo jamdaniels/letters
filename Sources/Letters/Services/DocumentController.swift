@@ -312,7 +312,7 @@ final class DocumentController {
 
     // MARK: - Helpers
 
-    private func presentError(_ error: any Error, title: String) async {
+    func presentError(_ error: any Error, title: String) async {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title

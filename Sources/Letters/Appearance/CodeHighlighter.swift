@@ -15,9 +15,9 @@ enum DocumentKind: Equatable {
         let fileExtension = (fileName as NSString).pathExtension
         if MarkdownDocument.isMarkdown(fileName: fileName) {
             self = .markdown
-        } else if DiskFileIO.isHTML(fileName: fileName) {
+        } else if ["html", "htm"].contains(fileExtension.lowercased()) {
             self = .html
-        } else if DiskFileIO.isSVG(fileName: fileName) {
+        } else if fileExtension.lowercased() == "svg" {
             self = .svg
         } else if let language = CodeHighlighter.language(fileExtension.isEmpty ? fileName : fileExtension) {
             self = .code(language: language)

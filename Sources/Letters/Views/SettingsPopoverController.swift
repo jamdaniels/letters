@@ -175,16 +175,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         ])
 
         // 1. Theme
-        let themeLabel = makeSectionLabel("Theme")
-        themeSegment.translatesAutoresizingMaskIntoConstraints = false
-        themeSegment.segmentDistribution = .fillEqually
-        themeSegment.target = self
-        themeSegment.action = #selector(themeChanged)
-
-        let themeGroup = makeVerticalGroup(label: themeLabel, control: themeSegment)
-        content.addArrangedSubview(themeGroup)
-        themeGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        themeSegment.widthAnchor.constraint(equalTo: themeGroup.widthAnchor).isActive = true
+        addSegmentGroup("Theme", themeSegment, action: #selector(themeChanged), to: content)
 
         // 2. Font Size
         let sizeRow = makeStepperRow("Font Size", minus: minusButton, value: sizeResetButton, plus: plusButton, valueWidth: 52)
@@ -192,16 +183,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         sizeRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
         // 3. Font Family presets
-        let familyLabel = makeSectionLabel("Font Family")
-        fontSegment.translatesAutoresizingMaskIntoConstraints = false
-        fontSegment.segmentDistribution = .fillEqually
-        fontSegment.target = self
-        fontSegment.action = #selector(fontPresetChanged)
-
-        let familyGroup = makeVerticalGroup(label: familyLabel, control: fontSegment)
-        content.addArrangedSubview(familyGroup)
-        familyGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        fontSegment.widthAnchor.constraint(equalTo: familyGroup.widthAnchor).isActive = true
+        addSegmentGroup("Font Family", fontSegment, action: #selector(fontPresetChanged), to: content)
 
         // 4. Custom Font Family native input + clear button
         let customLabel = makeSectionLabel("Custom Font")
@@ -251,15 +233,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         widthRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
         // 6. Mode of newly opened files
-        openModeSegment.translatesAutoresizingMaskIntoConstraints = false
-        openModeSegment.segmentDistribution = .fillEqually
-        openModeSegment.target = self
-        openModeSegment.action = #selector(openModeChanged)
-
-        let openModeGroup = makeVerticalGroup(label: makeSectionLabel("Open Files In"), control: openModeSegment)
-        content.addArrangedSubview(openModeGroup)
-        openModeGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        openModeSegment.widthAnchor.constraint(equalTo: openModeGroup.widthAnchor).isActive = true
+        addSegmentGroup("Open Files In", openModeSegment, action: #selector(openModeChanged), to: content)
 
         // 7. Switches
         let glassRow = makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled))
@@ -292,13 +266,20 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         return row
     }
 
-    private func makeVerticalGroup(label: NSTextField, control: NSView) -> NSStackView {
-        let stack = NSStackView(views: [label, control])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 5
-        return stack
+    private func addSegmentGroup(_ title: String, _ control: NSSegmentedControl, action: Selector, to content: NSStackView) {
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.segmentDistribution = .fillEqually
+        control.target = self
+        control.action = action
+
+        let group = NSStackView(views: [makeSectionLabel(title), control])
+        group.translatesAutoresizingMaskIntoConstraints = false
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 5
+        content.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        control.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     }
 
     func update(settings: Settings) {

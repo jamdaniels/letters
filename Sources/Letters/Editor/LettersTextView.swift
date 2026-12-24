@@ -4,6 +4,7 @@ import LettersCore
 /// The plain-text editor. Code files are colored while the text itself stays plain.
 final class LettersTextView: DocumentTextView {
     private var appliedFont: NSFont?
+    private var digitWidth: CGFloat = 0
     /// Whether the placeholder was visible after the last text change.
     private var showedPlaceholder = true
     private var highlightTask: Task<Void, Never>?
@@ -57,6 +58,7 @@ final class LettersTextView: DocumentTextView {
 
     private func adopt(font: NSFont) -> [NSAttributedString.Key: Any] {
         appliedFont = font
+        digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
         if let lm = documentLayoutManager {
             lm.textLineHeight = ceil(lm.defaultLineHeight(for: font))
         }
@@ -190,15 +192,17 @@ final class LettersTextView: DocumentTextView {
     var showsLineNumbers = false {
         didSet { if showsLineNumbers != oldValue { updateLineNumbers() } }
     }
+    /// Space between the line numbers and the text.
+    private static let gutterGap: CGFloat = 18
     /// Where each line starts; empty without line numbers.
     private var lineStarts: [Int] = []
 
     private func updateLineNumbers() {
         let old = lineStarts.count
         lineStarts = showsLineNumbers ? LineIndex.starts(in: string) : []
-        guard let font = appliedFont, showsLineNumbers || old > 0 else { return }
+        guard appliedFont != nil, showsLineNumbers || old > 0 else { return }
         let digits = max(2, String(lineStarts.count).count)
-        gutterWidth = showsLineNumbers ? (CGFloat(digits) * ("0" as NSString).size(withAttributes: [.font: font]).width + 18).rounded(.up) : 0
+        gutterWidth = showsLineNumbers ? (CGFloat(digits) * digitWidth + Self.gutterGap).rounded(.up) : 0
         // The lines below an edit move.
         if lineStarts.count != old { needsDisplay = true }
     }
@@ -211,7 +215,8 @@ final class LettersTextView: DocumentTextView {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.placeholder]
         func draw(_ number: Int, y: CGFloat) {
             let label = "\(number)" as NSString
-            label.draw(at: NSPoint(x: origin.x - 18 - label.size(withAttributes: attributes).width, y: origin.y + y), withAttributes: attributes)
+            // Code fonts are fixed-pitch.
+            label.draw(at: NSPoint(x: origin.x - Self.gutterGap - CGFloat(label.length) * digitWidth, y: origin.y + y), withAttributes: attributes)
         }
         let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -bounds.width, dy: 0), in: textContainer)
         let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)

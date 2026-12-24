@@ -77,7 +77,7 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate {
         if action.navigationType == .linkActivated {
             // Links within the page scroll.
             if isPage(url), action.targetFrame?.isMainFrame == true { return (.allow, preferences) }
-            open(url, file: file)
+            if let file { onOpenFile?(URL(fileURLWithPath: file)) } else { MarkdownLink.openExternal(url) }
             return (.cancel, preferences)
         }
         let isAllowed = action.targetFrame?.isMainFrame == false ? file != nil || ["about", "data"].contains(url.scheme) : isPage(url)
@@ -86,17 +86,6 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         reload()
-    }
-
-    private func open(_ url: URL, file: String?) {
-        if let file {
-            onOpenFile?(URL(fileURLWithPath: file))
-        } else if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
-            NSWorkspace.shared.open(url)
-        } else {
-            // Other schemes could launch any app.
-            NSSound.beep()
-        }
     }
 
     // MARK: - Context Menu
@@ -125,7 +114,7 @@ private final class PageFiles: NSObject, WKURLSchemeHandler {
         self.openFolder = openFolder
     }
 
-    var isSVG: Bool { DiskFileIO.isSVG(fileName: page.lastPathComponent) }
+    var isSVG: Bool { DocumentKind(fileName: page.lastPathComponent) == .svg }
 
     /// An SVG is shown as the image of a page around it, which centers it. Images can't run scripts or load anything.
     var pageURL: URL {

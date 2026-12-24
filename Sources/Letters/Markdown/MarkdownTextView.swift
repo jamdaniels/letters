@@ -10,6 +10,12 @@ enum MarkdownLink {
         return folder.map { $0.appending(path: path).standardizedFileURL }
     }
 
+    /// Opens a web or mail link. Other schemes could launch any app.
+    @MainActor
+    static func openExternal(_ url: URL) {
+        if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) } else { NSSound.beep() }
+    }
+
     /// Anchor of a heading as GitHub writes it.
     static func anchor(for heading: String) -> String {
         String(heading.lowercased().compactMap { character in
@@ -223,8 +229,6 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return true }
         switch url.scheme?.lowercased() {
-        case "http", "https", "mailto":
-            NSWorkspace.shared.open(url)
         case nil, "file":
             if let file = MarkdownLink.file(url, relativeTo: folder) {
                 onOpenFile?(file)
@@ -232,8 +236,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
                 scrollToTop(character: location)
             }
         default:
-            // Other schemes could launch any app.
-            NSSound.beep()
+            MarkdownLink.openExternal(url)
         }
         return true
     }

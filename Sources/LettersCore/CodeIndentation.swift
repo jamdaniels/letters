@@ -7,7 +7,7 @@ public struct CodeIndentation: Equatable, Sendable {
 
     /// The more common of tabs and spaces; `fallback` if nothing is indented. The narrowest indentation is one level,
     /// except a single space, which only aligns (as in block comments).
-    public init(of text: String, fallback: String = "    ") {
+    public init(of text: String, fallback: String) {
         var tabs = 0
         var spaces = 0
         var width = Int.max
@@ -36,8 +36,9 @@ public struct CodeIndentation: Equatable, Sendable {
     }
 
     public func outdented(_ lines: String) -> String {
-        unit == "\t" ? lines.replacing(/(?m)^(\t| {1,4})/, with: "") : lines.replacing(/(?m)^(\t| +)/) { match in
-            match.output.0.first == "\t" ? "" : match.output.0.dropFirst(unit.count)
+        let width = unit == "\t" ? 4 : unit.count
+        return lines.replacing(/(?m)^(\t| +)/) { match in
+            match.output.0.first == "\t" ? "" : match.output.0.dropFirst(width)
         }
     }
 }

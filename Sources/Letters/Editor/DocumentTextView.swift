@@ -197,7 +197,7 @@ class DocumentTextView: NSTextView {
         let old = top()
         change()
         let origin = NSPoint(x: 0, y: clipView.bounds.minY + top() - old)
-        guard enclosingScrollView != nil, origin.y != clipView.bounds.minY else { return }
+        guard origin.y != clipView.bounds.minY else { return }
         clipView.scroll(to: origin)
         enclosingScrollView?.reflectScrolledClipView(clipView)
     }

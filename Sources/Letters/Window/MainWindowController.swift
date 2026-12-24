@@ -379,56 +379,43 @@ final class MainWindowController: NSWindowController,
         stats[id] = nil
     }
 
-    /// Mounts the active tab's editor (focusing it when the tab changed). Typography changes reach
+    /// Mounts what the active tab shows (focusing it when that changed). Typography changes reach
     /// editors lazily, when they are shown.
-    private func mountActiveEditorPane(focus: Bool) {
+    private func mountActiveView(focus: Bool) {
         let active = tabManager.activeTab
-        guard let pane = activeEditorPane else {
-            mount(imageView, filling: active, focus: focus) { imageView.show(active) }
-            return
+        let pane = activeEditorPane
+        if let pane {
+            pane.update(tab: active, style: editorStyle)
+            imageView.clear()
+        } else {
+            imageView.show(active)
         }
-        pane.update(tab: active, style: editorStyle)
-        guard let textView = pane.textView else {
-            if let page = pane.page { mount(page, filling: active, focus: focus) { imageView.clear() } }
-            return
-        }
+        let view = activeView
+        let textView = pane?.textView
 
         var focus = focus
-        if mountedPaneID != active.id || editorScrollView.documentView !== textView {
-            let clipView = editorScrollView.contentView
+        if mountedPaneID != active.id || editorScrollView.documentView !== view {
             leaveMountedPane(for: active.id)
-            imageView.clear()
-            // The text view may have missed window resizes while it was not shown.
-            textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: textView.frame.height))
-            textView.layoutManager?.ensureLayout(
-                forBoundingRect: NSRect(x: 0, y: 0, width: textView.frame.width, height: pane.savedScrollOffset + editorScrollView.contentSize.height),
-                in: textView.textContainer!
-            )
-            editorScrollView.documentView = textView
-            clipView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset))
-            editorScrollView.reflectScrolledClipView(clipView)
+            if let pane, let textView {
+                // The text view may have missed window resizes while it was not shown.
+                textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: textView.frame.height))
+                textView.layoutManager?.ensureLayout(
+                    forBoundingRect: NSRect(x: 0, y: 0, width: textView.frame.width, height: pane.savedScrollOffset + editorScrollView.contentSize.height),
+                    in: textView.textContainer!
+                )
+                editorScrollView.documentView = textView
+                editorScrollView.contentView.scroll(to: NSPoint(x: 0, y: pane.savedScrollOffset))
+                editorScrollView.reflectScrolledClipView(editorScrollView.contentView)
+            } else {
+                // An image or a page is as large as the scroll view.
+                view.setFrameSize(editorScrollView.contentSize)
+                editorScrollView.documentView = view
+            }
             mountedPaneID = active.id
             statusBarView.resetCopied()
             focus = true
         }
-        textView.layOutFullText()
-        if focus {
-            window?.makeFirstResponder(textView)
-        }
-    }
-
-    /// Mounts an image or a page, which is as large as the scroll view.
-    private func mount(_ view: NSView, filling tab: TabRecord, focus: Bool, update: () -> Void) {
-        var focus = focus
-        if mountedPaneID != tab.id || editorScrollView.documentView !== view {
-            leaveMountedPane(for: tab.id)
-            view.setFrameSize(editorScrollView.contentSize)
-            editorScrollView.documentView = view
-            mountedPaneID = tab.id
-            statusBarView.resetCopied()
-            focus = true
-        }
-        update()
+        textView?.layOutFullText()
         if focus { window?.makeFirstResponder(view) }
     }
 
@@ -448,7 +435,7 @@ final class MainWindowController: NSWindowController,
 
     private func syncAllUI(focusEditor: Bool) {
         tabBarView.reload(tabs: tabManager.tabs.map(TabPresentation.init), activeID: tabManager.activeTabID)
-        mountActiveEditorPane(focus: focusEditor)
+        mountActiveView(focus: focusEditor)
         syncWindowDocumentState()
         syncStatusBar()
         sidebar.setActiveFile(tabManager.activeTab.fileURL)
@@ -617,10 +604,7 @@ final class MainWindowController: NSWindowController,
             do {
                 try host?.moveToTrash(url)
             } catch {
-                let alert = NSAlert()
-                alert.messageText = "Couldn’t move “\(url.lastPathComponent)” to the Trash"
-                alert.informativeText = error.localizedDescription
-                _ = await alert.present(for: window)
+                await documents.presentError(error, title: "Couldn’t move “\(url.lastPathComponent)” to the Trash")
             }
         }
     }

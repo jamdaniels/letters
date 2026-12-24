@@ -57,12 +57,31 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     var canRead: Bool { file != nil }
     var isMarkdown: Bool { kind == .markdown }
-    private var isPage: Bool { kind == .html || kind == .svg }
     var text: String { editorIfLoaded?.string ?? source }
+
+    private enum Surface { case editor, reader, page }
+
+    /// Which of the views is on screen.
+    private var surface: Surface {
+        guard isReading else { return .editor }
+        return switch kind {
+        case .markdown: .reader
+        case .html, .svg: .page
+        case .text, .code: .editor
+        }
+    }
+
     /// The text view on screen; nil while a page is shown.
-    var textView: DocumentTextView? { page != nil ? nil : isReading && isMarkdown ? reader : editor }
+    var textView: DocumentTextView? {
+        switch surface {
+        case .editor: editor
+        case .reader: reader
+        case .page: nil
+        }
+    }
+
     /// The page on screen, if any.
-    var page: HTMLPageView? { isReading && isPage ? loadedPage : nil }
+    var page: HTMLPageView? { surface == .page ? loadedPage : nil }
 
     private var editor: LettersTextView {
         if let editorIfLoaded { return editorIfLoaded }
@@ -137,12 +156,10 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
 
     private func refresh(reloadPage: Bool = false) {
-        if let page, let file {
-            page.show(text, of: file, reload: reloadPage)
-        } else if isReading, isMarkdown {
-            applyStyle(to: reader)
-        } else {
-            applyStyle(to: editor)
+        switch surface {
+        case .editor: applyStyle(to: editor)
+        case .reader: applyStyle(to: reader)
+        case .page: if let file { loadedPage.show(text, of: file, reload: reloadPage) }
         }
     }
 
@@ -158,14 +175,14 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     /// First line of the source on screen, to continue there after switching.
     var firstVisibleLine: Int {
-        guard !(isReading && isMarkdown) else { return reader.firstVisibleLine }
+        guard surface != .reader else { return reader.firstVisibleLine }
         let editor = editor
         let head = (editor.string as NSString).substring(to: editor.firstVisibleCharacter)
         return head.utf8.count { $0 == 0x0A } + 1
     }
 
     func scroll(toLine line: Int) {
-        guard !(isReading && isMarkdown) else { return reader.scroll(toLine: line) }
+        guard surface != .reader else { return reader.scroll(toLine: line) }
         let text = editor.string as NSString
         var location = 0
         for _ in 1..<max(1, line) {

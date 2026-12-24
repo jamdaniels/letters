@@ -101,18 +101,18 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
     var isFieldFocused: Bool { searchField.isBeingEdited }
 
     func update(result: FindResult) {
-        counterLabel.stringValue = result.counterLabel
-        let hasMatches = !result.matches.isEmpty
-        navControl.setEnabled(hasMatches, forSegment: 0)
-        navControl.setEnabled(hasMatches, forSegment: 1)
-        counterLabel.textColor = (!result.query.isEmpty && !hasMatches) ? Palette.dangerText : .secondaryLabelColor
+        show(result.counterLabel, hasMatches: !result.matches.isEmpty)
     }
 
     /// For a page, whose matches aren't counted.
     func update(isFound: Bool) {
-        counterLabel.stringValue = isFound ? "" : "0 matches"
-        for segment in 0...1 { navControl.setEnabled(isFound, forSegment: segment) }
-        counterLabel.textColor = Palette.dangerText
+        show(isFound ? "" : "0 matches", hasMatches: isFound)
+    }
+
+    private func show(_ counter: String, hasMatches: Bool) {
+        counterLabel.stringValue = counter
+        counterLabel.textColor = hasMatches ? .secondaryLabelColor : Palette.dangerText
+        for segment in 0...1 { navControl.setEnabled(hasMatches, forSegment: segment) }
     }
 
     @objc private func navClicked() {
