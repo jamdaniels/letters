@@ -17,7 +17,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     weak var delegate: SidebarDelegate?
 
     private let root: FileNode?
-    private var watcher: FolderWatcher?
+    private var watcher: FileWatcher?
     private let outlineView = FileOutlineView()
     private let scrollView = EditorScrollView()
     /// Floats over the end of the tree.
@@ -37,7 +37,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         view = SidebarView(outlineView: outlineView)
         if let root {
             setupTree()
-            watcher = FolderWatcher(folder: root.url) { [weak self] in self?.refresh() }
+            watcher = FileWatcher(paths: [FileIdentity.key(for: root.url)]) { [weak self] in self?.refresh() }
         } else {
             setupEmptyState()
         }

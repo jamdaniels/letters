@@ -18,7 +18,10 @@ struct EditorStyle: Equatable {
 final class EditorPane: NSObject, NSTextViewDelegate {
     let tabID: UUID
     /// The scroll view's `scrollOffset` when this pane was last shown.
-    var savedScrollOffset: CGFloat = 0
+    var savedScrollOffset: CGFloat {
+        get { textView?.savedScrollOffset ?? 0 }
+        set { textView?.savedScrollOffset = newValue }
+    }
     /// Each tab keeps its own undo history (otherwise all text views share the window's UndoManager).
     private let undoManager = UndoManager()
 
@@ -161,11 +164,11 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         }
     }
 
-    /// The text changed outside the editor, e.g. on disk.
+    /// The text changed outside the editor, e.g. on disk. The caret and the scroll position stay at their place in it.
     func replaceText(_ text: String) {
         source = text
         undoManager.removeAllActions()
-        editorIfLoaded?.setPlainText(text, font: editorFont)
+        editorIfLoaded?.replaceText(text)
         if isReading { refresh() }
     }
 

@@ -905,3 +905,19 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(try DiskFileIO.readDocument(at: svg).text == "<svg/>")
     }
 }
+
+@Test func textChangesMapPlaces() {
+    let change = TextChange(from: "one two three", to: "one 2, 2 three")
+    #expect(change.old == NSRange(location: 4, length: 3) && change.new == NSRange(location: 4, length: 4))
+    #expect(change.map(2) == 2 && change.map(4) == 4 && change.map(6) == 6 && change.map(8) == 9)
+    #expect(change.map(NSRange(location: 8, length: 5)) == NSRange(location: 9, length: 5))
+    #expect(TextChange(from: "aa", to: "aaa").new.length == 1)
+    #expect(TextChange(from: "abc", to: "").map(NSRange(location: 1, length: 2)) == NSRange(location: 0, length: 0))
+    // Several places at once.
+    let (old, new) = ("a\nb\nc\nd\ne", "new\na\nb\nd2\nx\ne2")
+    let several = TextChange(from: old, to: new)
+    #expect(several.map((old as NSString).range(of: "b")) == (new as NSString).range(of: "b"))
+    #expect(several.map(9) <= (new as NSString).length)
+    // 👋 and 👍 share their first half.
+    #expect(TextChange(from: "👋", to: "👍").old == NSRange(location: 0, length: 2))
+}

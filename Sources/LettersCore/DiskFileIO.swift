@@ -151,6 +151,42 @@ public enum DiskFileIO {
         return FileVersion(modificationDate: date, size: size.int64Value)
     }
 
+    /// What happened to an open file since `version` of it was read.
+    public enum FileState: Sendable {
+        case unchanged
+        case changed(LoadedDocument)
+        case moved(URL)
+        case gone
+        /// Unreadable, or being written right now.
+        case unknown
+    }
+
+    /// `bookmark` finds a file that was moved. Returns a current one as well, because saving usually replaces the file.
+    public static func checkFile(at url: URL, version: FileVersion?, bookmark: Data?) async -> (state: FileState, bookmark: Data?) {
+        // Some apps move or delete a file before they write the new one.
+        if currentVersion(of: url) == nil, bookmark != nil { try? await Task.sleep(for: .milliseconds(300)) }
+        guard let current = currentVersion(of: url) else {
+            return (movedFile(bookmark, from: url).map(FileState.moved) ?? .gone, bookmark)
+        }
+        let bookmark = try? url.bookmarkData(options: .minimalBookmark)
+        guard current != version else { return (.unchanged, bookmark) }
+        // A file that changes while it is read is reported again.
+        guard let document = try? readDocument(at: url), document.version == currentVersion(of: url) else { return (.unknown, bookmark) }
+        return (.changed(document), bookmark)
+    }
+
+    /// Where the file is now, unless it is in the Trash.
+    private static func movedFile(_ bookmark: Data?, from url: URL) -> URL? {
+        var isStale = false
+        guard let bookmark,
+              let moved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
+              FileIdentity.key(for: moved) != FileIdentity.key(for: url), currentVersion(of: moved) != nil
+        else { return nil }
+        var relationship = FileManager.URLRelationship.other
+        try? FileManager.default.getRelationship(&relationship, of: .trashDirectory, in: [], toItemAt: moved)
+        return relationship == .contains ? nil : moved
+    }
+
     static func decode(_ data: Data) throws -> (String, TextEncoding) {
         let text: String?
         let encoding: TextEncoding

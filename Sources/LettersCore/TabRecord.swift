@@ -178,6 +178,11 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         return true
     }
 
+    /// The file is somewhere else now.
+    mutating func relink(to url: URL) {
+        filePath = url.standardizedFileURL.path
+    }
+
     /// Replaces the content with the disk contents; the tab becomes clean.
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
@@ -199,6 +204,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func markDiskFileMissing() {
         diskSnapshot = nil
         recomputeDirty()
+        if dirty { isPreview = false }
     }
 
     private mutating func recomputeDirty() {

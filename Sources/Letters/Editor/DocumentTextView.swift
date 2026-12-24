@@ -156,7 +156,12 @@ class DocumentTextView: NSTextView {
     /// Lays out the whole text on screen, so it can be scrolled to the end right away. AppKit would only lay out the
     /// visible part and guess the height of the rest until it gets there; larger texts are left to that.
     func layOutFullText() {
-        guard enclosingScrollView != nil, let layoutManager, let textContainer, let length = textStorage?.length, length <= Self.fullLayoutLimit else { return }
+        guard enclosingScrollView != nil else { return }
+        layOutText()
+    }
+
+    private func layOutText() {
+        guard let layoutManager, let textContainer, let length = textStorage?.length, length <= Self.fullLayoutLimit else { return }
         layoutManager.ensureLayout(for: textContainer)
     }
 
@@ -174,6 +179,41 @@ class DocumentTextView: NSTextView {
     // MARK: - Scroll position
 
     private var editorScrollView: EditorScrollView? { enclosingScrollView as? EditorScrollView }
+
+    /// The scroll view's `scrollOffset` when this view was last on screen.
+    var savedScrollOffset: CGFloat = 0
+
+    /// Replaces the text. The selection and the first line on screen stay at their place in it, on screen or not.
+    func replaceContent(with text: String, _ replace: (NSTextStorage, TextChange) -> Void) {
+        guard let textStorage, let layoutManager, let textContainer else { return }
+        func lineTop(_ character: Int) -> CGFloat {
+            layOutText()
+            guard textStorage.length > 0 else { return 0 }
+            return layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(character, textStorage.length - 1)), effectiveRange: nil).minY
+        }
+        let change = TextChange(from: string, to: text)
+        let selection = selectedRange()
+        let offset = editorScrollView?.scrollOffset ?? savedScrollOffset
+        var first: (character: Int, top: CGFloat)?
+        // At the start, new text above comes into view.
+        if offset > 0, textStorage.length > 0 {
+            layOutText()
+            let point = NSPoint(x: 0, y: max(0, offset - textContainerOrigin.y) + 1)
+            let character = layoutManager.characterIndex(for: point, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+            first = (character, lineTop(character))
+        }
+
+        replace(textStorage, change)
+        setSelectedRange(change.map(selection))
+        guard let first else { return }
+        let target = max(0, offset + lineTop(change.map(first.character)) - first.top)
+        if let scrollView = editorScrollView {
+            scrollView.scrollOffset = target
+            scrollView.scrollIntoBounds()
+        } else {
+            savedScrollOffset = target
+        }
+    }
 
     /// What is visible and not below the title bar.
     var uncoveredRect: NSRect {

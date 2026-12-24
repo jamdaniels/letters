@@ -47,6 +47,12 @@ final class EditorScrollView: NSScrollView {
         }
     }
 
+    /// Scrolls back from beyond the end of the content, e.g. after it got shorter.
+    func scrollIntoBounds() {
+        contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds).origin)
+        reflectScrolledClipView(contentView)
+    }
+
     override func layout() {
         super.layout()
         verticalPageScroll = topClearance + Self.bottomFade  // paging leaves out what is faded

@@ -104,6 +104,19 @@ final class LettersTextView: DocumentTextView {
         needsDisplay = true
     }
 
+    /// Only touches what changed, so the rest keeps its layout and colors.
+    func replaceText(_ text: String) {
+        guard let font = appliedFont else { return }
+        replaceContent(with: text) { storage, change in
+            let inserted = (text as NSString).substring(with: change.new)
+            storage.replaceCharacters(in: change.old, with: NSAttributedString(string: inserted, attributes: textAttributes(font: font)))
+            updateLineNumbers()
+        }
+        showedPlaceholder = text.isEmpty
+        updateHighlighting()
+        needsDisplay = true
+    }
+
     // MARK: - Code colors
 
     /// Small texts are colored right away, which takes about 10 ms at most; larger ones in the background, and edits of

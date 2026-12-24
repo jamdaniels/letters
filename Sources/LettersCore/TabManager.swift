@@ -161,6 +161,11 @@ public final class TabManager {
         tabs.indices.reduce(false) { tabs[$1].followRename(of: item, to: name) || $0 }
     }
 
+    /// Links the tab to the place its file was moved to.
+    public func relink(id: UUID, to url: URL) {
+        mutateTab(id: id) { $0.relink(to: url) }
+    }
+
     public func tabs(in item: URL) -> [TabRecord] {
         tabs.filter { $0.fileURL.map { FileIdentity.contains(item, $0) } == true }
     }

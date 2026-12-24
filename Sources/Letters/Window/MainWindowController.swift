@@ -149,7 +149,7 @@ final class MainWindowController: NSWindowController,
     /// Reports session restore problems and refreshes restored documents from disk.
     func didFinishLaunching() {
         presentSessionLoadProblem()
-        Task { await documents.refreshRestoredTabs() }
+        documents.startWatching()
     }
 
     // MARK: - Setup
@@ -444,6 +444,7 @@ final class MainWindowController: NSWindowController,
         let textView = pane?.textView
 
         var focus = focus
+        var isNew = false
         if mountedPaneID != active.id || editorScrollView.documentView !== view {
             leaveMountedPane(for: active.id)
             layOutContentLeading()
@@ -465,8 +466,11 @@ final class MainWindowController: NSWindowController,
             mountedPaneID = active.id
             noticeView.hide()
             focus = true
+            isNew = true
         }
         textView?.layOutFullText()
+        // The text can have become shorter in the background.
+        if isNew, textView != nil { editorScrollView.scrollIntoBounds() }
         if focus { window?.makeFirstResponder(view) }
     }
 
@@ -482,6 +486,7 @@ final class MainWindowController: NSWindowController,
     private func tabsDidChange(focusEditor: Bool = false) {
         syncAllUI(focusEditor: focusEditor)
         autosaver.schedule()
+        documents.tabsDidChange()
     }
 
     private func syncAllUI(focusEditor: Bool) {
@@ -1088,6 +1093,10 @@ final class MainWindowController: NSWindowController,
         if isAnimated { tabStripLeading.animator().constant = space } else { tabStripLeading.constant = space }
     }
 
+    // A question about a file that changed may have waited for this.
+    func windowDidEndSheet(_ notification: Notification) { documents.askAboutActiveConflict() }
+    func windowDidDeminiaturize(_ notification: Notification) { documents.askAboutActiveConflict() }
+
     func windowDidMove(_ notification: Notification) {
         if !isMain { autosaver.schedule() }
     }
@@ -1100,6 +1109,7 @@ final class MainWindowController: NSWindowController,
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
+        documents.askAboutActiveConflict()
         guard !windowState.isOpen else { return }
         windowState.isOpen = true
         autosaver.schedule()

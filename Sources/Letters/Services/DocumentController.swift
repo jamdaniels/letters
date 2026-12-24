@@ -17,6 +17,14 @@ final class DocumentController {
     private(set) var closedTabs: ClosedTabHistory
     weak var delegate: DocumentControllerDelegate?
     private var savingTabIDs: Set<UUID> = []
+    private var isWatching = false
+    private var watcher: FileWatcher?
+    /// Finds files that another app moves.
+    private var bookmarks: [UUID: Data] = [:]
+    /// Tabs with unsaved edits whose file was changed by another app, until the user was asked.
+    private var conflicts: Set<UUID> = []
+    /// Tabs without own edits whose file is gone, by when their text last changed. They follow the file if it comes back.
+    private var missing: [UUID: Date] = [:]
     /// Counts previews, so a slow read can't replace a file clicked later.
     private var previewRequest = 0
 
@@ -64,27 +72,13 @@ final class DocumentController {
             switch tabs.openLoadedFile(url: url, document: document, preview: preview) {
             case .alreadyOpen(let index):
                 notify()
-                await reconcile(tabs.tabs[index].id, with: document)
+                await refresh(tabs.tabs[index].id)
             case .reused(let id):
                 notify(removed: [id])
             case .appended:
                 notify()
             }
         }
-    }
-
-    /// A file that is already open was opened again: pick up disk changes without silently discarding edits.
-    private func reconcile(_ id: UUID, with document: LoadedDocument) async {
-        guard let tab = tabs.tab(id: id), document.version != tab.diskVersion else { return }
-        if tab.dirty {
-            let alert = NSAlert()
-            alert.messageText = "“\(tab.title)” changed on disk"
-            alert.informativeText = "Keep your edits or reload the file?"
-            alert.addButton(withTitle: "Keep Edits")
-            alert.addButton(withTitle: "Reload").hasDestructiveAction = true
-            guard await alert.present(for: delegate?.window) == .alertSecondButtonReturn, tabs.tab(id: id) != nil else { return }
-        }
-        apply(document, to: id)
     }
 
     /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
@@ -98,32 +92,116 @@ final class DocumentController {
         }
     }
 
-    /// After restoring a session: reload clean tabs whose file changed, record the disk state of unsaved tabs and
-    /// keep the session copy of files that are gone.
-    func refreshRestoredTabs() async {
-        let restored = tabs.tabs.compactMap { tab in tab.fileURL.map { (tab.id, $0, tab.diskVersion, tab.dirty) } }
-        for (id, url, version, wasDirty) in restored {
-            let result = await Task.detached(priority: .utility) { () -> Result<LoadedDocument, any Error>? in
-                // A clean tab whose file is unchanged needs no read.
-                if !wasDirty, version != nil, DiskFileIO.currentVersion(of: url) == version { return nil }
-                return Result { try DiskFileIO.readDocument(at: url) }
-            }.value
-            guard let result, let tab = tabs.tab(id: id), tab.diskVersion == version else { continue }
-            switch result {
-            case .success(let document) where wasDirty:
-                // A file changed since the draft was made keeps its old version, so Save reports the conflict.
-                guard version == nil || document.version == version else { continue }
+    // MARK: - Changes by other apps
+
+    /// Starts to follow the files of all tabs, and picks up what changed before.
+    func startWatching() {
+        isWatching = true
+        tabsDidChange()
+    }
+
+    /// Follows the files of the current tabs and asks about the active one, if necessary.
+    func tabsDidChange() {
+        guard isWatching else { return }
+        let paths = Set(tabs.tabs.compactMap { $0.fileURL.map(FileIdentity.key(for:)) })
+        if paths != watcher?.paths ?? [] {
+            watcher = FileWatcher(paths: paths) { [weak self] in self?.refreshAll() }
+            // The new watcher doesn't report what happened before it.
+            refreshAll()
+        }
+        let ids = Set(tabs.tabs.map(\.id))
+        conflicts.formIntersection(ids)
+        bookmarks = bookmarks.filter { ids.contains($0.key) }
+        missing = missing.filter { ids.contains($0.key) }
+        askAboutActiveConflict()
+    }
+
+    private func refreshAll() {
+        for tab in tabs.tabs where tab.filePath != nil {
+            Task { await refresh(tab.id) }
+        }
+    }
+
+    /// Picks up what happened to the tab's file. Unsaved edits are kept until the user decides.
+    private func refresh(_ id: UUID) async {
+        // Saving detects changes itself, and its own is reported once it is done.
+        guard let old = tabs.tab(id: id), let url = old.fileURL, !isSaving(id) else { return }
+        // Without a snapshot the file has to be read again, even if it is the known version.
+        let version = old.diskSnapshot == nil ? nil : old.diskVersion
+        let bookmark = bookmarks[id]
+        let result = await Task.detached(priority: .userInitiated) {
+            await DiskFileIO.checkFile(at: url, version: version, bookmark: bookmark)
+        }.value
+        guard let tab = tabs.tab(id: id), tab.fileURL == url, !isSaving(id) else { return }
+        guard tab.diskVersion == old.diskVersion, (tab.diskSnapshot == nil) == (old.diskSnapshot == nil) else { return await refresh(id) }
+        bookmarks[id] = result.bookmark
+
+        switch result.state {
+        case .unchanged:
+            conflicts.remove(id)
+        case .changed(let document):
+            let isUnedited = !tab.dirty || missing[id].map { $0 == tab.editedAt } == true
+            missing[id] = nil
+            if isUnedited || tab.content.utf8.elementsEqual(document.text.utf8) {
+                conflicts.remove(id)
+                apply(document, to: id)
+            } else if tab.diskVersion == nil || tab.diskVersion == document.version {
+                // A restored draft, or a file that is back.
+                conflicts.remove(id)
                 tabs.updateDiskBaseline(id: id, from: document)
                 notify()
-            case .success(let document):
-                guard !tab.dirty, document.version != version else { continue }
-                apply(document, to: id)
-            case .failure(let error):
-                guard (error as? CocoaError)?.code == .fileReadNoSuchFile else { continue }
-                tabs.markDiskFileMissing(id: id)
-                notify()
+            } else {
+                conflicts.insert(id)
+                askAboutActiveConflict()
             }
+        case .moved(let new) where tabs.indexOfTab(linkedTo: new, excluding: id) == nil:
+            tabs.relink(id: id, to: new)
+            notify()
+        case .moved, .gone:
+            conflicts.remove(id)
+            guard tab.diskSnapshot != nil else { return }
+            if !tab.dirty { missing[id] = tab.editedAt ?? .distantPast }
+            tabs.markDiskFileMissing(id: id)
+            notify()
+        case .unknown:
+            break
         }
+    }
+
+    /// Asks which version to keep once the tab is on screen and nothing else is being asked.
+    func askAboutActiveConflict() {
+        guard conflicts.contains(tabs.activeTabID) else { return }
+        Task { await askAboutConflict(tabs.activeTabID) }
+    }
+
+    private func askAboutConflict(_ id: UUID) async {
+        func canAsk() -> Bool {
+            guard let window = delegate?.window, window.isVisible, window.attachedSheet == nil else { return false }
+            return conflicts.contains(id) && tabs.activeTabID == id && !isSaving(id)
+        }
+        guard canAsk(), let url = tabs.tab(id: id)?.fileURL, let document = try? await Self.read(url), canAsk(),
+              let tab = tabs.tab(id: id), tab.fileURL == url
+        else { return }
+        conflicts.remove(id)
+        guard document.version != tab.diskVersion else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "“\(tab.title)” was changed by another app"
+        alert.informativeText = "You have unsaved edits. If you keep them, saving replaces the other version. If you reload, your edits are lost."
+        alert.addButton(withTitle: "Keep Edits")
+        alert.addButton(withTitle: "Reload").hasDestructiveAction = true
+        let reloads = await alert.present(for: delegate?.window) == .alertSecondButtonReturn
+        // It may have changed again in the meantime.
+        let latest = (try? await Self.read(url)) ?? document
+        guard tabs.tab(id: id)?.fileURL == url else { return }
+        conflicts.remove(id)
+        if reloads {
+            apply(latest, to: id)
+        } else {
+            tabs.updateDiskBaseline(id: id, from: latest)
+            notify()
+        }
+        await refresh(id)
     }
 
     // MARK: - Save

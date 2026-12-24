@@ -101,7 +101,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40)).render(blocks)
         anchors = rendered.anchors
         hideCopyButton()
-        textStorage?.setAttributedString(rendered.text)
+        replaceContent(with: rendered.text.string) { storage, _ in storage.setAttributedString(rendered.text) }
         findCodeBlocks()
         layOutFullText()
         if let line { scroll(toLine: line) }
