@@ -1,6 +1,5 @@
 import Cocoa
 import LettersCore
-import UniformTypeIdentifiers
 
 @MainActor
 protocol SidebarDelegate: AnyObject {
@@ -286,14 +285,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 }
 
 private extension FileNode {
-    /// Text and images. False for archives, videos and other files that are certainly neither.
-    var isOpenable: Bool {
-        let fileExtension = (name as NSString).pathExtension
-        // Known code first: ".ts" is also a video format.
-        guard !fileExtension.isEmpty, CodeHighlighter.language(fileExtension) == nil, let type = UTType(filenameExtension: fileExtension) else { return true }
-        return ![UTType.audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
-            .contains { type.conforms(to: $0) } || type.conforms(to: .text) || type.conforms(to: .image)
-    }
+    var isOpenable: Bool { DocumentKind.isOpenable(fileName: name) }
 }
 
 private extension NSEvent {

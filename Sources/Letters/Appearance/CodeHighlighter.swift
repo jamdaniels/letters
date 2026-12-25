@@ -1,6 +1,7 @@
 import Cocoa
 import HighlightKit
 import LettersCore
+import UniformTypeIdentifiers
 
 /// What a file is, by its name.
 enum DocumentKind: Equatable {
@@ -24,6 +25,15 @@ enum DocumentKind: Equatable {
         } else {
             self = .text
         }
+    }
+
+    /// Text and images. False for archives, videos and other files that are certainly neither.
+    static func isOpenable(fileName: String) -> Bool {
+        let fileExtension = (fileName as NSString).pathExtension
+        // Known code first: ".ts" is also a video format.
+        guard !fileExtension.isEmpty, CodeHighlighter.language(fileExtension) == nil, let type = UTType(filenameExtension: fileExtension) else { return true }
+        return ![UTType.audiovisualContent, .archive, .pdf, .font, .executable, .spreadsheet, .presentation, .database]
+            .contains { type.conforms(to: $0) } || type.conforms(to: .text) || type.conforms(to: .image)
     }
 
     /// Language its source is colored in; nil for prose.

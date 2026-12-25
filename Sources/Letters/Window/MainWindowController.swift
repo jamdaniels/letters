@@ -17,6 +17,8 @@ private extension TabPresentation {
 @MainActor
 protocol MainWindowHost: AnyObject {
     func openFolder(_ url: URL)
+    /// Opens a file in the window of its folder, if that is open, or else in the frontmost one.
+    func openFile(_ url: URL)
     /// Puts a file or folder at the top of File > Open Recent.
     func noteRecent(_ url: URL)
     /// Settings are shared by all windows.
@@ -40,6 +42,7 @@ final class MainWindowController: NSWindowController,
                                   NSMenuItemValidation,
                                   TabBarViewDelegate,
                                   FindBarViewDelegate,
+                                  QuickOpenViewDelegate,
                                   SettingsPopoverDelegate,
                                   SidebarDelegate,
                                   DocumentControllerDelegate {
@@ -87,6 +90,9 @@ final class MainWindowController: NSWindowController,
     private let noticeView = NoticeView()
     /// Above the zoom control, if that is shown: a small window has no room beside it.
     private lazy var noticeBottom = noticeView.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor)
+    private let quickOpenView: QuickOpenView
+    /// Files shown in this window, the last one first.
+    private var shownFiles: [URL] = []
     private weak var sidebarToggle: NSView?
     private let settingsPopover: SettingsPopoverController
 
@@ -111,6 +117,7 @@ final class MainWindowController: NSWindowController,
         self.windowState.folder = folder?.path
         self.editorFont = FontResolver.resolve(settings: settings).font
         self.sidebar = SidebarViewController(folder: folder)
+        self.quickOpenView = QuickOpenView(folder: folder)
         self.sidebarItem = NSSplitViewItem(viewController: sidebar)
         self.tabManager = TabManager(tabs: loaded.session.toTabRecords(), activeIndex: loaded.session.activeTab)
         self.documents = DocumentController(tabs: tabManager, closedTabs: loaded.session.recentlyClosed)
@@ -302,6 +309,8 @@ final class MainWindowController: NSWindowController,
         rootView.addSubview(modeButton)
         rootView.addSubview(zoomControl)
         rootView.addSubview(noticeView)
+        quickOpenView.delegate = self
+        rootView.addSubview(quickOpenView)
         splitViewController.onSidebarWidthChange = { [weak self] in
             guard let self else { return }
             layOutContentLeading()
@@ -331,6 +340,11 @@ final class MainWindowController: NSWindowController,
             zoomControl.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
             noticeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             noticeBottom,
+
+            quickOpenView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            quickOpenView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            quickOpenView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            quickOpenView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
         ])
         rootView.layoutSubtreeIfNeeded()
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
@@ -498,9 +512,17 @@ final class MainWindowController: NSWindowController,
         syncModeButton()
         syncZoomControl()
         sidebar.setActiveFile(tabManager.activeTab.fileURL)
+        noteShownFile()
         if isFindVisible {
             rerunFind(preserveActiveIndex: false, selectAndScroll: false)
         }
+    }
+
+    private func noteShownFile() {
+        guard let url = tabManager.activeTab.fileURL, url != shownFiles.first else { return }
+        shownFiles.removeAll { $0 == url }
+        shownFiles.insert(url, at: 0)
+        if shownFiles.count > 50 { shownFiles.removeLast() }
     }
 
     private func syncWindowDocumentState() {
@@ -870,6 +892,40 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    // MARK: - Quick Open
+
+    func toggleQuickOpen() {
+        guard window?.attachedSheet == nil else { return }
+        guard quickOpenView.isHidden else { return closeQuickOpen() }
+        settingsPopover.close()
+        quickOpenView.show(recent: recentFiles, current: tabManager.activeTab.fileURL, titleBarHeight: titleBarHeight)
+    }
+
+    /// Those shown in this window, then those opened in any window or still in a tab.
+    private var recentFiles: [URL] {
+        var paths: Set<String> = []
+        return (shownFiles + RecentsMenu.urls + tabManager.tabs.compactMap(\.fileURL)).filter { url in
+            !url.hasDirectoryPath && DocumentKind.isOpenable(fileName: url.lastPathComponent)
+                && paths.insert(FileIdentity.key(for: url)).inserted && FileManager.default.fileExists(atPath: url.path)
+        }
+    }
+
+    private func closeQuickOpen() {
+        guard !quickOpenView.isHidden else { return }
+        quickOpenView.hide()
+        window?.makeFirstResponder(activeView)
+    }
+
+    func quickOpenDidRequestClose() { closeQuickOpen() }
+    func quickOpenDidLoseFocus() { quickOpenView.hide() }
+
+    func quickOpenDidChoose(_ url: URL) {
+        closeQuickOpen()
+        // A file from elsewhere may belong to another window.
+        let isHere = tabManager.tabs.contains { $0.isLinked(to: url) } || folderURL.map { FileIdentity.contains($0, url) } == true
+        if !isHere, let host { host.openFile(url) } else { openFiles(urls: [url]) }
+    }
+
     // MARK: - Appearance & Settings
 
     private func applyTheme() {
@@ -1150,6 +1206,7 @@ final class MainWindowController: NSWindowController,
         // AppKit closes all windows on quitting. They stay open in their sessions, which are already saved.
         guard host?.isQuitting != true else { return }
         settingsPopover.close()
+        quickOpenView.hide()
         windowState.isOpen = false
         if isMain {
             autosaver.schedule()

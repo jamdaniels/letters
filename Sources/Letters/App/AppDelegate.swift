@@ -269,10 +269,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         showActiveWindow()?.openDocument(sender)
     }
 
-    /// Opens a file in the window of its folder, if that is open, or else in the frontmost one, like Open.
+    @objc func quickOpen(_ sender: Any?) {
+        showActiveWindow()?.toggleQuickOpen()
+    }
+
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
-        if url.hasDirectoryPath { return openFolder(url) }
+        if url.hasDirectoryPath { openFolder(url) } else { openFile(url) }
+    }
+
+    /// Opens a file in the window of its folder, if that is open, or else in the frontmost one, like Open.
+    func openFile(_ url: URL) {
         let controller = owner(of: url) ?? activeController
         controller?.showWindow(nil)
         controller?.openFiles(urls: [url])

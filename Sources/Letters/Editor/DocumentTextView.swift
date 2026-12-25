@@ -300,6 +300,8 @@ class DocumentTextView: NSTextView {
     }
 
     private func showsArrowCursor(_ event: NSEvent) -> Bool {
+        // Quick Open has its own cursors.
+        if isUnderQuickOpen(event.locationInWindow) { return true }
         guard isCovered(event.locationInWindow) || isOverButton(event.locationInWindow) || isOverScroller(event.locationInWindow) else { return false }
         NSCursor.arrow.set()
         return true
@@ -308,6 +310,10 @@ class DocumentTextView: NSTextView {
     /// Whether the title bar or a button that floats over the text is at a point in the window.
     private func isCovered(_ location: NSPoint) -> Bool {
         !uncoveredRect.contains(convert(location, from: nil)) || window?.contentView?.hitTest(location) is GlassButton
+    }
+
+    private func isUnderQuickOpen(_ location: NSPoint) -> Bool {
+        sequence(first: window?.contentView?.hitTest(location), next: { $0?.superview }).contains { $0 is QuickOpenView }
     }
 
     /// Whether a button of the view is at a point in the window.

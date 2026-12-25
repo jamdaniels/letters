@@ -16,13 +16,15 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    /// The last opened files and folders first, without those in the Trash.
+    static var urls: [URL] {
         let trash = FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first
-        let urls = NSDocumentController.shared.recentDocumentURLs.filter { url in
+        return NSDocumentController.shared.recentDocumentURLs.filter { url in
             trash.map { FileIdentity.contains($0, url) } != true
         }
-        fill(menu, with: urls)
     }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { fill(menu, with: Self.urls) }
 
     func fill(_ menu: NSMenu, with urls: [URL]) {
         menu.removeAllItems()
