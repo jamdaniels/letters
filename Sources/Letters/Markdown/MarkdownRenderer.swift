@@ -87,6 +87,14 @@ struct MarkdownRenderer {
                 result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
                 addAnchor(for: block, at: start, to: &anchors)
             case .code(let language):
+                if MarkdownRenderer.isDiagram(block), let source = block.spans.first?.text, let diagram = DiagramStore.shared.diagram(for: source) {
+                    if indent == 0 { style.alignment = .center }
+                    appendMarker()
+                    let text = NSMutableAttributedString(attachment: attachment(DiagramCell(diagram, fontSize: em)))
+                    text.addAttributes([.font: font, .markdownSource: "```mermaid\n\(source)\n```"], range: NSRange(location: 0, length: text.length))
+                    result.append(text)
+                    break
+                }
                 appendCode(language: language)
             case .math:
                 guard let span = block.spans.first, let formula = formula(span, font: font, color: textBlocks.isEmpty ? Palette.text : Palette.textSecondary) else {
@@ -117,6 +125,10 @@ struct MarkdownRenderer {
             result.addAttributes([.paragraphStyle: style, .sourceLine: block.line], range: range)
         }
         return (result, anchors)
+    }
+
+    static func isDiagram(_ block: MarkdownBlock) -> Bool {
+        if case .code(let language?) = block.kind { language.lowercased() == "mermaid" } else { false }
     }
 
     /// Text inside its own block: the block sets the space and indent around it.

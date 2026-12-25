@@ -29,6 +29,8 @@ enum MarkdownLink {
 final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Above this size (UTF-16 units) texts are parsed in the background.
     private static let liveParseLimit = 60_000
+    /// How long to wait for new diagrams before their source is shown.
+    private static let diagramDelay = Duration.milliseconds(400)
 
     /// Opens a linked file.
     var onOpenFile: ((URL) -> Void)?
@@ -39,6 +41,9 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private var blocks: [MarkdownBlock] = []
     private var anchors: [String: Int] = [:]
     private var parseTask: Task<Void, Never>?
+    private var diagramTask: Task<Void, Never>?
+    /// The text on screen isn't that of `source` yet.
+    private var isPreparing = false
     /// Source line to scroll to once the text is there.
     private var pendingLine: Int?
 
@@ -72,8 +77,8 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         if source == self.source, folder == self.folder {
             guard font != renderedFont else { return }
             renderedFont = font
-            // Otherwise the running parse uses the new font.
-            if parseTask == nil { render(keepingPosition: true) }
+            // Otherwise it is rendered with the new font soon.
+            if !isPreparing { render(keepingPosition: true) }
             return
         }
         self.source = source
@@ -81,21 +86,39 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         renderedFont = font
         parseTask?.cancel()
         parseTask = nil
+        diagramTask?.cancel()
+        isPreparing = true
         guard source.utf16.count > Self.liveParseLimit else {
             blocks = MarkdownDocument.parse(source)
-            return render()
+            return renderWithDiagrams()
         }
         parseTask = Task { [weak self] in
             let blocks = await Task.detached(priority: .userInitiated) { MarkdownDocument.parse(source) }.value
             guard let self, !Task.isCancelled else { return }
             self.parseTask = nil
             self.blocks = blocks
-            render()
+            renderWithDiagrams()
+        }
+    }
+
+    /// Renders once new diagrams are drawn. If that takes long, their source is shown until then.
+    private func renderWithDiagrams() {
+        let sources = blocks.filter(MarkdownRenderer.isDiagram).compactMap(\.spans.first?.text).filter { !DiagramStore.shared.isKnown($0) }
+        guard !sources.isEmpty else { return render() }
+        let interim = Task { [weak self] in
+            try? await Task.sleep(for: Self.diagramDelay)
+            if !Task.isCancelled { self?.render() }
+        }
+        diagramTask = Task { [weak self] in
+            await withTaskCancellationHandler { await DiagramStore.shared.load(sources) } onCancel: { interim.cancel() }
+            interim.cancel()
+            if !Task.isCancelled { self?.render() }
         }
     }
 
     private func render(keepingPosition: Bool = false) {
         guard let font = renderedFont else { return }
+        isPreparing = false
         let line = pendingLine ?? (keepingPosition ? firstVisibleLine : nil)
         pendingLine = nil
         let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40)).render(blocks)
@@ -127,7 +150,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     }
 
     func scroll(toLine line: Int) {
-        guard parseTask == nil else { pendingLine = line; return }
+        guard !isPreparing else { pendingLine = line; return }
         guard let storage = textStorage, line > 1 else { return scrollToTop(character: 0) }
         var target = 0
         storage.enumerateAttribute(.sourceLine, in: NSRange(location: 0, length: storage.length)) { value, range, stop in

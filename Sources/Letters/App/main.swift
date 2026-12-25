@@ -1,5 +1,7 @@
 import Cocoa
 
+if CommandLine.arguments.dropFirst().first == DiagramHelper.argument { DiagramHelper.run() }
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

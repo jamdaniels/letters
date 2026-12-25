@@ -13,6 +13,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/PhraseHQ/HighlightKit.git", exact: "0.2.0"),
         .package(url: "https://github.com/PhraseHQ/SwaTex.git", exact: "0.6.0"),
+        .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.13.0"),
     ],
     targets: [
         .target(
@@ -24,6 +25,7 @@ let package = Package(
             dependencies: [
                 "LettersCore", "HighlightKit",
                 .product(name: "SwaTexRender", package: "SwaTex"),
+                .product(name: "MermaidRender", package: "MermaidKit"),
             ],
             path: "Sources/Letters"
         ),
