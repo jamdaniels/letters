@@ -169,6 +169,10 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         toggleZoom(with: event)
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        if !isSVG || !zoomByScrolling(with: event) { super.scrollWheel(with: event) }
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

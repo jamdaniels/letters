@@ -26,6 +26,7 @@ enum MainMenu {
         file.add("New Window", #selector(AppDelegate.newWindow(_:)), "n", target: appDelegate)
         file.add("New Tab", #selector(AppDelegate.newTab(_:)), "t", target: appDelegate)
         file.add("Open…", #selector(AppDelegate.openDocument(_:)), "o", target: appDelegate)
+        file.addSubmenu("Open Recent").delegate = appDelegate.recentsMenu
         file.add("Reopen Closed Tab", #selector(MainWindowController.reopenClosedTab(_:)), "t", [.command, .shift])
         file.addItem(.separator())
         file.add("Save", #selector(MainWindowController.saveDocument(_:)), "s")

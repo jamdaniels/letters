@@ -146,6 +146,10 @@ final class ImageDocumentView: NSScrollView, Zoomable {
     override func magnify(with event: NSEvent) { pinch(with: event) }
     override func smartMagnify(with event: NSEvent) { toggleZoom(with: event) }
 
+    override func scrollWheel(with event: NSEvent) {
+        if !hasImage || !zoomByScrolling(with: event) { super.scrollWheel(with: event) }
+    }
+
     /// Called whenever the image is scrolled or zoomed.
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)

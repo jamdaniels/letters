@@ -11,6 +11,7 @@ final class LiveReloadTests: DocumentControllerDelegate {
     private let tabs = TabManager()
     private let documents: DocumentController
     private var replacements = 0
+    private var opened: [String] = []
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "letters-reload-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -26,6 +27,8 @@ final class LiveReloadTests: DocumentControllerDelegate {
         replacements += replaced.count
         documents.tabsDidChange()
     }
+
+    func documentWasOpened(_ url: URL) { opened.append(url.lastPathComponent) }
 
     private func write(_ text: String, to name: String, atomically: Bool = false) throws {
         try Data(text.utf8).write(to: folder.appending(path: name), options: atomically ? .atomic : [])
@@ -56,6 +59,14 @@ final class LiveReloadTests: DocumentControllerDelegate {
         for index in 0...50 { try write("number \(index)", to: "sub/b.txt", atomically: index.isMultiple(of: 2)) }
         #expect(await eventually { tabs.tab(id: active)?.content == "number 50" })
         #expect(try !tab(active).dirty && !tab(background).dirty)
+    }
+
+    @Test func previewsAreNoRecentItems() async throws {
+        try write("one", to: "a.txt")
+        await documents.open([folder.appending(path: "a.txt")], preview: true)
+        #expect(opened.isEmpty)
+        await documents.open([folder.appending(path: "a.txt")])
+        #expect(opened == ["a.txt"])
     }
 
     @Test func ownSavesDontReload() async throws {

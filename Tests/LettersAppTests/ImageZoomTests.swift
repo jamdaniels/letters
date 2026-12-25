@@ -150,6 +150,46 @@ func pinchingZoomsAndMovesTheSlider(isSVG: Bool) async throws {
 }
 
 @MainActor
+@Test(arguments: [false, true])
+func scrollingWithCommandZooms(isSVG: Bool) throws {
+    let view: any Zoomable
+    if isSVG {
+        let page = HTMLPageView(openFolder: nil)
+        page.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        page.show("<svg/>", of: URL(fileURLWithPath: "/tmp/a.svg"))
+        view = page
+    } else {
+        view = try makeView(width: 1504, height: 1004)
+    }
+    // At the screen's corner, where places on the screen and in the window are the same.
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderBack(nil)
+    defer { window.close() }
+    let screenHeight = try #require(NSScreen.screens.first).frame.height
+    func scroll(_ lines: Int32, _ flags: CGEventFlags, unit: CGScrollEventUnit = .line) throws {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
+        event.flags = flags
+        event.location = CGPoint(x: 400, y: screenHeight - 300)
+        window.sendEvent(try #require(NSEvent(cgEvent: event)))
+    }
+
+    let start = view.zoom
+    try scroll(1, [])
+    #expect(view.zoom == start)
+    try scroll(1, .maskCommand)
+    #expect(abs(view.zoom - start * 1.1) < 0.001, "\(start) \(view.zoom)")
+    try scroll(20, .maskCommand, unit: .pixel)
+    #expect(abs(view.zoom - start * 1.21) < 0.001, "\(start) \(view.zoom)")
+    // A fast turn doesn't jump, and it ends at the default size.
+    try scroll(-50, .maskCommand)
+    #expect(abs(view.zoom - start) < 0.001)
+    try scroll(50, .maskCommand)
+    #expect(abs(view.zoom - start * 1.331) < 0.001)
+}
+
+@MainActor
 @Test func zoomedSVGsStayAtThePointAndScrollToTheirEdges() async throws {
     let page = HTMLPageView(openFolder: nil)
     page.frame = NSRect(x: 0, y: 0, width: 400, height: 300)

@@ -17,6 +17,8 @@ private extension TabPresentation {
 @MainActor
 protocol MainWindowHost: AnyObject {
     func openFolder(_ url: URL)
+    /// Puts a file or folder at the top of File > Open Recent.
+    func noteRecent(_ url: URL)
     /// Settings are shared by all windows.
     func settingsDidChange(_ settings: Settings, in controller: MainWindowController)
     /// Moves the notes of a closing window without a folder to the main window, and saves them there.
@@ -535,6 +537,7 @@ final class MainWindowController: NSWindowController,
         if tab.dirty != old.dirty || tab.title != old.title || tab.isPreview != old.isPreview {
             tabBarView.update(tab: TabPresentation(tab))
         }
+        if old.isPreview, !tab.isPreview, let url = tab.fileURL { documentWasOpened(url) }
         if tabID == tabManager.activeTabID {
             syncWindowDocumentState()
             if isFindVisible {
@@ -545,6 +548,8 @@ final class MainWindowController: NSWindowController,
     }
 
     // MARK: - DocumentControllerDelegate
+
+    func documentWasOpened(_ url: URL) { host?.noteRecent(url) }
 
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>) {
         removed.forEach(discardPane(id:))
@@ -1020,7 +1025,9 @@ final class MainWindowController: NSWindowController,
     }
 
     func tabBarDidRequestKeepTab(id: UUID) {
-        if tabManager.keepTab(id: id) { tabsDidChange() }
+        guard tabManager.keepTab(id: id) else { return }
+        tabsDidChange()
+        if let url = tabManager.tab(id: id)?.fileURL { documentWasOpened(url) }
     }
 
     func tabBarDidRequestCloseTab(id: UUID) {

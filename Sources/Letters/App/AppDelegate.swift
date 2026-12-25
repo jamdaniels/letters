@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// One window per open folder, and further windows without one.
     private var otherControllers: [MainWindowController] = []
     private var pendingOpenURLs: [URL] = []
+    /// Menus don't keep their delegate.
+    private(set) lazy var recentsMenu = RecentsMenu(target: self)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(appDelegate: self)
@@ -71,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Shows the folder's window, or opens one with the drafts left in it.
     func openFolder(_ url: URL) {
         let folder = url.standardizedFileURL
+        noteRecent(folder)
         if let open = otherControllers.first(where: { $0.folderURL.map { FileIdentity.isSame($0, folder) } == true }) {
             open.showWindow(nil)
             return
@@ -118,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         DispatchQueue.main.async { self.otherControllers.removeAll { $0 === controller } }
     }
 
+    func noteRecent(_ url: URL) { RecentsMenu.note(url) }
+
     // MARK: - Renaming and trashing files
 
     func hasUnsavedChanges(in item: URL) -> Bool {
@@ -149,11 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func open(_ urls: [URL]) {
         var others: [URL] = []
         for url in urls {
-            let path = FileIdentity.key(for: url)
-            let owner = otherControllers.first { controller in
-                controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true && !url.hasDirectoryPath
-            }
-            if let owner {
+            if let owner = owner(of: url) {
                 owner.showWindow(nil)
                 owner.openFiles(urls: [url])
             } else {
@@ -163,6 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard !others.isEmpty else { return }
         if others.contains(where: { !$0.hasDirectoryPath }) { showMainWindow() }
         mainWindowController?.openFiles(urls: others)
+    }
+
+    /// The window of the open folder that a file is in.
+    private func owner(of url: URL) -> MainWindowController? {
+        guard !url.hasDirectoryPath else { return nil }
+        let path = FileIdentity.key(for: url)
+        return otherControllers.first { controller in
+            controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true
+        }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -257,6 +267,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc func openDocument(_ sender: Any?) {
         showActiveWindow()?.openDocument(sender)
+    }
+
+    /// Opens a file in the window of its folder, if that is open, or else in the frontmost one, like Open.
+    @objc func openRecent(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        if url.hasDirectoryPath { return openFolder(url) }
+        let controller = owner(of: url) ?? activeController
+        controller?.showWindow(nil)
+        controller?.openFiles(urls: [url])
     }
 
     @objc func showSettings(_ sender: Any?) {

@@ -26,6 +26,17 @@ extension Zoomable {
         setZoom(zoom * (1 + event.magnification), at: convert(event.locationInWindow, from: nil))
     }
 
+    /// Zooms around the mouse if ⌘ is held. Returns false for regular scrolling.
+    func zoomByScrolling(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
+        // Not while a flick on a trackpad runs out.
+        guard event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 else { return true }
+        // A trackpad reports points; a wheel lines, and many of them for a step when it turns fast.
+        let steps = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 20 : min(max(event.scrollingDeltaY, -3), 3)
+        setZoom(zoom * pow(1.1, steps), at: convert(event.locationInWindow, from: nil))
+        return true
+    }
+
     /// Between the default size and twice that, by a double tap with two fingers.
     func toggleZoom(with event: NSEvent) {
         setZoom(canZoomOut ? zoomRange.lowerBound : zoom * 2, at: convert(event.locationInWindow, from: nil))

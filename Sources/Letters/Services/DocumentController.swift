@@ -7,6 +7,8 @@ protocol DocumentControllerDelegate: AnyObject {
     /// Called after tabs changed. `replaced`: tabs whose text changed outside their editor; `removed`: closed tabs
     /// and tabs that now hold another file.
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>)
+    /// Called when a file was opened to stay, not as a preview, or saved in a new place.
+    func documentWasOpened(_ url: URL)
 }
 
 /// Opening, saving, reloading and closing documents: file identity, external-change detection and close confirmation.
@@ -69,6 +71,7 @@ final class DocumentController {
                 await presentError(error, title: "Couldn’t open “\(url.lastPathComponent)”")
                 continue
             }
+            if !preview { delegate?.documentWasOpened(url) }
             switch tabs.openLoadedFile(url: url, document: document, preview: preview) {
             case .alreadyOpen(let index):
                 notify()
@@ -257,7 +260,9 @@ final class DocumentController {
 
         guard let tab = tabs.tab(id: id), savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
-        return await write(tab, to: url, expecting: nil, overwrite: true) ?? false
+        guard await write(tab, to: url, expecting: nil, overwrite: true) == true else { return false }
+        delegate?.documentWasOpened(url)
+        return true
     }
 
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
