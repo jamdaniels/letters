@@ -12,6 +12,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/PhraseHQ/HighlightKit.git", exact: "0.2.0"),
+        .package(url: "https://github.com/PhraseHQ/SwaTex.git", exact: "0.6.0"),
     ],
     targets: [
         .target(
@@ -20,7 +21,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "Letters",
-            dependencies: ["LettersCore", "HighlightKit"],
+            dependencies: [
+                "LettersCore", "HighlightKit",
+                .product(name: "SwaTexRender", package: "SwaTex"),
+            ],
             path: "Sources/Letters"
         ),
         .testTarget(

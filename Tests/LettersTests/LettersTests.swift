@@ -803,6 +803,39 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(table.rows.last?.first?.map(\.text).joined() == "cell <")
 }
 
+@Test func markdownReadsMathLikeGitHub() {
+    func formulas(_ source: String) -> [String] {
+        MarkdownDocument.parse(source).flatMap { block -> [MarkdownSpan] in
+            if case .table(let table) = block.kind { table.rows.flatMap { $0.flatMap { $0 } } } else { block.spans }
+        }.compactMap { span in span.math.map { ($0.isDisplay ? "D:" : "") + $0.latex } }
+    }
+    #expect(formulas(#"Let $a_1 * b_2 * \{c\}$ and **$x$**, ($y$)-axis, $`z$`$."#) == [#"a_1 * b_2 * \{c\}"#, "x", "y", "z$"])
+    #expect(formulas(#"$f(x) = \text{if $x$ > 0}$"#) == [#"f(x) = \text{if $x$ > 0}"#])
+    #expect(formulas("| $a$ | $b \\| c$ |\n|---|---|\n| $5 | 10$ |") == ["a", "b | c"])
+    #expect(formulas("> $$\n> a\n> $$\n> b\n\n- $$c$$") == ["D:a", "D:c"])
+    #expect(formulas("```math\n\\frac{1}{2}\n```") == [#"D:\frac{1}{2}"#])
+
+    let texts = [
+        "It costs $5 and $10, or US$5 to $10.", "$5-$10, **$5**, **$10**, $HOME/$USER and $ x $", #"\$x\$ and $x\$"#,
+        "- costs $5\n- costs 10$", "`$x$` and ``a ` $y$``", "```sh\necho $a$ $$b$$\n```", "Text\n\n    $x$ code",
+        "[a](b$c$) https://example.com/$x$/", "one $$\n\ntwo $$", "<pre>$x$</pre>", "$$$ $$$",
+    ]
+    for text in texts {
+        #expect(formulas(text) == [], "\(text)")
+        #expect(MarkdownDocument.parse(text).flatMap(\.spans).allSatisfy { !$0.text.contains("\u{10F8A0}") }, "\(text)")
+    }
+    #expect(MarkdownDocument.parse("Text\n\n    $x$ code").last?.spans.first?.text == "$x$ code")
+}
+
+@Test func displayMathSplitsItsParagraphAndKeepsLines() {
+    let blocks = MarkdownDocument.parse("Before\n$$\nx\n\\\\ y\n$$\nafter $a\n= b$ it.\n\n# End")
+    #expect(blocks.map(\.kind) == [.paragraph, .math, .paragraph, .heading(level: 1)])
+    #expect(blocks.map(\.line) == [1, 2, 6, 9])
+    #expect(blocks[1].spans.first?.text == "$$\nx\n\\\\ y\n$$")
+    #expect(blocks[1].spans.first?.math?.latex == "x\n\\\\ y")
+    #expect(blocks[2].spans.compactMap(\.math?.latex) == ["a\n= b"])
+}
+
 // MARK: - Renaming files
 
 @Test func openFilesFollowRenames() throws {

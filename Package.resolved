@@ -1,5 +1,5 @@
 {
-  "originHash" : "6e2589c43949b6ca6473e5a914a5e554b3442c8fe5a412505411a03cf5d308bb",
+  "originHash" : "9a63828721ac971ae136db83df70aacda353a40f9830ccac48adabb8b0015bb1",
   "pins" : [
     {
       "identity" : "highlightkit",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "524c185b0553756498c1b6a1765e8d119c4623a6",
         "version" : "0.2.0"
+      }
+    },
+    {
+      "identity" : "swatex",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/PhraseHQ/SwaTex.git",
+      "state" : {
+        "revision" : "153738a2bcdcb62450ead9ab292989e3de0a449f",
+        "version" : "0.6.0"
       }
     }
   ],

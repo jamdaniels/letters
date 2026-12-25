@@ -224,6 +224,26 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         return NSPasteboard.general.setString(code, forType: .string)
     }
 
+    /// Formulas and diagrams are copied as their source.
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let range = selectedRange()
+        guard [.string, .rtf].contains(type), let text = textStorage?.attributedSubstring(from: range) else {
+            return super.writeSelection(to: pasteboard, type: type)
+        }
+        let result = NSMutableAttributedString(attributedString: text)
+        var hasSource = false
+        text.enumerateAttribute(.markdownSource, in: NSRange(location: 0, length: text.length), options: .reverse) { value, range, _ in
+            guard let source = value as? String else { return }
+            var attributes = text.attributes(at: range.location, effectiveRange: nil)
+            attributes[.attachment] = nil
+            result.replaceCharacters(in: range, with: NSAttributedString(string: source, attributes: attributes))
+            hasSource = true
+        }
+        guard hasSource else { return super.writeSelection(to: pasteboard, type: type) }
+        if type == .string { return pasteboard.setString(result.string, forType: type) }
+        return pasteboard.setData(result.rtf(from: NSRange(location: 0, length: result.length)), forType: type)
+    }
+
     // MARK: - Links
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

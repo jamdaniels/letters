@@ -4,6 +4,8 @@ import LettersCore
 extension NSAttributedString.Key {
     /// Line in the Markdown source a block starts at.
     static let sourceLine = NSAttributedString.Key("letters.sourceLine")
+    /// What a formula or diagram is copied as.
+    static let markdownSource = NSAttributedString.Key("letters.markdownSource")
 }
 
 /// Turns parsed Markdown into styled text. Type sizes, weight and space carry the structure; measures are in ems of
@@ -62,13 +64,21 @@ struct MarkdownRenderer {
             style.lineBreakStrategy = .standard
             style.alignment = Self.textAlignment(block.alignment)
 
+            func appendMarker() {
+                guard let marker else { return }
+                style.firstLineHeadIndent = indent - listIndent
+                style.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+                result.append(markerText(marker))
+            }
+            func appendCode(language: String?) {
+                style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
+                setPlain(style)
+                result.append(code(block.spans.first?.text ?? "", language: language))
+            }
+
             switch block.kind {
             case .paragraph:
-                if let marker {
-                    style.firstLineHeadIndent = indent - listIndent
-                    style.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
-                    result.append(markerText(marker))
-                }
+                appendMarker()
                 let isDone = marker == .task(done: true)
                 result.append(inline(block.spans, font: font, color: isDone || !textBlocks.isEmpty ? Palette.textSecondary : Palette.text))
             case .heading(let level):
@@ -77,9 +87,15 @@ struct MarkdownRenderer {
                 result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
                 addAnchor(for: block, at: start, to: &anchors)
             case .code(let language):
-                style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
-                setPlain(style)
-                result.append(code(block.spans.first?.text ?? "", language: language))
+                appendCode(language: language)
+            case .math:
+                guard let span = block.spans.first, let formula = formula(span, font: font, color: textBlocks.isEmpty ? Palette.text : Palette.textSecondary) else {
+                    appendCode(language: nil)
+                    break
+                }
+                if indent == 0 { style.alignment = .center }
+                appendMarker()
+                result.append(formula)
             case .metadata:
                 setPlain(style)
                 style.paragraphSpacing = 0
@@ -181,6 +197,10 @@ struct MarkdownRenderer {
                 ]))
                 continue
             }
+            if let formula = formula(span, font: font, color: color) {
+                result.append(formula)
+                continue
+            }
             var spanFont = font
             if span.style.contains(.bold) { spanFont = spanFont.adding(.bold) }
             if span.style.contains(.italic) { spanFont = spanFont.adding(.italic) }
@@ -212,12 +232,26 @@ struct MarkdownRenderer {
         return result
     }
 
+    /// Nil for other text and for formulas that can't be drawn, which show their source.
+    private func formula(_ span: MarkdownSpan, font: NSFont, color: NSColor) -> NSAttributedString? {
+        guard let math = span.math, let cell = MathCell(math, font: font, color: color) else { return nil }
+        let result = NSMutableAttributedString(attachment: attachment(cell))
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .markdownSource: span.text]
+        attributes[.link] = span.link
+        result.addAttributes(attributes, range: NSRange(location: 0, length: result.length))
+        return result
+    }
+
+    private func attachment(_ cell: NSTextAttachmentCell) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = cell
+        return attachment
+    }
+
     private func localImage(_ span: MarkdownSpan) -> NSTextAttachment? {
         guard let url = span.image, url.scheme == nil || url.isFileURL,
               let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0 else { return nil }
-        let attachment = NSTextAttachment()
-        attachment.attachmentCell = ImageCell(image: image, width: span.imageWidth, height: span.imageHeight)
-        return attachment
+        return attachment(ImageCell(image: image, width: span.imageWidth, height: span.imageHeight))
     }
 
     private func markerText(_ marker: MarkdownBlock.Marker) -> NSAttributedString {
@@ -321,6 +355,10 @@ struct MarkdownRenderer {
                 text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
                     let word = text.attributedSubstring(from: NSRange(range, in: text.string))
                     longestWords[column] = max(longestWords[column], word.size().width.rounded(.up) + 8)
+                }
+                text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                    guard let cell = (value as? NSTextAttachment)?.attachmentCell as? MathCell else { return }
+                    longestWords[column] = max(longestWords[column], cell.cellSize().width + 2)
                 }
             }
         }

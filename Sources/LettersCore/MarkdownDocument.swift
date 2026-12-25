@@ -31,6 +31,8 @@ public struct MarkdownSpan: Equatable, Sendable {
     public var image: URL?
     public var imageWidth: Length?
     public var imageHeight: Length?
+    /// The span is a formula; `text` is its source.
+    public var math: MarkdownMath?
 }
 
 public struct MarkdownTable: Equatable, Sendable {
@@ -44,6 +46,8 @@ public struct MarkdownBlock: Equatable, Sendable {
         case paragraph
         case heading(level: Int)
         case code(language: String?)
+        /// A formula on its own, in a single span.
+        case math
         case table(MarkdownTable)
         case rule
         /// YAML front matter at the top of the file.
@@ -80,7 +84,12 @@ public enum MarkdownDocument {
 
     public static func parse(_ source: String) -> [MarkdownBlock] {
         let source = source.replacing("\r\n", with: "\n")
-        let (metadata, body, skippedLines) = splitFrontMatter(source)
+        let (metadata, markdown, skippedLines) = splitFrontMatter(source)
+        let math = MarkdownMathReader(markdown)
+        return math.restore(blocks(of: math.text, metadata: metadata, skippedLines: skippedLines))
+    }
+
+    private static func blocks(of body: String, metadata: String?, skippedLines: Int) -> [MarkdownBlock] {
         var reader = MarkdownHTMLReader()
         if let metadata {
             reader.add(MarkdownBlock(kind: .metadata, containers: [], spans: [MarkdownSpan(text: metadata)], line: 1))
