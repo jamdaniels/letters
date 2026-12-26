@@ -480,7 +480,7 @@ final class TabBarView: NSView {
     // MARK: Open / close animation
 
     /// Strong ease-out for fades.
-    private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+    static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
     /// Drawer-style curve for movement: responsive, but spread over enough frames to read as motion.
     static let slide = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
 

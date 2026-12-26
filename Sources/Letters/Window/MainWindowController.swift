@@ -529,13 +529,13 @@ final class MainWindowController: NSWindowController,
     }
 
     /// Images and notes have only one mode, so no button.
-    private func syncModeButton() {
+    private func syncModeButton(isAnimated: Bool = false) {
         let pane = activeEditorPane
         modeButton.isHidden = pane?.canRead != true
         if pane?.isReading == true {
-            modeButton.setSymbol("square.and.pencil", tooltip: "Edit (⌘E)")
+            modeButton.setSymbol("square.and.pencil", tooltip: "Edit (⌘E)", isAnimated: isAnimated)
         } else {
-            modeButton.setSymbol("eye", tooltip: "View (⌘E)")
+            modeButton.setSymbol("eye", tooltip: "View (⌘E)", isAnimated: isAnimated)
         }
     }
 
@@ -617,10 +617,12 @@ final class MainWindowController: NSWindowController,
             // A page and its source each keep their own place.
             pane.textView?.savedScrollOffset = editorScrollView.scrollOffset
             pane.toggleReading()
+            syncModeButton(isAnimated: true)
             return syncAllUI(focusEditor: true)
         }
         let line = pane.firstVisibleLine
         pane.toggleReading()
+        syncModeButton(isAnimated: true)
         syncAllUI(focusEditor: true)
         pane.scroll(toLine: line)
     }

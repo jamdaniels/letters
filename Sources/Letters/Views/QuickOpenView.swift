@@ -148,10 +148,32 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         opensFirstMatch = false
         search()
         isHidden = false
-        alphaValue = 0
-        fade(to: 1, duration: 0.12)
         window?.makeFirstResponder(field)
+        animateAppearance()
         scan()
+    }
+
+    /// The panel fades in while it grows the last bit to its size. It takes keys from the start. With Reduce Motion only
+    /// the fade remains. Not with `animator()`, which shows a view that was hidden until now at once.
+    private func animateAppearance() {
+        layoutSubtreeIfNeeded()
+        guard let layer = glass.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        var animations = [fade]
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let grow = CABasicAnimation(keyPath: "transform")
+            // Around the middle, wherever the layer's anchor is.
+            let x = layer.bounds.width * (0.5 - layer.anchorPoint.x), y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+            let scale = CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), 0.96, 0.96, 1)
+            grow.fromValue = CATransform3DTranslate(scale, -x, -y, 0)
+            animations.append(grow)
+        }
+        let group = CAAnimationGroup()
+        group.animations = animations
+        group.duration = 0.18
+        group.timingFunction = TabBarView.easeOut
+        layer.add(group, forKey: "appearance")
     }
 
     func hide() {
