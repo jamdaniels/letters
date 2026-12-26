@@ -352,9 +352,9 @@ final class MainWindowController: NSWindowController,
         sidebarItem.isCollapsed = !windowState.isSidebarVisible
     }
 
-    /// Images go on to the line beside the sidebar. Text starts a little later.
+    /// Images and pages go on to the line beside the sidebar. Text starts a little later.
     private func layOutContentLeading() {
-        contentLeading.constant = zoomable == nil ? splitViewController.contentInset : splitViewController.edgeInset
+        contentLeading.constant = showsText ? splitViewController.contentInset : splitViewController.edgeInset
     }
 
     /// Lets the content go on below the title bar, unless the Find bar is between them. The text stays where it is
@@ -365,8 +365,7 @@ final class MainWindowController: NSWindowController,
         contentTop.constant = isFindVisible ? titleBarHeight : 0
         editorScrollView.titleBarHeight = covered
         // Images and pages are as large as the scroll view and keep clear of the title bar by themselves.
-        let isText = !tabManager.activeTab.isImage && activeEditorPane?.page == nil
-        editorScrollView.contentInsets.top = isText ? covered : 0
+        editorScrollView.contentInsets.top = showsText ? covered : 0
         imageView.topInset = covered
         activeEditorPane?.page?.topInset = covered
         contentView.layoutSubtreeIfNeeded()
@@ -430,6 +429,9 @@ final class MainWindowController: NSWindowController,
 
     /// Nil if the active tab shows an image or an HTML page.
     private var activeTextView: DocumentTextView? { activeEditorPane?.textView }
+
+    /// Whether the active tab shows text, not an image or a page.
+    private var showsText: Bool { !tabManager.activeTab.isImage && activeEditorPane?.page == nil }
 
     /// What the active tab shows.
     private var activeView: NSView { activeTextView ?? activeEditorPane?.page ?? imageView }

@@ -31,7 +31,8 @@ final class SidebarSplitViewController: NSSplitViewController {
     /// another view. Slides in with the sidebar and is 0 without one.
     var contentInset: CGFloat { min(SidebarDividerView.width - splitView.dividerThickness, sidebarWidth) }
 
-    /// Like `contentInset`, but only up to the line. For images, which don't mind the strip over them.
+    /// Like `contentInset`, but only up to the line. For images and pages, which don't mind the strip over them:
+    /// WebKit leaves the cursor alone in the strip's cursor rect.
     var edgeInset: CGFloat { sidebarWidth > 0 ? SidebarDividerView.lineX + 1 - splitView.dividerThickness : 0 }
 
     private func placeDivider() {

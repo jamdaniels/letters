@@ -139,4 +139,30 @@ final class LiveReloadWindowTests {
         try write(svg(50), to: "a.svg")
         #expect(await eventually { await result(width) == "50" })
     }
+
+    /// Pages leave no gap beside the sidebar; text stays clear of the strip that drags the divider.
+    @Test func pagesReachTheSidebarsEdge() async throws {
+        try await open("a.html", "<body style=\"margin: 0; background: red\">one")
+        let dividers = views(SidebarDividerView.self, in: window?.contentView)
+        let divider = try #require(dividers.first)
+        func gap() throws -> CGFloat {
+            window?.contentView?.layoutSubtreeIfNeeded()
+            let view = try #require(scrollView)
+            return view.convert(view.bounds, to: nil).minX - divider.convert(divider.bounds, to: nil).minX
+        }
+        #expect(try gap() == 0)
+        controller.toggleFileSidebar(nil)
+        #expect(await eventually { !divider.isHidden && (try? gap()) == SidebarDividerView.lineX + 1 })
+        #expect(scrollView?.documentView is WKWebView)
+        #expect(scrollView?.documentView?.frame.width == scrollView?.contentSize.width)
+        // The strip still takes the mouse over the page.
+        let point = divider.convert(NSPoint(x: SidebarDividerView.width - 1, y: 100), to: nil)
+        #expect(window?.contentView?.hitTest(point) === divider)
+
+        controller.toggleReading(nil)
+        #expect(editor != nil)
+        #expect(try gap() == SidebarDividerView.width)
+        controller.toggleReading(nil)
+        #expect(try gap() == SidebarDividerView.lineX + 1)
+    }
 }
