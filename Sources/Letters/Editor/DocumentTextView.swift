@@ -76,7 +76,8 @@ final class DocumentLayoutManager: NSLayoutManager {
 /// highlights, and dropping files to open them.
 class DocumentTextView: NSTextView {
     static let minSideInset: CGFloat = 26
-    private static let topInset: CGFloat = 10
+    /// Space above the text. Part of the view, so it scrolls away with the text.
+    private static let topInset: CGFloat = 32
     /// Lets the end of the text scroll clear of the buttons. Part of the view, so clicks there reach the last line.
     private static let bottomInset: CGFloat = GlassButton.clearance + 8
     /// Up to this size (UTF-16 units) the whole text is laid out when shown, which takes about 0.1 s at most.
@@ -242,9 +243,13 @@ class DocumentTextView: NSTextView {
         scrollView.scroll(toConstrained: NSRect(origin: target, size: scrollView.contentView.bounds.size))
     }
 
-    /// Keeps the caret and Find matches out of the fades and clear of the buttons.
+    /// Keeps the caret and Find matches out of the fades and clear of the buttons. The first line brings the space above it.
     override func scrollToVisible(_ rect: NSRect) -> Bool {
-        let (top, bottom) = (editorScrollView?.topClearance ?? 0, GlassButton.clearance)
+        var (top, bottom) = (editorScrollView?.topClearance ?? 0, GlassButton.clearance)
+        if let scrollView = editorScrollView, let layoutManager, layoutManager.numberOfGlyphs > 0,
+           rect.minY < textContainerOrigin.y + layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).maxY {
+            top = max(top, rect.minY + scrollView.contentInsets.top)
+        }
         guard rect.height + top + bottom <= visibleRect.height else { return super.scrollToVisible(rect) }
         return super.scrollToVisible(NSRect(x: rect.minX, y: rect.minY - top, width: rect.width, height: rect.height + top + bottom))
     }

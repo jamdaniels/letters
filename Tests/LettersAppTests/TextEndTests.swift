@@ -38,6 +38,10 @@ struct TextEndTests {
         view.scrollRangeToVisible(view.selectedRange())
         let line = view.layoutManager!.lineFragmentUsedRect(forGlyphAt: 100, effectiveRange: nil).offsetBy(dx: 0, dy: view.textContainerOrigin.y)
         #expect(line.minY - scrollView.contentView.bounds.minY >= 52)
+        // The caret in the first line brings back the space above it.
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        view.scrollRangeToVisible(view.selectedRange())
+        #expect(scrollView.scrollOffset == 0)
         withExtendedLifetime(window) {}
     }
 }
