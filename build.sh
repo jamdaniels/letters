@@ -101,6 +101,7 @@ build_app() {
   strip -u -r "$exe"
   # The math fonts; SwaTex looks for them there.
   cp -R "$bin_dir/SwaTex_SwaTexRender.bundle" "$APP_DIR/Contents/Resources/"
+  cp THIRD_PARTY_NOTICES.md "$APP_DIR/Contents/Resources/"
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
