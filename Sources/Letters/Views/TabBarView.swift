@@ -368,8 +368,11 @@ final class TabBarView: NSView {
         scrollView.documentView = stackView
 
         scrollView.contentView.postsBoundsChangedNotifications = true
+        // Not this view's `layout()`: the glass lays out the scroll view later, so its size would be the previous one.
+        scrollView.contentView.postsFrameChangedNotifications = true
         stackView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: stackView)
 
         widthConstraint = widthAnchor.constraint(equalToConstant: 100)
@@ -389,11 +392,6 @@ final class TabBarView: NSView {
         ])
     }
 
-    override func layout() {
-        super.layout()
-        updateEdgeFade()
-    }
-
     // MARK: Edge fade (hints that the strip scrolls)
 
     private static let fadeWidth: CGFloat = 24
@@ -404,18 +402,20 @@ final class TabBarView: NSView {
         return layer
     }()
 
-    /// Fades a side only while there is more to scroll in that direction.
+    /// Fades a side only while there is more to scroll in that direction. When every tab fits there never is, also while
+    /// the strip is still growing towards its width.
     @objc private func updateEdgeFade() {
         let width = scrollView.bounds.width
         guard width > 0 else { return }
         let offset = scrollView.contentView.bounds.minX
         let maxOffset = stackView.frame.width - scrollView.contentView.bounds.width
-        let fadeLeft = offset > 0.5
-        let fadeRight = offset < maxOffset - 0.5
+        let scrolls = stackView.frame.width > availableWidth + 0.5
+        let fadeLeft = scrolls && offset > 0.5
+        let fadeRight = scrolls && offset < maxOffset - 0.5
         let fraction = min(0.5, TabBarView.fadeWidth / width)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        edgeFade.frame = scrollView.layer?.bounds ?? scrollView.bounds
+        edgeFade.frame = scrollView.bounds
         let opaque = NSColor.black.cgColor
         edgeFade.colors = [fadeLeft ? NSColor.clear.cgColor : opaque, opaque, opaque, fadeRight ? NSColor.clear.cgColor : opaque]
         edgeFade.locations = [0, NSNumber(value: fraction), NSNumber(value: 1 - fraction), 1]

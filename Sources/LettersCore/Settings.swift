@@ -8,7 +8,7 @@ public enum LettersDefaults {
     public static let minFontSize = 12
     public static let maxFontSize = 28
     /// Longest line of text, in average characters.
-    public static let contentWidth = 90
+    public static let contentWidth = 100
     public static let minContentWidth = 60
     public static let maxContentWidth = 140
     public static let contentWidthStep = 10
