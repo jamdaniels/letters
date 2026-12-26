@@ -1,7 +1,6 @@
 import Cocoa
 
-if CommandLine.arguments.dropFirst().first == DiagramHelper.argument { DiagramHelper.run() }
-PreviewExtension.runIfNeeded()
+if PreviewExtension.isRunning { PreviewExtension.run() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

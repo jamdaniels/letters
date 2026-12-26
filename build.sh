@@ -13,7 +13,7 @@ APP_NAME="Letters"
 BUILD_DIR="$SCRIPT_DIR/.build/app"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 EXTENSION_DIR="$APP_DIR/Contents/PlugIns/LettersPreview.appex"
-SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersPreviewService.xpc"
+SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersDiagrams.xpc"
 INSTALL_DIR="$HOME/Applications"
 # The packages are public. Without --disable-keychain, SwiftPM may ask for the GitHub login in the keychain.
 SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
@@ -131,8 +131,8 @@ $(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
 PLIST
 }
 
-# The Quick Look extension, and in it a service that draws diagrams and opens links
-# for it. Both run Letters' own executable. The extension has to be in a sandbox; the service isn't. Quick Look only asks for exactly the types that are listed. For HTML, SVG, images, plain text and
+# The Quick Look extension runs Letters' own executable in a sandbox. The service in it draws diagrams, also for the app,
+# and opens links. Quick Look only asks for exactly the types that are listed. For HTML, SVG, images, plain text and
 # property lists, the previews of macOS stay.
 write_extension_info_plists() {
   cat > "$EXTENSION_DIR/Contents/Info.plist" <<PLIST
@@ -170,8 +170,8 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>${APP_NAME} Preview Service</string>
-  <key>CFBundleExecutable</key><string>LettersPreviewService</string>
+  <key>CFBundleName</key><string>${APP_NAME} Diagrams</string>
+  <key>CFBundleExecutable</key><string>LettersDiagrams</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview.service</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -187,10 +187,12 @@ PLIST
 PLIST
 }
 
+# $1: folder of the built programs.
 build_extension() {
   mkdir -p "$EXTENSION_DIR/Contents/MacOS" "$EXTENSION_DIR/Contents/Resources" "$SERVICE_DIR/Contents/MacOS"
   cp "$APP_DIR/Contents/MacOS/Letters" "$EXTENSION_DIR/Contents/MacOS/LettersPreview"
-  cp "$APP_DIR/Contents/MacOS/Letters" "$SERVICE_DIR/Contents/MacOS/LettersPreviewService"
+  cp "$1/LettersDiagrams" "$SERVICE_DIR/Contents/MacOS/LettersDiagrams"
+  strip -u -r "$SERVICE_DIR/Contents/MacOS/LettersDiagrams"
   cp -R "$APP_DIR/Contents/Resources/SwaTex_SwaTexRender.bundle" "$EXTENSION_DIR/Contents/Resources/"
   write_extension_info_plists
   plutil -lint -s "$EXTENSION_DIR/Contents/Info.plist" "$SERVICE_DIR/Contents/Info.plist"
@@ -204,6 +206,7 @@ build_app() {
   start=$(date +%s)
 
   swift build -c release --product letters "${SWIFT_FLAGS[@]}"
+  swift build -c release --product LettersDiagrams "${SWIFT_FLAGS[@]}"
   bin_dir="$(swift build --disable-keychain -c release --show-bin-path)"
 
   rm -rf "$APP_DIR"
@@ -216,7 +219,7 @@ build_app() {
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
-  build_extension
+  build_extension "$bin_dir"
   codesign --force --options runtime --sign - "$APP_DIR"
   codesign --verify --strict "$APP_DIR"
 

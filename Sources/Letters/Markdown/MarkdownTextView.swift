@@ -33,6 +33,9 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// How long to wait for new diagrams before their source is shown.
     private static let diagramDelay = Duration.milliseconds(400)
 
+    /// Images that arrive within this time are shown together.
+    private static let imageInterval = Duration.milliseconds(200)
+
     /// Opens a linked file.
     var onOpenFile: ((URL) -> Void)?
 
@@ -43,6 +46,10 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private var anchors: [String: Int] = [:]
     private var parseTask: Task<Void, Never>?
     private var diagramTask: Task<Void, Never>?
+    /// The web images in the text. Quick Look has no network access and shows links.
+    private var webImages: [URL: WebImages.State] = [:]
+    private var imageTask: Task<Void, Never>?
+    private var imageRenderTask: Task<Void, Never>?
     /// The text on screen isn't that of `source` yet.
     private var isPreparing = false
     /// Source line to scroll to once the text is there.
@@ -76,6 +83,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Parses and styles the text; does nothing for what is already shown.
     func show(_ source: String, folder: URL?, font: NSFont) {
         if source == self.source, folder == self.folder {
+            if !isPreparing { loadWebImages() }
             guard font != renderedFont else { return }
             renderedFont = font
             // Otherwise it is rendered with the new font soon.
@@ -87,15 +95,19 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         renderedFont = font
         parseTask?.cancel()
         diagramTask?.cancel()
+        imageTask?.cancel()
+        imageRenderTask?.cancel()
         isPreparing = true
         guard source.utf16.count > Self.liveParseLimit else {
             blocks = MarkdownDocument.parse(source)
+            findWebImages()
             return renderWithDiagrams()
         }
         parseTask = Task { [weak self] in
             let blocks = await Task.detached(priority: .userInitiated) { MarkdownDocument.parse(source) }.value
             guard let self, !Task.isCancelled else { return }
             self.blocks = blocks
+            findWebImages()
             renderWithDiagrams()
         }
     }
@@ -115,12 +127,50 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         }
     }
 
+    private func findWebImages() {
+        webImages = [:]
+        guard !PreviewExtension.isRunning else { return }
+        for url in blocks.flatMap(\.webImages) { webImages[url] = WebImages.shared.state(of: url) }
+        loadWebImages()
+    }
+
+    /// Loads the images that aren't there yet, also those that failed some time ago. The text is there meanwhile.
+    private func loadWebImages() {
+        guard imageTask == nil || imageTask?.isCancelled == true else { return }
+        let missing = webImages.keys.filter { url in
+            if case .loaded = webImages[url] { return false }
+            if case .failed = WebImages.shared.state(of: url) { return false }
+            return true
+        }
+        guard !missing.isEmpty else { return }
+        imageTask = Task { [weak self] in
+            await withTaskGroup(of: (URL, NSImage?).self) { group in
+                for url in missing { group.addTask { (url, await WebImages.shared.load(url)) } }
+                for await (url, image) in group where !Task.isCancelled { self?.show(image, for: url) }
+            }
+            if !Task.isCancelled { self?.imageTask = nil }
+        }
+    }
+
+    private func show(_ image: NSImage?, for url: URL) {
+        let wasFailed = if case .failed = webImages[url] { true } else { false }
+        webImages[url] = image.map { .loaded($0) } ?? .failed
+        guard image != nil || !wasFailed, imageRenderTask == nil || imageRenderTask?.isCancelled == true else { return }
+        imageRenderTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.imageInterval)
+            guard let self, !Task.isCancelled else { return }
+            imageRenderTask = nil
+            // Otherwise the text is rendered with them soon.
+            if !isPreparing { render() }
+        }
+    }
+
     private func render(keepingPosition: Bool = false) {
         guard let font = renderedFont else { return }
         isPreparing = false
         let line = pendingLine ?? (keepingPosition ? firstVisibleLine : nil)
         pendingLine = nil
-        let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40)).render(blocks)
+        let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40), webImages: webImages).render(blocks)
         anchors = rendered.anchors
         hideCopyButton()
         replaceContent(with: rendered.text.string) { storage, _ in storage.setAttributedString(rendered.text) }

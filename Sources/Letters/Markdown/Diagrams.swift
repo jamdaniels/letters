@@ -1,0 +1,102 @@
+import Cocoa
+import LettersCore
+
+extension DiagramHelper {
+    /// Inside the Quick Look extension's service in the app, or next to the program when it was started without the app.
+    static let executable: URL = {
+        let inApp = Bundle.main.bundleURL.appending(path: "Contents/PlugIns/LettersPreview.appex/Contents/XPCServices/LettersDiagrams.xpc/Contents/MacOS/LettersDiagrams")
+        if FileManager.default.isExecutableFile(atPath: inApp.path) { return inApp }
+        return (Bundle.main.executableURL ?? inApp).deletingLastPathComponent().appending(path: "LettersDiagrams")
+    }()
+
+    static func request(for source: String) -> Request {
+        func colors(_ name: NSAppearance.Name) -> Colors {
+            let appearance = NSAppearance(named: name) ?? NSAppearance.currentDrawing()
+            func parts(_ color: NSColor) -> [Double] {
+                guard let color = NSColor(cgColor: Palette.cgColor(color, for: appearance))?.usingColorSpace(.sRGB) else { return [] }
+                return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent].map(Double.init)
+            }
+            return Colors(
+                text: parts(Palette.text), secondaryText: parts(Palette.textSecondary), mutedText: parts(Palette.textMuted),
+                background: parts(Palette.bg), accent: parts(Palette.accent), line: parts(Palette.hairline)
+            )
+        }
+        return Request(source: source, light: colors(.aqua), dark: colors(.darkAqua))
+    }
+}
+
+/// The diagrams drawn so far, by their source.
+@MainActor
+final class DiagramStore {
+    static let shared = DiagramStore()
+    private static let maxCount = 200
+    private static let maxProcesses = 4
+
+    struct Diagram {
+        var light: NSImage
+        var dark: NSImage
+    }
+
+    var executable = DiagramHelper.executable
+    /// Nil for sources that can't be drawn.
+    private var diagrams: [String: Diagram?] = [:]
+
+    func isKnown(_ source: String) -> Bool { diagrams[source] != nil }
+    func diagram(for source: String) -> Diagram? { diagrams[source] ?? nil }
+
+    /// Draws the diagrams that aren't there yet.
+    func load(_ sources: [String]) async {
+        let executable = executable
+        var rest = Set(sources.filter { !isKnown($0) })
+        if diagrams.count + rest.count > Self.maxCount { diagrams = diagrams.filter { sources.contains($0.key) } }
+        await withTaskGroup(of: (String, DiagramHelper.Drawing?).self) { group in
+            func startNext() {
+                guard !Task.isCancelled, let source = rest.popFirst() else { return }
+                let request = DiagramHelper.request(for: source)
+                group.addTask {
+                    (source, PreviewExtension.isRunning ? await PreviewService.draw(request) : await DiagramHelper.draw(request, with: executable))
+                }
+            }
+            for _ in 0..<Self.maxProcesses { startNext() }
+            for await (source, drawing) in group {
+                diagrams[source] = .some(drawing.flatMap { drawing in
+                    guard let light = NSImage(data: drawing.light), let dark = NSImage(data: drawing.dark), light.size.width > 0, light.size.height > 0 else { return nil }
+                    return Diagram(light: light, dark: dark)
+                })
+                startNext()
+            }
+        }
+    }
+}
+
+/// A diagram no wider than the text, its labels about the size of the text.
+final class DiagramCell: NSTextAttachmentCell {
+    /// Reading font size at which a diagram has its own size.
+    private static let naturalFontSize: CGFloat = 13
+
+    private let diagram: DiagramStore.Diagram
+    private nonisolated let size: NSSize
+
+    init(_ diagram: DiagramStore.Diagram, fontSize: CGFloat) {
+        self.diagram = diagram
+        let scale = fontSize / Self.naturalFontSize
+        size = NSSize(width: diagram.light.size.width * scale, height: diagram.light.size.height * scale)
+        super.init(imageCell: nil)
+        setAccessibilityLabel("Diagram")
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    override nonisolated func cellSize() -> NSSize { size }
+
+    override nonisolated func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect, glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        let scale = min(1, max(1, lineFrag.width - position.x) / size.width)
+        return NSRect(x: 0, y: 0, width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded())
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        (isDark ? diagram.dark : diagram.light).draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}

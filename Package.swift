@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "letters", targets: ["Letters"]),
+        .executable(name: "LettersDiagrams", targets: ["LettersDiagrams"]),
     ],
     dependencies: [
         .package(url: "https://github.com/PhraseHQ/HighlightKit.git", exact: "0.2.0"),
@@ -24,9 +25,13 @@ let package = Package(
             dependencies: [
                 "LettersCore", "HighlightKit",
                 .product(name: "SwaTexRender", package: "SwaTex"),
-                .product(name: "MermaidRender", package: "MermaidKit"),
             ],
             path: "Sources/Letters"
+        ),
+        .executableTarget(
+            name: "LettersDiagrams",
+            dependencies: ["LettersCore", .product(name: "MermaidRender", package: "MermaidKit")],
+            path: "Sources/LettersDiagrams"
         ),
         .testTarget(
             name: "LettersTests",
@@ -35,7 +40,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LettersAppTests",
-            dependencies: ["Letters"],
+            dependencies: ["Letters", "LettersDiagrams"],
             path: "Tests/LettersAppTests"
         ),
     ]

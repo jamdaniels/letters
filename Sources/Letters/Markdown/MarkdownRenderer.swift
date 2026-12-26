@@ -17,6 +17,8 @@ struct MarkdownRenderer {
     let folder: URL?
     /// Width of the text, which table columns share.
     let width: CGFloat
+    /// Web images by their address. Those that aren't there are shown as links.
+    var webImages: [URL: WebImages.State] = [:]
 
     private var em: CGFloat { font.pointSize }
     private var listIndent: CGFloat { (em * 1.6).rounded() }
@@ -194,11 +196,11 @@ struct MarkdownRenderer {
         let result = NSMutableAttributedString()
         for span in spans {
             if let url = span.image {
-                if let image = localImage(span) {
+                if let image = webImage(span) ?? localImage(span) {
                     result.append(attachment(image, font: font, link: span.link))
                     continue
                 }
-                // Remote images aren't loaded; their description links to them.
+                // The description of an image that isn't there links to it.
                 result.append(NSAttributedString(string: span.text.isEmpty ? url.lastPathComponent : span.text, attributes: [
                     .font: font, .foregroundColor: Palette.textSecondary, .link: span.link ?? url,
                 ]))
@@ -255,6 +257,19 @@ struct MarkdownRenderer {
         let result = NSMutableAttributedString(attachment: attachment)
         result.addAttributes(attributes, range: result.fullRange)
         return result
+    }
+
+    private func webImage(_ span: MarkdownSpan) -> ImageCell? {
+        switch span.image.flatMap({ webImages[$0] }) {
+        case .loaded(let image):
+            return ImageCell(image: image, label: span.text, width: span.imageWidth, height: span.imageHeight)
+        case .loading:
+            // Keeps its place free if the size is known, so the text below doesn't move.
+            guard case .points(let width) = span.imageWidth, case .points(let height) = span.imageHeight else { return nil }
+            return ImageCell(image: nil, size: NSSize(width: width, height: height), label: span.text, width: span.imageWidth, height: span.imageHeight)
+        case .failed, nil:
+            return nil
+        }
     }
 
     private func localImage(_ span: MarkdownSpan) -> ImageCell? {
@@ -496,14 +511,18 @@ private final class RuleBlock: DrawnBlock {
     }
 }
 
-/// An image no wider than the text.
+/// An image no wider than the text, or its place while it is loading.
 private final class ImageCell: NSTextAttachmentCell {
     private nonisolated let naturalSize: NSSize
     /// Share of the text's width, if the size is given that way.
     private nonisolated let fraction: CGFloat?
 
-    init(image: NSImage, label: String, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
-        var size = image.size
+    convenience init(image: NSImage, label: String, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
+        self.init(image: image, size: image.size, label: label, width: width, height: height)
+    }
+
+    init(image: NSImage?, size: NSSize, label: String, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
+        var size = size
         var fraction: CGFloat?
         switch (width, height) {
         case (.points(let width), .points(let height)): size = NSSize(width: width, height: height)
@@ -530,7 +549,12 @@ private final class ImageCell: NSTextAttachmentCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: cellFrame, xRadius: min(6, cellFrame.height / 8), yRadius: min(6, cellFrame.height / 8)).addClip()
-        image?.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if let image {
+            image.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            Palette.codeFill.setFill()
+            cellFrame.fill(using: .sourceOver)
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
 }
