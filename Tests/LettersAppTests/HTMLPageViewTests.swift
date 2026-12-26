@@ -71,7 +71,10 @@ private final class Connections: Sendable {
     let count = Mutex(0)
 
     func listen() async throws -> NWListener {
-        let listener = try NWListener(using: .tcp, on: .any)
+        // Only on this Mac: a port open to the network can make macOS ask for permission.
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { connection in
             self.count.withLock { $0 += 1 }
             connection.cancel()

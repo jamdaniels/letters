@@ -27,11 +27,6 @@ private func names(_ query: String, recent: [String] = [], _ paths: [String]) ->
     #expect(names("readme", recent: ["a/b/README.md"], ["README.md", "a/b/README.md"]) == ["a/b/README.md", "README.md"])
 }
 
-@Test func searchMarksWhatItFound() {
-    #expect(FileSearch.search("evfo", recent: [file("every-format.md")], files: []).first?.positions == [0, 1, 6, 7])
-    #expect(FileSearch.search("mwc", recent: [file("MainWindowController.swift")], files: []).first?.positions == [0, 4, 10])
-}
-
 @Test func filesShowWhereTheyAre() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "letters-search-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: folder) }

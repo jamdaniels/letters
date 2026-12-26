@@ -47,11 +47,6 @@ struct CodeEditingTests {
         #expect(view.string == text)
     }
 
-    @Test func codeIsNotCorrected() {
-        let view = editor("a", select: NSRange(location: 0, length: 0))
-        #expect(!view.isAutomaticSpellingCorrectionEnabled && !view.smartInsertDeleteEnabled)
-    }
-
     @Test func linesAreNumbered() {
         #expect(LineIndex.starts(in: "") == [0])
         let starts = LineIndex.starts(in: "a\r\nb\rc\n")

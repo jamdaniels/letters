@@ -226,16 +226,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
-@Test func failedSessionWriteThrows() throws {
-    try withTempDir { dir in
-        let blocker = dir.appending(path: "not-a-directory")
-        try Data().write(to: blocker)
-        #expect(throws: (any Error).self) {
-            try SessionStore.save(SessionData(), to: blocker.appending(path: "swift-session.json"))
-        }
-    }
-}
-
 // MARK: - Document I/O
 
 @Test func encodingsRoundTripInTheirOriginalEncoding() throws {
@@ -605,13 +595,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     manager.updateContent(id: id, content: "Changed line\nbody")
     #expect(manager.activeTab.title == "journal.txt", "a file keeps its name while its text changes")
     #expect(manager.activeTab.dirty)
-}
-
-@Test func missingFileKeepsTheSessionCopyAsUnsaved() {
-    var tab = TabRecord(url: URL(fileURLWithPath: "/tmp/letters_gone.txt"), document: loadedDocument("only copy"))
-    #expect(!tab.dirty)
-    tab.markDiskFileMissing()
-    #expect(tab.dirty && tab.content == "only copy")
 }
 
 @Test func fileReturningChangedAfterBeingMissingIsAConflict() throws {

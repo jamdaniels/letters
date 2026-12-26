@@ -13,7 +13,8 @@ APP_NAME="Letters"
 BUILD_DIR="$SCRIPT_DIR/.build/app"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 INSTALL_DIR="$HOME/Applications"
-SWIFT_FLAGS=(-Xswiftc -warnings-as-errors -Xswiftc -Osize)
+# The packages are public. Without --disable-keychain, SwiftPM may ask for the GitHub login in the keychain.
+SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
 
 # Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
 compile_icon() {
@@ -79,7 +80,7 @@ build_app() {
   start=$(date +%s)
 
   swift build -c release --product letters "${SWIFT_FLAGS[@]}"
-  bin_dir="$(swift build -c release --show-bin-path)"
+  bin_dir="$(swift build --disable-keychain -c release --show-bin-path)"
 
   rm -rf "$APP_DIR"
   mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
