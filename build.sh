@@ -26,6 +26,8 @@ compile_icon() {
     --output-partial-info-plist "$BUILD_DIR/icon-partial.plist" >/dev/null
 }
 
+# public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
+# their default app; apps that name them go before one that only names the general type.
 write_info_plist() {
   cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,12 +59,7 @@ write_info_plist() {
       <array>
         <string>public.plain-text</string>
         <string>net.daringfireball.markdown</string>
-        <string>public.html</string>
-        <string>public.svg-image</string>
-        <string>public.json</string>
-        <string>public.xml</string>
-        <string>public.yaml</string>
-        <string>public.css</string>
+        <string>public.text</string>
       </array>
     </dict>
     <dict>
