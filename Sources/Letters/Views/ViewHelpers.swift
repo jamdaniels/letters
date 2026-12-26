@@ -8,6 +8,14 @@ extension NSView {
         }
     }
 
+    /// What the view shows next quickly fades in over what it shows now.
+    func crossfade() {
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = 0.1
+        layer?.add(transition, forKey: "crossfade")
+    }
+
     /// Reports when the mouse enters and leaves the view. `.inVisibleRect` keeps the area in sync with the view, so it
     /// never needs replacing.
     func trackMouse(_ more: NSTrackingArea.Options = []) {

@@ -33,12 +33,7 @@ final class GlassButton: NSButton {
     /// `isAnimated`: the old icon quickly fades into the new one.
     func setSymbol(_ name: String, tooltip: String, isAnimated: Bool = false) {
         guard tooltip != toolTip else { return }
-        if isAnimated {
-            let transition = CATransition()
-            transition.type = .fade
-            transition.duration = 0.18
-            layer?.add(transition, forKey: "symbol")
-        }
+        if isAnimated { crossfade() }
         image = .symbol(name, pointSize: 13, weight: .medium, label: tooltip)
         toolTip = tooltip
     }

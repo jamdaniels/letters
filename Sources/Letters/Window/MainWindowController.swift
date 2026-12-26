@@ -263,6 +263,7 @@ final class MainWindowController: NSWindowController,
         findBarView.isHidden = true
         contentView.orientation = .vertical
         contentView.spacing = 0
+        contentView.clipsToBounds = true  // the Find bar slides in from below the title bar
         for view in [findBarView, editorScrollView] {
             contentView.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: contentView.widthAnchor).isActive = true
@@ -826,6 +827,7 @@ final class MainWindowController: NSWindowController,
         }
         findBarView.isHidden = false
         layOutContentTop()  // before scrolling to a match
+        slideContent([findBarView, editorScrollView], from: FindBarView.height)
         rerunFind(preserveActiveIndex: false, selectAndScroll: !findBarView.query.isEmpty)
         findBarView.focusField()
     }
@@ -834,9 +836,20 @@ final class MainWindowController: NSWindowController,
         guard isFindVisible else { return }
         findBarView.isHidden = true
         layOutContentTop()
+        slideContent([editorScrollView], from: -FindBarView.height)
         currentFindResult = .empty
         activeTextView?.clearFindHighlights()
         window?.makeFirstResponder(activeView)
+    }
+
+    /// Moves views that are already laid out to their place, from this far above it.
+    private func slideContent(_ views: [NSView], from offset: CGFloat) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.y")
+        slide.fromValue = contentView.isFlipped ? -offset : offset
+        slide.duration = 0.18
+        slide.timingFunction = TabBarView.easeOut
+        for view in views { view.layer?.add(slide, forKey: "slide") }
     }
 
     private func stepFind(forward: Bool) {

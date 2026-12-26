@@ -36,7 +36,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
     private var opensFirstMatch = false
 
     private let glass = NSGlassEffectView()
-    private let field = NSTextField()
+    private let field = QuickOpenField()
     private let line = NSBox(fill: .separatorColor)
     private let emptyLabel = NSTextField(labelWithString: "No Matching Files")
     private let tableView = NSTableView()
@@ -65,7 +65,10 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 20)
         field.textColor = .labelColor
-        field.placeholderString = "Open File"
+        field.placeholderAttributedString = NSAttributedString(string: "Open File", attributes: [
+            .font: NSFont.systemFont(ofSize: 20),
+            .foregroundColor: Palette.glassPlaceholder,
+        ])
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.isAutomaticTextCompletionEnabled = false
@@ -356,6 +359,11 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
 
     /// A page below would show its own cursor. WebKit leaves it alone in cursor rects.
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+}
+
+/// Vibrant text on glass is darker while the glass fades in, and changes its color at the end.
+private final class QuickOpenField: NSTextField {
+    override var allowsVibrancy: Bool { false }
 }
 
 /// A file's icon and name, and where it is.

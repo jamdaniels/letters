@@ -63,6 +63,9 @@ enum Palette {
         highContrastLight: srgb(0x52555D), highContrastDark: srgb(0xA6A9B0)
     )
 
+    /// In a field on glass that isn't vibrant, as light or dark as vibrant text.
+    static let glassPlaceholder = overlay(light: 0.54, dark: 0.62, highContrastLight: 0.75, highContrastDark: 0.9)
+
     static let accent = NSColor.controlAccentColor
 
     static let findMatch = dynamic(
