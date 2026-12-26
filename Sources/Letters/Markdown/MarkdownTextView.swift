@@ -85,7 +85,6 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         self.folder = folder
         renderedFont = font
         parseTask?.cancel()
-        parseTask = nil
         diagramTask?.cancel()
         isPreparing = true
         guard source.utf16.count > Self.liveParseLimit else {
@@ -95,7 +94,6 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         parseTask = Task { [weak self] in
             let blocks = await Task.detached(priority: .userInitiated) { MarkdownDocument.parse(source) }.value
             guard let self, !Task.isCancelled else { return }
-            self.parseTask = nil
             self.blocks = blocks
             renderWithDiagrams()
         }
@@ -103,7 +101,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
 
     /// Renders once new diagrams are drawn. If that takes long, their source is shown until then.
     private func renderWithDiagrams() {
-        let sources = blocks.filter(MarkdownRenderer.isDiagram).compactMap(\.spans.first?.text).filter { !DiagramStore.shared.isKnown($0) }
+        let sources = blocks.compactMap(MarkdownRenderer.diagramSource).filter { !DiagramStore.shared.isKnown($0) }
         guard !sources.isEmpty else { return render() }
         let interim = Task { [weak self] in
             try? await Task.sleep(for: Self.diagramDelay)
@@ -153,7 +151,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         guard !isPreparing else { pendingLine = line; return }
         guard let storage = textStorage, line > 1 else { return scrollToTop(character: 0) }
         var target = 0
-        storage.enumerateAttribute(.sourceLine, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+        storage.enumerateAttribute(.sourceLine, in: storage.fullRange) { value, range, stop in
             guard let start = value as? Int, start <= line else { if value != nil { stop.pointee = true }; return }
             target = range.location
         }
@@ -165,7 +163,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private func findCodeBlocks() {
         codeBlocks = []
         guard let storage = textStorage else { return }
-        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+        storage.enumerateAttribute(.paragraphStyle, in: storage.fullRange) { value, range, _ in
             guard let block = (value as? NSParagraphStyle)?.textBlocks.last as? CodeBlock else { return }
             codeBlocks.append((block, range))
         }
@@ -255,7 +253,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         }
         let result = NSMutableAttributedString(attributedString: text)
         var hasSource = false
-        text.enumerateAttribute(.markdownSource, in: NSRange(location: 0, length: text.length), options: .reverse) { value, range, _ in
+        text.enumerateAttribute(.markdownSource, in: text.fullRange, options: .reverse) { value, range, _ in
             guard let source = value as? String else { return }
             var attributes = text.attributes(at: range.location, effectiveRange: nil)
             attributes[.attachment] = nil
@@ -264,7 +262,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         }
         guard hasSource else { return super.writeSelection(to: pasteboard, type: type) }
         if type == .string { return pasteboard.setString(result.string, forType: type) }
-        return pasteboard.setData(result.rtf(from: NSRange(location: 0, length: result.length)), forType: type)
+        return pasteboard.setData(result.rtf(from: result.fullRange), forType: type)
     }
 
     // MARK: - Links

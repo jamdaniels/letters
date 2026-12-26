@@ -31,6 +31,7 @@ final class GlassButton: NSButton {
     required init?(coder: NSCoder) { nil }
 
     func setSymbol(_ name: String, tooltip: String) {
+        guard tooltip != toolTip else { return }
         image = .symbol(name, pointSize: 13, weight: .medium, label: tooltip)
         toolTip = tooltip
     }

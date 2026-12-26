@@ -40,11 +40,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         messageLabel.maximumNumberOfLines = 0
         messageLabel.isHidden = true
         addSubview(messageLabel)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-            owner: self
-        ))
+        trackMouse([.mouseMoved, .cursorUpdate])
     }
 
     @available(*, unavailable)
@@ -109,8 +105,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         isInDefaultSize = zoom == minMagnification
         updateInsets(for: zoom)
         if magnification != zoom { magnification = zoom }
-        contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds).origin)
-        reflectScrolledClipView(contentView)
+        scroll(toConstrained: contentView.bounds)
         onZoom?()
     }
 
@@ -136,9 +131,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         isInDefaultSize = !canZoomOut
         // The same place of the image goes back to the point, which new insets move too.
         let now = contentView.convert(point, from: self)
-        let bounds = contentView.bounds.offsetBy(dx: center.x - now.x, dy: center.y - now.y)
-        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
-        reflectScrolledClipView(contentView)
+        scroll(toConstrained: contentView.bounds.offsetBy(dx: center.x - now.x, dy: center.y - now.y))
     }
 
     /// Not `allowsMagnification`: with it, the image jumps out of view when a pinch starts while it is exactly as wide as
@@ -187,9 +180,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         guard let last = dragPoint else { return super.mouseDragged(with: event) }
         let point = event.locationInWindow
         dragPoint = point
-        let bounds = contentView.bounds.offsetBy(dx: (last.x - point.x) / magnification, dy: (last.y - point.y) / magnification)
-        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
-        reflectScrolledClipView(contentView)
+        scroll(toConstrained: contentView.bounds.offsetBy(dx: (last.x - point.x) / magnification, dy: (last.y - point.y) / magnification))
         NSCursor.closedHand.set()
     }
 

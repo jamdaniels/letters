@@ -82,7 +82,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.autoresizesOutlineColumn = false
         outlineView.indentationPerLevel = 16
         outlineView.focusRingType = .none
-        outlineView.allowsEmptySelection = true
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
@@ -93,11 +92,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.menuForRow = { [weak self] row in self?.menu(forRow: row) }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
         scrollView.contentInsets.bottom = GlassButton.clearance
         scrollView.documentView = outlineView
         view.addSubview(scrollView)
@@ -194,9 +188,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let node = node(atRow: row) else { return nil }
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = node
+            menu.add(title, action, target: self).representedObject = node
         }
         add("Show in Finder", #selector(showInFinder(_:)))
         add("Copy Path", #selector(copyPath(_:)))
@@ -437,63 +429,29 @@ private final class FileCellView: NSTableCellView {
     }
 }
 
-/// Flat rows like the tabs: a soft fill for the selection and a fainter one on hover. An open menu outlines its row.
-private final class FileRowView: NSTableRowView {
-    static let identifier = NSUserInterfaceItemIdentifier("row")
-    var isHoverable = true
+/// An open menu outlines its row.
+private final class FileRowView: HoverRowView {
     var isMenuOpen = false {
         didSet { if isMenuOpen != oldValue { needsDisplay = true } }
     }
-    private var isHovered = false {
-        didSet { if isHovered != oldValue { needsDisplay = true } }
-    }
-
-    init() {
-        super.init(frame: .zero)
-        identifier = Self.identifier
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        isHovered = false
         isMenuOpen = false
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = isHoverable }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-
-    override var isEmphasized: Bool {
-        get { false }
-        set {}
-    }
-
-    override func drawBackground(in dirtyRect: NSRect) {
-        if isHovered && !isSelected { fill(Palette.tabHover) }
-    }
-
-    override func drawSelection(in dirtyRect: NSRect) {
-        fill(Palette.tabTrack)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard isMenuOpen else { return }
-        let outline = highlightPath(inset: 1)
+        let outline = path(inset: 1)
         outline.lineWidth = 2
         NSColor.controlAccentColor.setStroke()
         outline.stroke()
     }
 
-    private func fill(_ color: NSColor) {
-        color.setFill()
-        highlightPath().fill()
-    }
+    override func highlightPath() -> NSBezierPath { path(inset: 0) }
 
-    private func highlightPath(inset: CGFloat = 0) -> NSBezierPath {
+    private func path(inset: CGFloat) -> NSBezierPath {
         var rect = bounds.insetBy(dx: 0, dy: FileOutlineView.rowGap / 2)
         rect.origin.x += FileOutlineView.rowInset
         rect.size.width -= FileOutlineView.rowInset + FileOutlineView.trailingRowInset

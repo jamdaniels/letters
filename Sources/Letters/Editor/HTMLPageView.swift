@@ -108,10 +108,7 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         \(Self.canMoveScript)
         """
         let arguments: [String: Any] = ["zoom": zoom, "x": point.x, "y": point.y - topInset, "clearance": GlassButton.clearance]
-        // The app's own scripts still run.
-        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
-            self?.canMove = (try? result.get()) as? Bool ?? false
-        }
+        updateCanMove(script, arguments: arguments)
     }
 
     // MARK: - Dragging
@@ -133,7 +130,12 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         guard isSVG, zoom > 1 else { return }
-        callAsyncJavaScript(Self.canMoveScript, in: nil, in: .defaultClient) { [weak self] result in
+        updateCanMove(Self.canMoveScript)
+    }
+
+    /// Runs a script that ends with `canMoveScript`. The app's own scripts still run.
+    private func updateCanMove(_ script: String, arguments: [String: Any] = [:]) {
+        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
             self?.canMove = (try? result.get()) as? Bool ?? false
         }
     }

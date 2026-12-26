@@ -16,20 +16,14 @@ struct EditorStyle: Equatable {
 /// page, which scrolls by itself, and other text is viewed in its editor, made read-only. Notes are always edited.
 @MainActor
 final class EditorPane: NSObject, NSTextViewDelegate {
-    let tabID: UUID
-    /// The scroll view's `scrollOffset` when this pane was last shown.
-    var savedScrollOffset: CGFloat {
-        get { textView?.savedScrollOffset ?? 0 }
-        set { textView?.savedScrollOffset = newValue }
-    }
     /// Each tab keeps its own undo history (otherwise all text views share the window's UndoManager).
     private let undoManager = UndoManager()
 
-    var onTextChanged: ((UUID) -> Void)?
+    var onTextChanged: (() -> Void)?
     var onFileURLsDropped: (([URL]) -> Void)?
     var onOpenLinkedFile: ((URL) -> Void)?
     /// The text on screen was replaced while rendering in the background.
-    var onRendered: ((UUID) -> Void)?
+    var onRendered: (() -> Void)?
 
     private var kind: DocumentKind
     private var file: URL?
@@ -48,7 +42,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     init(tab: TabRecord, style: EditorStyle, openFolder: URL?, mode: OpenMode) {
         self.openFolder = openFolder
-        self.tabID = tab.id
         self.style = style
         self.source = tab.content
         self.kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
@@ -102,10 +95,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         reader.onFileURLsDropped = { [weak self] urls in self?.onFileURLsDropped?(urls) }
         reader.onOpenFile = { [weak self] url in self?.onOpenLinkedFile?(url) }
         applyStyle(to: reader)
-        reader.onRendered = { [weak self] in
-            guard let self else { return }
-            onRendered?(tabID)
-        }
+        reader.onRendered = { [weak self] in self?.onRendered?() }
         return reader
     }
 
@@ -126,16 +116,11 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     private func applyStyle(to editor: LettersTextView) {
         editor.apply(font: editorFont)
         editor.isEditable = !isReading
-        editor.showsLineNumbers = !isReading && kind.codeLanguage != nil
-        if let language = kind.codeLanguage {
-            editor.language = language
-            editor.apply(spellcheck: false)
-            editor.maxColumnWidth = nil  // wrapped code is hard to read
-        } else {
-            editor.language = nil
-            editor.apply(spellcheck: style.spellcheck && !isReading)
-            editor.maxColumnWidth = columnWidth
-        }
+        let language = kind.codeLanguage
+        editor.showsLineNumbers = !isReading && language != nil
+        editor.language = language
+        editor.apply(spellcheck: language == nil && style.spellcheck && !isReading)
+        editor.maxColumnWidth = language == nil ? columnWidth : nil  // wrapped code is hard to read
     }
 
     private func applyStyle(to reader: MarkdownTextView) {
@@ -210,6 +195,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
-        onTextChanged?(tabID)
+        onTextChanged?()
     }
 }

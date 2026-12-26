@@ -40,22 +40,23 @@ public final class FileNode {
     }
 
     private func readChildren(reusing old: [FileNode]) -> [FileNode] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-        let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
         let known = Dictionary(old.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        return entries
-            .map { entry in
-                let values = try? entry.resourceValues(forKeys: Set(keys))
-                var isDirectory = values?.isDirectory == true
-                if values?.isSymbolicLink == true {
-                    isDirectory = (try? entry.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                }
-                if let node = known[entry.lastPathComponent], node.isDirectory == isDirectory { return node }
-                // Built from the parent's path, so paths stay the ones the folder was opened with.
-                return FileNode(url: url.appending(path: entry.lastPathComponent, directoryHint: isDirectory ? .isDirectory : .notDirectory), isDirectory: isDirectory)
+        let nodes = entries.map { entry in
+            let values = try? entry.resourceValues(forKeys: keys)
+            var isDirectory = values?.isDirectory == true
+            if values?.isSymbolicLink == true {
+                isDirectory = (try? entry.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
-            .sorted {
-                $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+            if let node = known[entry.lastPathComponent], node.isDirectory == isDirectory { return node }
+            // Built from the parent's path, so paths stay the ones the folder was opened with.
+            return FileNode(url: url.appending(path: entry.lastPathComponent, directoryHint: isDirectory ? .isDirectory : .notDirectory), isDirectory: isDirectory)
+        }
+        // Usually nothing changed, and `old` is sorted.
+        if nodes.count == old.count, nodes.allSatisfy({ known[$0.name] === $0 }) { return old }
+        return nodes.sorted {
+            $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
     }
 }

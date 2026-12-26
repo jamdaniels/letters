@@ -217,13 +217,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func canQuit(without controller: MainWindowController, error: any Error) async -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Couldn’t save your session"
-        alert.informativeText = "\(error.localizedDescription) Recent changes may be lost if you quit."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
-        alert.addButton(withTitle: "Save a Copy…")
+        let alert = NSAlert(
+            "Couldn’t save your session", "\(error.localizedDescription) Recent changes may be lost if you quit.",
+            buttons: ["Cancel", "Quit Anyway", "Save a Copy…"]
+        )
+        alert.buttons[1].hasDestructiveAction = true
         switch alert.runModal() {
         case .alertSecondButtonReturn: return true
         case .alertThirdButtonReturn: return await controller.saveSessionCopy()
@@ -231,11 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    @discardableResult
-    private func showMainWindow() -> MainWindowController? {
-        mainWindowController?.showWindow(nil)
-        return mainWindowController
-    }
+    private func showMainWindow() { mainWindowController?.showWindow(nil) }
 
     private func commandLineURLs() -> [URL] {
         var urls: [URL] = []

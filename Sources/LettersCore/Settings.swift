@@ -29,20 +29,10 @@ public enum ThemePref: String, CaseIterable, Codable, Sendable {
     case dark
     case light
 
-    public var label: String {
-        switch self {
-        case .auto: "Auto"
-        case .dark: "Dark"
-        case .light: "Light"
-        }
-    }
+    public var label: String { rawValue.capitalized }
 
     public init(normalized raw: String?) {
-        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "dark": self = .dark
-        case "light": self = .light
-        default: self = .auto
-        }
+        self = raw.flatMap { Self(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) } ?? .auto
     }
 }
 
@@ -51,13 +41,7 @@ public enum FontPreset: String, CaseIterable, Codable, Sendable {
     case mono
     case serif
 
-    public var label: String {
-        switch self {
-        case .sans: "Sans"
-        case .mono: "Mono"
-        case .serif: "Serif"
-        }
-    }
+    public var label: String { rawValue.capitalized }
 
     public init(normalized raw: String?) {
         switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -74,12 +58,7 @@ public enum OpenMode: String, CaseIterable, Codable, Sendable {
     case view
     case edit
 
-    public var label: String {
-        switch self {
-        case .view: "View"
-        case .edit: "Edit"
-        }
-    }
+    public var label: String { rawValue.capitalized }
 }
 
 public struct Settings: Equatable, Sendable {

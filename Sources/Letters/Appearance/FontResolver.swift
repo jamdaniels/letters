@@ -8,18 +8,12 @@ struct ResolvedFont {
 
 @MainActor
 enum FontResolver {
-    private struct CacheKey: Equatable {
-        let size: Int
-        let preset: FontPreset
-        let custom: String
-    }
-
     /// Memo of the last resolution: the settings UI and the editor resolve the same font back to back,
     /// and scanning installed font families is the expensive part.
-    private static var lastResolved: (key: CacheKey, value: ResolvedFont)?
+    private static var lastResolved: (key: (size: Int, preset: FontPreset, custom: String), value: ResolvedFont)?
 
     static func resolve(settings: Settings) -> ResolvedFont {
-        let key = CacheKey(size: settings.fontSize, preset: settings.fontPreset, custom: settings.customFont)
+        let key = (size: settings.fontSize, preset: settings.fontPreset, custom: settings.customFont)
         if let lastResolved, lastResolved.key == key {
             return lastResolved.value
         }

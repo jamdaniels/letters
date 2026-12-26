@@ -108,7 +108,9 @@ final class MainWindowController: NSWindowController,
     /// `sharedSettings`: those of the other windows, which take precedence over the session's.
     init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, isMain: Bool = true, sharedSettings: Settings? = nil) {
         let settings = sharedSettings ?? loaded.session.settings
-        self.loadResult = loaded
+        var loadResult = loaded
+        loadResult.session = SessionData()  // the tabs have its texts, which would stay in memory
+        self.loadResult = loadResult
         self.sessionURL = sessionURL
         self.folderURL = folder
         self.isMain = isMain
@@ -206,12 +208,7 @@ final class MainWindowController: NSWindowController,
             sidebarToggle = button
             return makeButtonItem(itemIdentifier, label: "Sidebar", button: button, leading: 2)
         case .tabs:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Tabs"
-            item.view = tabStripContainer
-            item.isBordered = false
-            item.visibilityPriority = .high
-            return item
+            return makeItem(itemIdentifier, label: "Tabs", view: tabStripContainer)
         case .newTab:
             let button = GlassButton(symbolName: "plus", tooltip: "New Tab (⌘T)", target: self, action: #selector(newTab(_:)))
             return makeButtonItem(itemIdentifier, label: "New Tab", button: button, leading: Self.newTabGap)
@@ -221,8 +218,6 @@ final class MainWindowController: NSWindowController,
     }
 
     private func makeButtonItem(_ identifier: NSToolbarItem.Identifier, label: String, button: NSButton, leading: CGFloat) -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = label
         // A plain container: an NSButton hosted directly gets the system glass platter.
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -233,7 +228,13 @@ final class MainWindowController: NSWindowController,
             button.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leading),
             button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
-        item.view = container
+        return makeItem(identifier, label: label, view: container)
+    }
+
+    private func makeItem(_ identifier: NSToolbarItem.Identifier, label: String, view: NSView) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.view = view
         item.isBordered = false
         item.visibilityPriority = .high
         return item
@@ -253,12 +254,6 @@ final class MainWindowController: NSWindowController,
 
         tabBarView.delegate = self
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
-        editorScrollView.drawsBackground = false
-        editorScrollView.borderType = .noBorder
-        editorScrollView.hasVerticalScroller = true
-        editorScrollView.hasHorizontalScroller = false
-        editorScrollView.autohidesScrollers = true
-        editorScrollView.scrollerStyle = .overlay
         modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 
         findBarView.delegate = self
@@ -295,11 +290,7 @@ final class MainWindowController: NSWindowController,
         view.translatesAutoresizingMaskIntoConstraints = false
         sidebarGlass.cornerRadius = 0
         // Not `tintColor`: the system drops that while the window is inactive.
-        let tint = NSBox()
-        tint.boxType = .custom
-        tint.borderWidth = 0
-        tint.fillColor = Palette.glassTint
-        sidebarGlass.contentView = tint
+        sidebarGlass.contentView = NSBox(fill: Palette.glassTint)
         sidebarGlass.autoresizingMask = .height
         rootView.addSubview(sidebarGlass)
         rootView.addSubview(view)
@@ -407,10 +398,11 @@ final class MainWindowController: NSWindowController,
     private func ensureEditorPane(for tab: TabRecord) -> EditorPane {
         if let existing = editorPanes[tab.id] { return existing }
         let pane = EditorPane(tab: tab, style: editorStyle, openFolder: folderURL, mode: settings.openMode)
-        pane.onTextChanged = { [weak self] tabID in self?.editorTextDidChange(tabID: tabID) }
+        let tabID = tab.id
+        pane.onTextChanged = { [weak self] in self?.editorTextDidChange(tabID: tabID) }
         pane.onFileURLsDropped = { [weak self] urls in self?.openFiles(urls: urls) }
         pane.onOpenLinkedFile = { [weak self] url in self?.openFiles(urls: [url]) }
-        pane.onRendered = { [weak self] tabID in
+        pane.onRendered = { [weak self] in
             guard let self, isFindVisible, tabID == tabManager.activeTabID else { return }
             rerunFind(preserveActiveIndex: true, selectAndScroll: false)
         }
@@ -461,21 +453,20 @@ final class MainWindowController: NSWindowController,
         let view = activeView
         let textView = pane?.textView
 
-        var focus = focus
-        var isNew = false
-        if mountedPaneID != active.id || editorScrollView.documentView !== view {
+        let isNew = mountedPaneID != active.id || editorScrollView.documentView !== view
+        if isNew {
             leaveMountedPane(for: active.id)
             layOutContentLeading()
             layOutContentTop()
-            if let pane, let textView {
+            if let textView {
                 // The text view may have missed window resizes while it was not shown.
                 textView.setFrameSize(NSSize(width: editorScrollView.contentSize.width, height: textView.frame.height))
                 textView.layoutManager?.ensureLayout(
-                    forBoundingRect: NSRect(x: 0, y: 0, width: textView.frame.width, height: pane.savedScrollOffset + editorScrollView.contentSize.height),
+                    forBoundingRect: NSRect(x: 0, y: 0, width: textView.frame.width, height: textView.savedScrollOffset + editorScrollView.contentSize.height),
                     in: textView.textContainer!
                 )
                 editorScrollView.documentView = textView
-                editorScrollView.scrollOffset = pane.savedScrollOffset
+                editorScrollView.scrollOffset = textView.savedScrollOffset
             } else {
                 // An image or a page is as large as the scroll view.
                 view.setFrameSize(editorScrollView.contentSize)
@@ -483,19 +474,17 @@ final class MainWindowController: NSWindowController,
             }
             mountedPaneID = active.id
             noticeView.hide()
-            focus = true
-            isNew = true
         }
         textView?.layOutFullText()
         // The text can have become shorter in the background.
         if isNew, textView != nil { editorScrollView.scrollIntoBounds() }
-        if focus { window?.makeFirstResponder(view) }
+        if focus || isNew { window?.makeFirstResponder(view) }
     }
 
     private func leaveMountedPane(for id: UUID) {
-        guard let oldID = mountedPaneID, oldID != id, let oldPane = editorPanes[oldID], let textView = oldPane.textView else { return }
+        guard let oldID = mountedPaneID, oldID != id, let textView = editorPanes[oldID]?.textView else { return }
         textView.clearFindHighlights()
-        oldPane.savedScrollOffset = editorScrollView.scrollOffset
+        textView.savedScrollOffset = editorScrollView.scrollOffset
     }
 
     // MARK: - UI Synchronization
@@ -622,9 +611,7 @@ final class MainWindowController: NSWindowController,
         guard let pane = activeEditorPane, pane.canRead else { return }
         guard pane.isMarkdown else {
             // A page and its source each keep their own place.
-            if pane.textView != nil {
-                pane.savedScrollOffset = editorScrollView.scrollOffset
-            }
+            pane.textView?.savedScrollOffset = editorScrollView.scrollOffset
             pane.toggleReading()
             return syncAllUI(focusEditor: true)
         }
@@ -664,11 +651,11 @@ final class MainWindowController: NSWindowController,
 
     func sidebarDidRequestMoveToTrash(_ url: URL) {
         Task {
-            let alert = NSAlert()
-            alert.messageText = "Move “\(url.lastPathComponent)” to the Trash?"
-            if host?.hasUnsavedChanges(in: url) == true { alert.informativeText = "Unsaved changes stay open in their tabs." }
-            alert.addButton(withTitle: "Move to Trash")
-            alert.addButton(withTitle: "Cancel")
+            let hasUnsavedChanges = host?.hasUnsavedChanges(in: url) == true
+            let alert = NSAlert(
+                "Move “\(url.lastPathComponent)” to the Trash?", hasUnsavedChanges ? "Unsaved changes stay open in their tabs." : "",
+                buttons: ["Move to Trash", "Cancel"]
+            )
             guard await alert.present(for: window) == .alertFirstButtonReturn else { return }
             do {
                 try host?.moveToTrash(url)
@@ -794,14 +781,6 @@ final class MainWindowController: NSWindowController,
         Task { await documents.close(ids) }
     }
 
-    private func selectTab(id: UUID) {
-        if tabManager.selectTab(id: id) {
-            tabsDidChange(focusEditor: true)
-        } else {
-            window?.makeFirstResponder(activeView)
-        }
-    }
-
     private func revealInFinder(id: UUID) {
         guard let url = tabManager.tab(id: id)?.fileURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -924,7 +903,7 @@ final class MainWindowController: NSWindowController,
     func quickOpenDidChoose(_ url: URL) {
         closeQuickOpen()
         // A file from elsewhere may belong to another window.
-        let isHere = tabManager.tabs.contains { $0.isLinked(to: url) } || folderURL.map { FileIdentity.contains($0, url) } == true
+        let isHere = tabManager.indexOfTab(linkedTo: url) != nil || folderURL.map { FileIdentity.contains($0, url) } == true
         if !isHere, let host { host.openFile(url) } else { openFiles(urls: [url]) }
     }
 
@@ -1001,10 +980,13 @@ final class MainWindowController: NSWindowController,
         try autosaver.flush()
     }
 
+    /// Tabs without a file that have text.
+    private var notes: [TabRecord] { tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty } }
+
     private func currentSession() -> SessionData {
         if !isMain, let window { windowState.frame = window.frameDescriptor }
         // Of a closed folder only the drafts are kept.
-        let tabs = folderURL != nil && !windowState.isOpen ? tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty } : tabManager.tabs
+        let tabs = folderURL != nil && !windowState.isOpen ? notes : tabManager.tabs
         return SessionData.fromState(
             tabs: tabs,
             activeIndex: tabManager.activeIndex,
@@ -1015,26 +997,21 @@ final class MainWindowController: NSWindowController,
     }
 
     private func presentSessionLoadProblem() {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
+        let (title, text): (String, String)
         switch loadResult.status {
         case .recovered(let skipped) where skipped > 0:
-            alert.messageText = "Some tabs couldn’t be restored"
-            alert.informativeText = "A copy of the damaged session was kept."
+            (title, text) = ("Some tabs couldn’t be restored", "A copy of the damaged session was kept.")
         case .recovered:
-            alert.messageText = "Session restored from backup"
-            alert.informativeText = loadResult.damagedCopyURL == nil ? "The session file was missing." : "The session file was damaged. A copy was kept."
+            (title, text) = ("Session restored from backup", loadResult.damagedCopyURL == nil ? "The session file was missing." : "The session file was damaged. A copy was kept.")
         case .failed where loadResult.isSafeToSave:
-            alert.messageText = "Couldn’t restore your session"
-            alert.informativeText = "A copy of the damaged session was kept."
+            (title, text) = ("Couldn’t restore your session", "A copy of the damaged session was kept.")
         case .failed:
-            alert.messageText = "Couldn’t restore your session"
-            alert.informativeText = "Letters won’t overwrite it, so changes made now won’t be kept."
+            (title, text) = ("Couldn’t restore your session", "Letters won’t overwrite it, so changes made now won’t be kept.")
         default:
             return
         }
         let file = loadResult.damagedCopyURL ?? sessionURL
-        alert.addButton(withTitle: "OK")
+        let alert = NSAlert(title, text, buttons: ["OK"])
         if FileManager.default.fileExists(atPath: file.path) { alert.addButton(withTitle: "Show in Finder") }
         Task {
             if await alert.present(for: window) == .alertSecondButtonReturn {
@@ -1044,13 +1021,7 @@ final class MainWindowController: NSWindowController,
     }
 
     private func presentSessionSaveFailure(_ error: any Error) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Couldn’t save your session"
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "Try Again")
-        alert.addButton(withTitle: "Save a Copy…")
-        alert.addButton(withTitle: "Ignore")
+        let alert = NSAlert("Couldn’t save your session", error.localizedDescription, buttons: ["Try Again", "Save a Copy…", "Ignore"])
         Task {
             switch await alert.present(for: window) {
             case .alertFirstButtonReturn: autosaver.retry()
@@ -1079,7 +1050,11 @@ final class MainWindowController: NSWindowController,
     // MARK: - TabBarViewDelegate
 
     func tabBarDidSelectTab(id: UUID) {
-        selectTab(id: id)
+        if tabManager.selectTab(id: id) {
+            tabsDidChange(focusEditor: true)
+        } else {
+            window?.makeFirstResponder(activeView)
+        }
     }
 
     func tabBarDidRequestKeepTab(id: UUID) {
@@ -1194,7 +1169,7 @@ final class MainWindowController: NSWindowController,
                 if folderURL != nil {
                     try autosaver.flush()
                 } else {
-                    try host?.keepNotes(tabManager.tabs.filter { $0.filePath == nil && !$0.content.isEmpty }, closed: documents.closedTabs)
+                    try host?.keepNotes(notes, closed: documents.closedTabs)
                 }
             }
             return true

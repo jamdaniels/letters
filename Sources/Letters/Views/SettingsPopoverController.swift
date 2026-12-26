@@ -16,26 +16,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         target: nil,
         action: nil
     )
-    private lazy var minusButton = NSButton.makeSymbolButton(
-        symbolName: "minus",
-        pointSize: 11.5,
-        weight: .medium,
-        tooltip: "Decrease Font Size (⌘-)",
-        target: self,
-        action: #selector(decreaseFontSize)
-    )
+    private lazy var minusButton = makeSymbolButton("minus", tooltip: "Decrease Font Size (⌘-)", action: #selector(decreaseFontSize))
     private lazy var sizeResetButton = makeValueButton(
         tooltip: "Reset font size to \(LettersDefaults.fontSize) pt (⌘0)",
         action: #selector(resetFontSize)
     )
-    private lazy var plusButton = NSButton.makeSymbolButton(
-        symbolName: "plus",
-        pointSize: 11.5,
-        weight: .medium,
-        tooltip: "Increase Font Size (⌘+)",
-        target: self,
-        action: #selector(increaseFontSize)
-    )
+    private lazy var plusButton = makeSymbolButton("plus", tooltip: "Increase Font Size (⌘+)", action: #selector(increaseFontSize))
     private let fontSegment = NSSegmentedControl(
         labels: FontPreset.allCases.map(\.label),
         trackingMode: .selectOne,
@@ -45,39 +31,20 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private let customFontField = NSTextField()
     /// Like a search field's clear button: just the round glyph, no bezel.
     private lazy var clearCustomButton: NSButton = {
-        let button = NSButton.makeSymbolButton(
-            symbolName: "xmark.circle.fill",
-            pointSize: 13,
-            weight: .regular,
-            tooltip: "Clear Custom Font",
-            target: self,
-            action: #selector(clearCustomFont)
+        let button = makeSymbolButton(
+            "xmark.circle.fill", pointSize: 13, weight: .regular, tooltip: "Clear Custom Font", action: #selector(clearCustomFont)
         )
         button.isBordered = false
         button.contentTintColor = .tertiaryLabelColor
         return button
     }()
     private let customFontHint = NSTextField(labelWithString: "")
-    private lazy var narrowerButton = NSButton.makeSymbolButton(
-        symbolName: "minus",
-        pointSize: 11.5,
-        weight: .medium,
-        tooltip: "Shorter Lines",
-        target: self,
-        action: #selector(decreaseContentWidth)
-    )
+    private lazy var narrowerButton = makeSymbolButton("minus", tooltip: "Shorter Lines", action: #selector(decreaseContentWidth))
     private lazy var widthResetButton = makeValueButton(
         tooltip: "Reset to \(LettersDefaults.contentWidth) characters per line",
         action: #selector(resetContentWidth)
     )
-    private lazy var widerButton = NSButton.makeSymbolButton(
-        symbolName: "plus",
-        pointSize: 11.5,
-        weight: .medium,
-        tooltip: "Longer Lines",
-        target: self,
-        action: #selector(increaseContentWidth)
-    )
+    private lazy var widerButton = makeSymbolButton("plus", tooltip: "Longer Lines", action: #selector(increaseContentWidth))
     private let openModeSegment = NSSegmentedControl(
         labels: OpenMode.allCases.map(\.label),
         trackingMode: .selectOne,
@@ -101,7 +68,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 276, height: 268))
         self.view = root
         buildUI()
-        syncControls(from: settings, updateCustomTextField: true)
+        syncControls()
     }
 
     /// The popover would focus its first text field (Custom Font); open with nothing focused. Tab still reaches it.
@@ -116,6 +83,24 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         label.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
         label.textColor = .secondaryLabelColor
         return label
+    }
+
+    /// An SF Symbol with a bezel only under the mouse.
+    private func makeSymbolButton(
+        _ symbolName: String, pointSize: CGFloat = 11.5, weight: NSFont.Weight = .medium, tooltip: String, action: Selector
+    ) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isBordered = true
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageOnly
+        button.toolTip = tooltip
+        button.target = self
+        button.action = action
+        button.image = .symbol(symbolName, pointSize: pointSize, weight: weight, label: tooltip)
+        button.contentTintColor = Palette.textSecondary
+        return button
     }
 
     /// The value between the minus and plus buttons; clicking it restores the default.
@@ -179,14 +164,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
 
         // 2. Font Size
         let sizeRow = makeStepperRow("Font Size", minus: minusButton, value: sizeResetButton, plus: plusButton, valueWidth: 52)
-        content.addArrangedSubview(sizeRow)
-        sizeRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        addRow(sizeRow, to: content)
 
         // 3. Font Family presets
         addSegmentGroup("Font Family", fontSegment, action: #selector(fontPresetChanged), to: content)
 
         // 4. Custom Font Family native input + clear button
-        let customLabel = makeSectionLabel("Custom Font")
         let customRow = NSView()
         customRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -218,30 +201,38 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customFontHint.textColor = .tertiaryLabelColor
         customFontHint.lineBreakMode = .byTruncatingTail
 
-        let customGroup = NSStackView(views: [customLabel, customRow, customFontHint])
-        customGroup.translatesAutoresizingMaskIntoConstraints = false
-        customGroup.orientation = .vertical
-        customGroup.alignment = .leading
-        customGroup.spacing = 5
-        content.addArrangedSubview(customGroup)
-        customGroup.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        customRow.widthAnchor.constraint(equalTo: customGroup.widthAnchor).isActive = true
+        let customGroup = addGroup("Custom Font", customRow, to: content)
+        customGroup.addArrangedSubview(customFontHint)
 
         // 5. Line length
         let widthRow = makeStepperRow("Max Line Width", minus: narrowerButton, value: widthResetButton, plus: widerButton, valueWidth: 76)
-        content.addArrangedSubview(widthRow)
-        widthRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        addRow(widthRow, to: content)
 
         // 6. Mode of newly opened files
         addSegmentGroup("Open Files In", openModeSegment, action: #selector(openModeChanged), to: content)
 
         // 7. Switches
-        let glassRow = makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled))
-        let spellRow = makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled))
-        for row in [glassRow, spellRow] {
-            content.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        }
+        addRow(makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled)), to: content)
+        addRow(makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled)), to: content)
+    }
+
+    /// Adds a view as wide as the stack.
+    private func addRow(_ row: NSView, to stack: NSStackView) {
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    /// Adds a label with a control below it.
+    @discardableResult
+    private func addGroup(_ title: String, _ control: NSView, to content: NSStackView) -> NSStackView {
+        let group = NSStackView(views: [makeSectionLabel(title)])
+        group.translatesAutoresizingMaskIntoConstraints = false
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 5
+        addRow(control, to: group)
+        addRow(group, to: content)
+        return group
     }
 
     private func makeSwitchRow(_ title: String, _ control: NSSwitch, action: Selector) -> NSView {
@@ -272,59 +263,52 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         control.target = self
         control.action = action
 
-        let group = NSStackView(views: [makeSectionLabel(title), control])
-        group.translatesAutoresizingMaskIntoConstraints = false
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 5
-        content.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        control.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        addGroup(title, control, to: content)
     }
 
     func update(settings: Settings) {
         self.settings = settings
         guard isViewLoaded else { return }
-        syncControls(from: settings, updateCustomTextField: !customFontField.isBeingEdited)
+        syncControls()
     }
 
-    private func syncControls(from s: Settings, updateCustomTextField: Bool) {
-        if let themeIdx = ThemePref.allCases.firstIndex(of: s.theme) {
+    private func syncControls() {
+        if let themeIdx = ThemePref.allCases.firstIndex(of: settings.theme) {
             themeSegment.selectedSegment = themeIdx
         }
-        sizeResetButton.title = "\(s.fontSize) pt"
-        minusButton.isEnabled = s.fontSize > LettersDefaults.minFontSize
-        plusButton.isEnabled = s.fontSize < LettersDefaults.maxFontSize
+        sizeResetButton.title = "\(settings.fontSize) pt"
+        minusButton.isEnabled = settings.fontSize > LettersDefaults.minFontSize
+        plusButton.isEnabled = settings.fontSize < LettersDefaults.maxFontSize
 
-        widthResetButton.title = s.contentWidth.map { "\($0) chars" } ?? "Full"
-        narrowerButton.isEnabled = s.contentWidth != LettersDefaults.minContentWidth
-        widerButton.isEnabled = s.contentWidth != nil
+        widthResetButton.title = settings.contentWidth.map { "\($0) chars" } ?? "Full"
+        narrowerButton.isEnabled = settings.contentWidth != LettersDefaults.minContentWidth
+        widerButton.isEnabled = settings.contentWidth != nil
 
-        if let fontIdx = FontPreset.allCases.firstIndex(of: s.fontPreset) {
+        if let fontIdx = FontPreset.allCases.firstIndex(of: settings.fontPreset) {
             fontSegment.selectedSegment = fontIdx
         }
-        if updateCustomTextField {
-            customFontField.stringValue = s.customFont
+        if !customFontField.isBeingEdited {
+            customFontField.stringValue = settings.customFont
         }
-        clearCustomButton.isHidden = s.customFont.isEmpty
+        clearCustomButton.isHidden = settings.customFont.isEmpty
 
         // The hint only reports whether a typed font was found.
-        customFontHint.isHidden = s.customFont.isEmpty
-        if !s.customFont.isEmpty {
-            let resolved = FontResolver.resolve(settings: s)
+        customFontHint.isHidden = settings.customFont.isEmpty
+        if !settings.customFont.isEmpty {
+            let resolved = FontResolver.resolve(settings: settings)
             if resolved.matchedCustomFamily {
-                let family = resolved.font.familyName ?? resolved.font.displayName ?? s.customFont
+                let family = resolved.font.familyName ?? resolved.font.displayName ?? settings.customFont
                 customFontHint.stringValue = "Using \(family)"
                 customFontHint.textColor = .controlAccentColor
             } else {
-                customFontHint.stringValue = "Font not found — using \(s.fontPreset.label) fallback"
+                customFontHint.stringValue = "Font not found — using \(settings.fontPreset.label) fallback"
                 customFontHint.textColor = .tertiaryLabelColor
             }
         }
 
-        openModeSegment.selectedSegment = OpenMode.allCases.firstIndex(of: s.openMode) ?? 0
-        glassSwitch.state = s.glassSidebar ? .on : .off
-        spellcheckSwitch.state = s.spellcheck ? .on : .off
+        openModeSegment.selectedSegment = OpenMode.allCases.firstIndex(of: settings.openMode) ?? 0
+        glassSwitch.state = settings.glassSidebar ? .on : .off
+        spellcheckSwitch.state = settings.spellcheck ? .on : .off
         // Fit the content: the hint row comes and goes.
         preferredContentSize = NSSize(width: view.frame.width, height: view.fittingSize.height)
     }
@@ -332,63 +316,43 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     // MARK: Actions
     // Each action reports the change; the delegate pushes the result back through `update(settings:)`.
 
+    private func change(_ edit: (inout Settings) -> Void) {
+        var next = settings
+        edit(&next)
+        guard next != settings else { return }
+        settings = next
+        delegate?.settingsDidChange(next)
+    }
+
     @objc private func themeChanged() {
         let idx = themeSegment.selectedSegment
         guard idx >= 0, idx < ThemePref.allCases.count else { return }
-        settings.theme = ThemePref.allCases[idx]
-        delegate?.settingsDidChange(settings)
+        change { $0.theme = ThemePref.allCases[idx] }
     }
 
-    @objc private func decreaseFontSize() { setFontSize(settings.fontSize - 1) }
-    @objc private func increaseFontSize() { setFontSize(settings.fontSize + 1) }
-    @objc private func resetFontSize() { setFontSize(LettersDefaults.fontSize) }
+    @objc private func decreaseFontSize() { change { $0.fontSize -= 1 } }
+    @objc private func increaseFontSize() { change { $0.fontSize += 1 } }
+    @objc private func resetFontSize() { change { $0.fontSize = LettersDefaults.fontSize } }
 
-    private func setFontSize(_ size: Int) {
-        var next = settings
-        next.fontSize = size
-        guard next != settings else { return }
-        settings = next
-        delegate?.settingsDidChange(settings)
-    }
-
-    @objc private func decreaseContentWidth() { setContentWidth(settings.steppedContentWidth(wider: false)) }
-    @objc private func increaseContentWidth() { setContentWidth(settings.steppedContentWidth(wider: true)) }
-    @objc private func resetContentWidth() { setContentWidth(LettersDefaults.contentWidth) }
-
-    private func setContentWidth(_ width: Int?) {
-        guard width != settings.contentWidth else { return }
-        settings.contentWidth = width
-        delegate?.settingsDidChange(settings)
-    }
+    @objc private func decreaseContentWidth() { change { $0.contentWidth = $0.steppedContentWidth(wider: false) } }
+    @objc private func increaseContentWidth() { change { $0.contentWidth = $0.steppedContentWidth(wider: true) } }
+    @objc private func resetContentWidth() { change { $0.contentWidth = LettersDefaults.contentWidth } }
 
     @objc private func fontPresetChanged() {
         let idx = fontSegment.selectedSegment
         guard idx >= 0, idx < FontPreset.allCases.count else { return }
-        settings.fontPreset = FontPreset.allCases[idx]
-        delegate?.settingsDidChange(settings)
+        change { $0.fontPreset = FontPreset.allCases[idx] }
     }
 
     @objc private func clearCustomFont() {
         customFontCommit?.cancel()
         customFontField.stringValue = ""
-        settings.customFont = ""
-        delegate?.settingsDidChange(settings)
+        change { $0.customFont = "" }
     }
 
-    @objc private func openModeChanged() {
-        settings.openMode = OpenMode.allCases[openModeSegment.selectedSegment]
-        delegate?.settingsDidChange(settings)
-    }
-
-    @objc private func glassSidebarToggled() {
-        settings.glassSidebar = (glassSwitch.state == .on)
-        delegate?.settingsDidChange(settings)
-    }
-
-    @objc private func spellcheckToggled() {
-        settings.spellcheck = (spellcheckSwitch.state == .on)
-        delegate?.settingsDidChange(settings)
-    }
+    @objc private func openModeChanged() { change { $0.openMode = OpenMode.allCases[openModeSegment.selectedSegment] } }
+    @objc private func glassSidebarToggled() { change { $0.glassSidebar = glassSwitch.state == .on } }
+    @objc private func spellcheckToggled() { change { $0.spellcheck = spellcheckSwitch.state == .on } }
 
     // MARK: NSTextFieldDelegate
 
@@ -410,10 +374,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private func commitCustomFont() {
         customFontCommit?.cancel()
         customFontCommit = nil
-        let value = customFontField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value != settings.customFont else { return }
-        settings.customFont = value
-        delegate?.settingsDidChange(settings)
+        change { $0.customFont = customFontField.stringValue }  // gets trimmed
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -438,7 +399,6 @@ final class SettingsPopoverController {
         self.contentVC = SettingsViewController(settings: settings)
         popover.contentViewController = contentVC
         popover.behavior = .transient
-        popover.animates = true
     }
 
     var appearance: NSAppearance? {

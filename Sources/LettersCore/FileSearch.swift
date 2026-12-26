@@ -44,7 +44,7 @@ public struct FileMatch: Equatable, Sendable {
 public enum FileSearch {
     /// The files in a folder and the folders below it, without hidden ones. Links to folders aren't followed, as they
     /// can lead back. Stops early if the task is cancelled.
-    public static func files(in folder: URL, where isIncluded: (String) -> Bool = { _ in true }) -> [SearchableFile] {
+    public static func files(in folder: URL, where isIncluded: (String) -> Bool) -> [SearchableFile] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .producesRelativePathURLs]
@@ -87,20 +87,22 @@ public enum FileSearch {
         let query = SearchableFile.keys(query.filter { !$0.isWhitespace })
         guard !query.isEmpty else { return [] }
         let recentPaths = Set(recent.map(\.url.path))
-        var found: [(file: SearchableFile, score: Int, order: Int)] = []
+        var found: [(file: SearchableFile, path: String, score: Int, order: Int)] = []
         for (index, file) in recent.enumerated() {
-            if let score = match(query, file)?.score { found.append((file, score, index)) }
+            if let score = match(query, file)?.score { found.append((file, file.url.path, score, index)) }
         }
         for (index, file) in files.enumerated() {
             if index.isMultiple(of: 1000), Task.isCancelled { return [] }
-            guard contains(query, file.keys), !recentPaths.contains(file.url.path), let score = match(query, file)?.score else { continue }
-            found.append((file, score, recent.count + file.depth))
+            guard contains(query, file.keys) else { continue }
+            let path = file.url.path
+            guard !recentPaths.contains(path), let score = match(query, file)?.score else { continue }
+            found.append((file, path, score, recent.count + file.depth))
         }
         found.sort {
             if $0.score != $1.score { return $0.score > $1.score }
             if $0.order != $1.order { return $0.order < $1.order }
             if $0.file.keys.count != $1.file.keys.count { return $0.file.keys.count < $1.file.keys.count }
-            return $0.file.url.path < $1.file.url.path
+            return $0.path < $1.path
         }
         return found.prefix(limit).map { FileMatch(file: $0.file, positions: match(query, $0.file)?.positions ?? []) }
     }

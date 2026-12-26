@@ -44,7 +44,7 @@ struct MarkdownRenderer {
                 case .quote(let id):
                     let quote = quotes[id] ?? QuoteBlock(indent: indent, padding: em)
                     quotes[id] = quote
-                    if id == endingQuote { quote.setWidth(gap, type: .absoluteValueType, for: .margin, edge: .maxY) }
+                    if id == endingQuote { quote.set(gap, .margin, .maxY) }
                     textBlocks.append(quote)
                     indent = 0
                 case .item(let id, _, let itemMarker):
@@ -87,12 +87,10 @@ struct MarkdownRenderer {
                 result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
                 addAnchor(for: block, at: start, to: &anchors)
             case .code(let language):
-                if MarkdownRenderer.isDiagram(block), let source = block.spans.first?.text, let diagram = DiagramStore.shared.diagram(for: source) {
+                if let source = Self.diagramSource(block), let diagram = DiagramStore.shared.diagram(for: source) {
                     if indent == 0 { style.alignment = .center }
                     appendMarker()
-                    let text = NSMutableAttributedString(attachment: attachment(DiagramCell(diagram, fontSize: em)))
-                    text.addAttributes([.font: font, .markdownSource: "```mermaid\n\(source)\n```"], range: NSRange(location: 0, length: text.length))
-                    result.append(text)
+                    result.append(attachment(DiagramCell(diagram, fontSize: em), font: font, source: "```mermaid\n\(source)\n```"))
                     break
                 }
                 appendCode(language: language)
@@ -106,9 +104,8 @@ struct MarkdownRenderer {
                 result.append(formula)
             case .metadata:
                 setPlain(style)
-                style.paragraphSpacing = 0
-                let metadata = MetadataBlock()
-                metadata.setWidth(spacing, type: .absoluteValueType, for: .margin, edge: .maxY)
+                let metadata = DrawnBlock()
+                metadata.set(spacing, .margin, .maxY)
                 style.textBlocks = [metadata]
                 result.append(NSAttributedString(string: block.spans.first?.text ?? "", attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.textMuted]))
             case .rule:
@@ -127,8 +124,9 @@ struct MarkdownRenderer {
         return (result, anchors)
     }
 
-    static func isDiagram(_ block: MarkdownBlock) -> Bool {
-        if case .code(let language?) = block.kind { language.lowercased() == "mermaid" } else { false }
+    /// Nil for other blocks.
+    static func diagramSource(_ block: MarkdownBlock) -> String? {
+        if case .code(let language?) = block.kind, language.lowercased() == "mermaid" { block.spans.first?.text } else { nil }
     }
 
     /// Text inside its own block: the block sets the space and indent around it.
@@ -197,10 +195,7 @@ struct MarkdownRenderer {
         for span in spans {
             if let url = span.image {
                 if let image = localImage(span) {
-                    let text = NSMutableAttributedString(attachment: image)
-                    text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
-                    if let link = span.link { text.addAttribute(.link, value: link, range: NSRange(location: 0, length: text.length)) }
-                    result.append(text)
+                    result.append(attachment(image, font: font, link: span.link))
                     continue
                 }
                 // Remote images aren't loaded; their description links to them.
@@ -247,23 +242,25 @@ struct MarkdownRenderer {
     /// Nil for other text and for formulas that can't be drawn, which show their source.
     private func formula(_ span: MarkdownSpan, font: NSFont, color: NSColor) -> NSAttributedString? {
         guard let math = span.math, let cell = MathCell(math, font: font, color: color) else { return nil }
-        let result = NSMutableAttributedString(attachment: attachment(cell))
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .markdownSource: span.text]
-        attributes[.link] = span.link
-        result.addAttributes(attributes, range: NSRange(location: 0, length: result.length))
+        return attachment(cell, font: font, source: span.text, link: span.link)
+    }
+
+    /// `source`: what it is copied as.
+    private func attachment(_ cell: NSTextAttachmentCell, font: NSFont, source: String? = nil, link: URL? = nil) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = cell
+        var attributes: [NSAttributedString.Key: Any] = [.font: font]
+        attributes[.markdownSource] = source
+        attributes[.link] = link
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttributes(attributes, range: result.fullRange)
         return result
     }
 
-    private func attachment(_ cell: NSTextAttachmentCell) -> NSTextAttachment {
-        let attachment = NSTextAttachment()
-        attachment.attachmentCell = cell
-        return attachment
-    }
-
-    private func localImage(_ span: MarkdownSpan) -> NSTextAttachment? {
+    private func localImage(_ span: MarkdownSpan) -> ImageCell? {
         guard let url = span.image, url.scheme == nil || url.isFileURL,
               let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0 else { return nil }
-        return attachment(ImageCell(image: image, width: span.imageWidth, height: span.imageHeight))
+        return ImageCell(image: image, width: span.imageWidth, height: span.imageHeight)
     }
 
     private func markerText(_ marker: MarkdownBlock.Marker) -> NSAttributedString {
@@ -280,7 +277,7 @@ struct MarkdownRenderer {
             attachment.bounds = NSRect(origin: NSPoint(x: 0, y: (font.descender * 0.75).rounded()), size: attachment.image?.size ?? .zero)
             let result = NSMutableAttributedString(attachment: attachment)
             result.append(NSAttributedString(string: "\t"))
-            result.addAttributes(attributes, range: NSRange(location: 0, length: result.length))
+            result.addAttributes(attributes, range: result.fullRange)
             return result
         }
     }
@@ -330,17 +327,17 @@ struct MarkdownRenderer {
                 let cell = NSTextTableBlock(table: textTable, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
                 cell.verticalAlignment = .topAlignment
                 cell.setValue(widths[column], type: .percentageValueType, for: .width)
-                cell.setWidth((em * 0.5).rounded(), type: .absoluteValueType, for: .padding, edge: .minY)
-                cell.setWidth((em * 0.5).rounded(), type: .absoluteValueType, for: .padding, edge: .maxY)
+                cell.set((em * 0.5).rounded(), .padding, .minY)
+                cell.set((em * 0.5).rounded(), .padding, .maxY)
                 if column < table.alignments.count - 1 {
-                    cell.setWidth(gap, type: .absoluteValueType, for: .padding, edge: .maxX)
+                    cell.set(gap, .padding, .maxX)
                 }
                 // AppKit ignores margins of the table itself.
-                if column == 0 { cell.setWidth(indent, type: .absoluteValueType, for: .margin, edge: .minX) }
+                if column == 0 { cell.set(indent, .margin, .minX) }
                 if row == texts.count - 1 {
-                    cell.setWidth(spacing, type: .absoluteValueType, for: .margin, edge: .maxY)
+                    cell.set(spacing, .margin, .maxY)
                 } else {
-                    cell.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                    cell.set(1, .border, .maxY)
                     cell.setBorderColor(Palette.hairline, for: .maxY)
                 }
                 let style = NSMutableParagraphStyle()
@@ -349,7 +346,7 @@ struct MarkdownRenderer {
                 style.alignment = Self.textAlignment(table.alignments[column])
                 let text = NSMutableAttributedString(attributedString: content)
                 text.append(NSAttributedString(string: "\n", attributes: [.font: font]))
-                text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+                text.addAttribute(.paragraphStyle, value: style, range: text.fullRange)
                 result.append(text)
             }
         }
@@ -359,29 +356,33 @@ struct MarkdownRenderer {
     /// more text share the rest. In percent, so tables follow the width of the window.
     private func columnWidths(_ rows: [[NSAttributedString]], gap: CGFloat, available: CGFloat) -> [CGFloat] {
         let count = rows.first?.count ?? 0
-        var (longestWords, texts) = (Array(repeating: em, count: count), Array(repeating: em, count: count))
-        for row in rows {
+        let sizes = rows.map { row in row.map { $0.size().width.rounded(.up) + 2 } }
+        var texts = Array(repeating: em, count: count)
+        for row in sizes {
+            for (column, size) in row.enumerated() { texts[column] = max(texts[column], size) }
+        }
+        for column in 0..<max(0, count - 1) { texts[column] += gap }
+        let most = texts.reduce(0, +)
+        guard most > available else { return texts.map { $0 / available * 100 } }
+
+        var (longestWords, widest) = (Array(repeating: em, count: count), Array(repeating: em, count: count))
+        for (row, sizes) in zip(rows, sizes) {
             for (column, text) in row.enumerated() {
-                texts[column] = max(texts[column], text.size().width.rounded(.up) + 2)
-                guard texts[column] > longestWords[column] else { continue }
+                widest[column] = max(widest[column], sizes[column])
+                guard widest[column] > longestWords[column] else { continue }
                 text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
                     let word = text.attributedSubstring(from: NSRange(range, in: text.string))
                     longestWords[column] = max(longestWords[column], word.size().width.rounded(.up) + 8)
                 }
-                text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                text.enumerateAttribute(.attachment, in: text.fullRange) { value, _, _ in
                     guard let cell = (value as? NSTextAttachment)?.attachmentCell as? MathCell else { return }
                     longestWords[column] = max(longestWords[column], cell.cellSize().width + 2)
                 }
             }
         }
-        for column in 0..<max(0, count - 1) {
-            texts[column] += gap
-            longestWords[column] += gap
-        }
-        let (least, most) = (longestWords.reduce(0, +), texts.reduce(0, +))
-        let widths = if most <= available {
-            texts
-        } else if least >= available {
+        for column in 0..<max(0, count - 1) { longestWords[column] += gap }
+        let least = longestWords.reduce(0, +)
+        let widths = if least >= available {
             capped(longestWords, total: available)
         } else {
             zip(longestWords, texts).map { $0 + ($1 - $0) * (available - least) / (most - least) }
@@ -413,7 +414,17 @@ extension NSFont {
     }
 }
 
+extension NSAttributedString {
+    var fullRange: NSRange { NSRange(location: 0, length: length) }
+}
+
 // MARK: - Text blocks
+
+private extension NSTextBlock {
+    func set(_ value: CGFloat, _ layer: NSTextBlock.Layer, _ edge: NSRectEdge) {
+        setWidth(value, type: .absoluteValueType, for: layer, edge: edge)
+    }
+}
 
 /// A block that draws its own background, inside its margins.
 class DrawnBlock: NSTextBlock {
@@ -439,10 +450,6 @@ class DrawnBlock: NSTextBlock {
         rect.size.width -= width(for: .margin, edge: .minX)
         rect.size.height -= width(for: .margin, edge: .maxY)
         return rect
-    }
-
-    fileprivate func set(_ value: CGFloat, _ layer: NSTextBlock.Layer, _ edge: NSRectEdge) {
-        setWidth(value, type: .absoluteValueType, for: layer, edge: edge)
     }
 }
 
@@ -474,8 +481,6 @@ private final class QuoteBlock: DrawnBlock {
         NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 2, height: rect.height), xRadius: 1, yRadius: 1).fill()
     }
 }
-
-private final class MetadataBlock: DrawnBlock {}
 
 private final class RuleBlock: DrawnBlock {
     convenience init(indent: CGFloat, spacing: CGFloat) {

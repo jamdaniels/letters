@@ -97,7 +97,7 @@ public enum SessionStore {
         sibling(of: url, suffix: "backup")
     }
 
-    public static func load(from url: URL = defaultSessionURL()) -> SessionLoadResult {
+    public static func load(from url: URL) -> SessionLoadResult {
         guard FileManager.default.fileExists(atPath: url.path) else {
             if let backup = try? decode(Data(contentsOf: backupURL(for: url))) {
                 return SessionLoadResult(session: backup, status: .recovered(skippedEntries: backup.skippedEntries), damagedCopyURL: nil)
@@ -129,7 +129,7 @@ public enum SessionStore {
     }
 
     /// Atomically writes the session to `url` only; never touches linked documents.
-    public static func save(_ session: SessionData, to url: URL = defaultSessionURL()) throws {
+    public static func save(_ session: SessionData, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

@@ -14,14 +14,6 @@ struct DiagramTests {
         DiagramStore.shared.executable = executable
     }
 
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<250 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
-    }
-
     @Test func onlyRealDiagramsAreDrawn() async {
         #expect(await DiagramHelper.draw("flowchart LR\nA --> B", with: executable) != nil)
         #expect(await DiagramHelper.draw("no diagram", with: executable) == nil)

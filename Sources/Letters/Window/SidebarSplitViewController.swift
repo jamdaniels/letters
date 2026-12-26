@@ -75,11 +75,7 @@ final class SidebarDividerView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect, .enabledDuringMouseDrag],
-            owner: self
-        ))
+        trackMouse([.mouseMoved, .cursorUpdate, .enabledDuringMouseDrag])
     }
 
     @available(*, unavailable)
@@ -89,10 +85,6 @@ final class SidebarDividerView: NSView {
     private var dragRect: NSRect {
         guard let splitView else { return .zero }
         return bounds.intersection(NSRect(x: 0, y: convert(splitView.bounds, from: splitView).minY, width: bounds.width, height: splitView.bounds.height))
-    }
-
-    private func isInDragRect(_ event: NSEvent) -> Bool {
-        dragRect.contains(convert(event.locationInWindow, from: nil))
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -116,7 +108,7 @@ final class SidebarDividerView: NSView {
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
     private func updateCursor(_ event: NSEvent) {
-        isHovered = isInDragRect(event)
+        isHovered = dragRect.contains(convert(event.locationInWindow, from: nil))
         if isHovered { NSCursor.columnResize.set() }
     }
 

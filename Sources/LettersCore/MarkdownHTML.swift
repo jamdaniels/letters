@@ -40,6 +40,9 @@ struct MarkdownHTMLReader {
     private var line = 1
     /// Own IDs count down, those of the Markdown parser count up.
     private var lastID = 0
+    // A pattern written where it is used would be compiled every time.
+    private let whitespace = /[ \t\n]+/
+    private let trailingSpace = /[ \u{2028}]+$/
 
     // MARK: - Markdown
 
@@ -53,7 +56,7 @@ struct MarkdownHTMLReader {
         var block = block
         block.containers = containers
         block.alignment = alignment
-        if block.kind == .paragraph, let level = frames.last(where: { $0.headingLevel != nil })?.headingLevel {
+        if block.kind == .paragraph, let level = headingLevel {
             block.kind = .heading(level: level)
         }
         blocks.append(block)
@@ -128,7 +131,7 @@ struct MarkdownHTMLReader {
             spans.append(MarkdownSpan(text: MarkdownHTMLScanner.unescape(text)))
             return
         }
-        var text = MarkdownHTMLScanner.unescape(text.replacing(/[ \t\n]+/, with: " "))
+        var text = MarkdownHTMLScanner.unescape(text.replacing(whitespace, with: " "))
         if text.hasPrefix(" "), spans.last.map({ $0.image == nil && ($0.text.hasSuffix(" ") || $0.text.hasSuffix("\u{2028}")) }) ?? true {
             text.removeFirst()
         }
@@ -217,6 +220,7 @@ struct MarkdownHTMLReader {
     // MARK: - Open tags
 
     private var alignment: MarkdownBlock.Alignment { frames.last { $0.alignment != nil }?.alignment ?? .left }
+    private var headingLevel: Int? { frames.last { $0.headingLevel != nil }?.headingLevel }
     private var isPreformatted: Bool { frames.contains { $0.name == "pre" } }
 
     private var containers: [MarkdownBlock.Container] {
@@ -255,7 +259,7 @@ struct MarkdownHTMLReader {
     private mutating func flush() {
         defer { spans = [] }
         while let last = spans.last, last.image == nil, !isPreformatted {
-            let text = last.text.replacing(/[ \u{2028}]+$/, with: "")
+            let text = last.text.replacing(trailingSpace, with: "")
             if text.isEmpty { spans.removeLast(); continue }
             spans[spans.count - 1].text = text
             break
@@ -272,7 +276,7 @@ struct MarkdownHTMLReader {
         if isPreformatted {
             block.kind = .code(language: nil)
             block.spans = [MarkdownSpan(text: spans.map(\.text).joined().trimmingCharacters(in: .newlines))]
-        } else if let level = frames.last(where: { $0.headingLevel != nil })?.headingLevel {
+        } else if let level = headingLevel {
             block.kind = .heading(level: level)
         }
         blocks.append(block)
@@ -337,6 +341,17 @@ enum MarkdownHTMLScanner {
     }
 
     static func scan(_ html: String, _ body: (Token) -> Void) {
+        // Compiled once, not for every tag.
+        let tagPattern = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/
+        let attributePattern = /([A-Za-z_:@][\w:.@-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/
+        func attributes(_ text: Substring) -> [String: String] {
+            var result: [String: String] = [:]
+            for match in text.matches(of: attributePattern) {
+                let value = match.2 ?? match.3 ?? match.4 ?? ""
+                result[match.1.lowercased()] = String(value)
+            }
+            return result
+        }
         var rest = html[...]
         var text = ""
         func endText() {
@@ -350,7 +365,7 @@ enum MarkdownHTMLScanner {
                 rest = rest.firstRange(of: "-->").map { rest[$0.upperBound...] } ?? ""
             } else if rest.hasPrefix("<!") || rest.hasPrefix("<?") {
                 rest = rest.firstIndex(of: ">").map { rest[rest.index(after: $0)...] } ?? ""
-            } else if let match = rest.prefixMatch(of: /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/) {
+            } else if let match = rest.prefixMatch(of: tagPattern) {
                 endText()
                 body(.tag(Tag(name: match.2.lowercased(), isClosing: !match.1.isEmpty, attributes: attributes(match.3))))
                 rest = rest[match.range.upperBound...]
@@ -361,15 +376,6 @@ enum MarkdownHTMLScanner {
         }
         text += rest
         endText()
-    }
-
-    private static func attributes(_ text: Substring) -> [String: String] {
-        var result: [String: String] = [:]
-        for match in text.matches(of: /([A-Za-z_:@][\w:.@-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/) {
-            let value = match.2 ?? match.3 ?? match.4 ?? ""
-            result[match.1.lowercased()] = String(value)
-        }
-        return result
     }
 
     private static let entities = [

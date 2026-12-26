@@ -21,6 +21,14 @@ enum Palette {
         }
     }
 
+    /// Black in light mode, white in dark mode.
+    private static func overlay(light: CGFloat, dark: CGFloat, highContrastLight: CGFloat, highContrastDark: CGFloat) -> NSColor {
+        dynamic(
+            light: NSColor(white: 0, alpha: light), dark: NSColor(white: 1, alpha: dark),
+            highContrastLight: NSColor(white: 0, alpha: highContrastLight), highContrastDark: NSColor(white: 1, alpha: highContrastDark)
+        )
+    }
+
     static let bg = dynamic(light: srgb(0xFAF9F7), dark: srgb(0x1E1F22))
 
     /// Over the sidebar's glass, to keep its text readable on any desktop, and over the title bar's blur.
@@ -32,33 +40,13 @@ enum Palette {
     )
 
     /// Fill of flat buttons and selected files.
-    static let tabTrack = dynamic(
-        light: NSColor(white: 0, alpha: 0.06),
-        dark: NSColor(white: 1, alpha: 0.07),
-        highContrastLight: NSColor(white: 0, alpha: 0.12),
-        highContrastDark: NSColor(white: 1, alpha: 0.14)
-    )
+    static let tabTrack = overlay(light: 0.06, dark: 0.07, highContrastLight: 0.12, highContrastDark: 0.14)
     /// Fill of the active tab and of flat buttons under the mouse.
-    static let tabTrackHover = dynamic(
-        light: NSColor(white: 0, alpha: 0.1),
-        dark: NSColor(white: 1, alpha: 0.12),
-        highContrastLight: NSColor(white: 0, alpha: 0.18),
-        highContrastDark: NSColor(white: 1, alpha: 0.2)
-    )
+    static let tabTrackHover = overlay(light: 0.1, dark: 0.12, highContrastLight: 0.18, highContrastDark: 0.2)
     /// A dragged tab. Opaque, so the tabs under it don't show through.
     static let tabRaised = dynamic(light: srgb(0xFFFFFF), dark: srgb(0x4E5053), highContrastDark: srgb(0x6D6E71))
-    static let tabRaisedBorder = dynamic(
-        light: NSColor(white: 0, alpha: 0.1),
-        dark: NSColor(white: 1, alpha: 0.1),
-        highContrastLight: NSColor(white: 0, alpha: 0.3),
-        highContrastDark: NSColor(white: 1, alpha: 0.3)
-    )
-    static let tabHover = dynamic(
-        light: NSColor(white: 0, alpha: 0.04),
-        dark: NSColor(white: 1, alpha: 0.055),
-        highContrastLight: NSColor(white: 0, alpha: 0.08),
-        highContrastDark: NSColor(white: 1, alpha: 0.11)
-    )
+    static let tabRaisedBorder = overlay(light: 0.1, dark: 0.1, highContrastLight: 0.3, highContrastDark: 0.3)
+    static let tabHover = overlay(light: 0.04, dark: 0.055, highContrastLight: 0.08, highContrastDark: 0.11)
 
     // Contrast against `bg`: textSecondary 5.3 / 6.1, textMuted 4.9, placeholder 4.55 (≥ 7 with Increase Contrast).
     static let text = dynamic(light: srgb(0x1F2024), dark: srgb(0xE8EAEE))
@@ -87,26 +75,11 @@ enum Palette {
     )
 
     /// Behind code in Markdown.
-    static let codeFill = dynamic(
-        light: NSColor(white: 0, alpha: 0.04),
-        dark: NSColor(white: 1, alpha: 0.05),
-        highContrastLight: NSColor(white: 0, alpha: 0.08),
-        highContrastDark: NSColor(white: 1, alpha: 0.1)
-    )
+    static let codeFill = overlay(light: 0.04, dark: 0.05, highContrastLight: 0.08, highContrastDark: 0.1)
     /// The sidebar's edge, and table rows, quotes and rules in Markdown.
-    static let hairline = dynamic(
-        light: NSColor(white: 0, alpha: 0.1),
-        dark: NSColor(white: 1, alpha: 0.12),
-        highContrastLight: NSColor(white: 0, alpha: 0.35),
-        highContrastDark: NSColor(white: 1, alpha: 0.35)
-    )
+    static let hairline = overlay(light: 0.1, dark: 0.12, highContrastLight: 0.35, highContrastDark: 0.35)
     /// The sidebar's edge under the mouse.
-    static let hairlineHover = dynamic(
-        light: NSColor(white: 0, alpha: 0.22),
-        dark: NSColor(white: 1, alpha: 0.26),
-        highContrastLight: NSColor(white: 0, alpha: 0.55),
-        highContrastDark: NSColor(white: 1, alpha: 0.55)
-    )
+    static let hairlineHover = overlay(light: 0.22, dark: 0.26, highContrastLight: 0.55, highContrastDark: 0.55)
 
     // Code: a few muted hues, all at least 4.5 against `bg`; everything else keeps the text color.
     static let codeKeyword = dynamic(light: srgb(0x8A4A6C), dark: srgb(0xCBA3BA))
@@ -183,31 +156,6 @@ extension NSImage {
         }
         guard total > 0, let bitmap = context.makeImage() else { return nil }
         return (bitmap, NSPoint(x: x / total / scale, y: y / total / scale))
-    }
-}
-
-extension NSButton {
-    /// Native SF Symbol button with a hover-only accessory bezel.
-    static func makeSymbolButton(
-        symbolName: String,
-        pointSize: CGFloat = 13,
-        weight: NSFont.Weight = .regular,
-        tooltip: String,
-        target: AnyObject?,
-        action: Selector?
-    ) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.isBordered = true
-        button.bezelStyle = .accessoryBarAction
-        button.showsBorderOnlyWhileMouseInside = true
-        button.imagePosition = .imageOnly
-        button.toolTip = tooltip
-        button.target = target
-        button.action = action
-        button.image = .symbol(symbolName, pointSize: pointSize, weight: weight, label: tooltip)
-        button.contentTintColor = Palette.textSecondary
-        return button
     }
 }
 

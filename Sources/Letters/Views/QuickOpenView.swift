@@ -37,7 +37,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
 
     private let glass = NSGlassEffectView()
     private let field = NSTextField()
-    private let line = NSBox()
+    private let line = NSBox(fill: .separatorColor)
     private let emptyLabel = NSTextField(labelWithString: "No Matching Files")
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
@@ -71,10 +71,6 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         field.isAutomaticTextCompletionEnabled = false
         field.delegate = self
         field.setAccessibilityLabel("Open File")
-
-        line.boxType = .custom
-        line.borderWidth = 0
-        line.fillColor = .separatorColor
 
         emptyLabel.font = .systemFont(ofSize: 14)
         emptyLabel.textColor = .secondaryLabelColor
@@ -154,7 +150,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         search()
         isHidden = false
         alphaValue = 0
-        fade(to: 1)
+        fade(to: 1, duration: 0.12)
         window?.makeFirstResponder(field)
         scan()
     }
@@ -164,13 +160,6 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         scanTask = nil
         searchTask?.cancel()
         isHidden = true
-    }
-
-    private func fade(to alpha: CGFloat) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
-            animator().alphaValue = alpha
-        }
     }
 
     // MARK: - Searching
@@ -188,7 +177,15 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
 
     // Off the main actor.
     private nonisolated static func files(in folder: URL) async -> [SearchableFile] {
-        FileSearch.files(in: folder, where: DocumentKind.isOpenable(fileName:))
+        // Only the extension matters, and a large folder has few different ones.
+        var known: [String: Bool] = [:]
+        return FileSearch.files(in: folder) { name in
+            let fileExtension = (name as NSString).pathExtension
+            if let isOpenable = known[fileExtension] { return isOpenable }
+            let isOpenable = DocumentKind.isOpenable(fileName: name)
+            known[fileExtension] = isOpenable
+            return isOpenable
+        }
     }
 
     private nonisolated static func matches(for query: String, recent: [SearchableFile], files: [SearchableFile]) async -> [FileMatch] {
@@ -395,44 +392,12 @@ private final class QuickOpenCell: NSTableCellView {
     }
 }
 
-/// A soft fill for the selection and a fainter one on hover, like in the sidebar.
-private final class QuickOpenRowView: NSTableRowView {
-    static let identifier = NSUserInterfaceItemIdentifier("row")
-    private var isHovered = false {
-        didSet { if isHovered != oldValue { needsDisplay = true } }
-    }
+/// Like in the sidebar, but rounder and with a stronger selection.
+private final class QuickOpenRowView: HoverRowView {
+    override var selectionColor: NSColor { Palette.tabTrackHover }
 
-    init() {
-        super.init(frame: .zero)
-        identifier = Self.identifier
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        isHovered = false
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-
-    override var isEmphasized: Bool {
-        get { false }
-        set {}
-    }
-
-    override func drawBackground(in dirtyRect: NSRect) {
-        if isHovered && !isSelected { fill(Palette.tabHover) }
-    }
-
-    override func drawSelection(in dirtyRect: NSRect) { fill(Palette.tabTrackHover) }
-
-    private func fill(_ color: NSColor) {
-        color.setFill()
+    override func highlightPath() -> NSBezierPath {
         let rect = bounds.insetBy(dx: QuickOpenView.inset, dy: 0)
-        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+        return NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
     }
 }

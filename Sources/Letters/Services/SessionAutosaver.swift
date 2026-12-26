@@ -10,9 +10,9 @@ struct SessionSavingDisabledError: LocalizedError {
 /// succeeds again.
 @MainActor
 final class SessionAutosaver {
-    let url: URL
+    private let url: URL
     /// False when saving would replace a damaged session that couldn't be preserved.
-    private(set) var isEnabled: Bool
+    private var isEnabled: Bool
     var onFailure: ((any Error) -> Void)?
 
     private let snapshot: () -> SessionData

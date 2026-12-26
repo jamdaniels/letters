@@ -9,12 +9,9 @@ final class TitleBarBackground: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         alphaValue = 0
-        let (tint, line) = (NSBox(), NSBox())
-        for (box, color) in [(tint, Palette.glassTint), (line, Palette.hairline)] {
+        let (tint, line) = (NSBox(fill: Palette.glassTint), NSBox(fill: Palette.hairline))
+        for box in [tint, line] {
             box.translatesAutoresizingMaskIntoConstraints = false
-            box.boxType = .custom
-            box.borderWidth = 0
-            box.fillColor = color
             addSubview(box)
         }
         NSLayoutConstraint.activate([
@@ -39,12 +36,6 @@ final class TitleBarBackground: NSVisualEffectView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     var isShown = false {
-        didSet {
-            guard isShown != oldValue else { return }
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
-                animator().alphaValue = isShown ? 1 : 0
-            }
-        }
+        didSet { if isShown != oldValue { fade(to: isShown ? 1 : 0, duration: 0.2) } }
     }
 }

@@ -95,10 +95,7 @@ enum CodeHighlighter {
     /// The innermost scope that has a color. Names of functions and variables keep the text color.
     private static func role(of scopes: [String]) -> Role? {
         for scope in scopes.reversed() {
-            switch scope {
-            case "title.class", "title.class.inherited": return .type
-            default: break
-            }
+            if scope == "title.class" || scope == "title.class.inherited" { return .type }
             switch scope.prefix(while: { $0 != "." }) {
             case "comment", "quote", "meta", "doctag": return .comment
             case "keyword", "name", "selector-tag": return .keyword

@@ -33,7 +33,7 @@ final class NoticeView: NSGlassEffectView {
         hideTask?.cancel()
         label.stringValue = message
         isHidden = false
-        fade(to: 1)
+        fade(to: 1, duration: 0.15)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
             .announcement: message,
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
@@ -41,7 +41,7 @@ final class NoticeView: NSGlassEffectView {
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            self?.fade(to: 0)
+            self?.fade(to: 0, duration: 0.15)
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             self?.isHidden = true
@@ -52,12 +52,5 @@ final class NoticeView: NSGlassEffectView {
         hideTask?.cancel()
         isHidden = true
         alphaValue = 0
-    }
-
-    private func fade(to alpha: CGFloat) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            animator().alphaValue = alpha
-        }
     }
 }

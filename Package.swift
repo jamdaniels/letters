@@ -7,7 +7,6 @@ let package = Package(
         .macOS("26.0"),
     ],
     products: [
-        .library(name: "LettersCore", targets: ["LettersCore"]),
         .executable(name: "letters", targets: ["Letters"]),
     ],
     dependencies: [

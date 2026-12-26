@@ -28,11 +28,6 @@ final class LiveReloadWindowTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func views<V: NSView>(_ type: V.Type, in view: NSView?) -> [V] {
-        guard let view else { return [] }
-        return (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
-    }
-
     private var window: NSWindow? { controller.window }
     private var scrollView: EditorScrollView? {
         views(EditorScrollView.self, in: window?.contentView).first { $0.documentView is DocumentTextView || $0.documentView is WKWebView }
@@ -48,14 +43,6 @@ final class LiveReloadWindowTests {
         controller.openFiles(urls: [folder.appending(path: name)])
         #expect(await eventually { self.window?.title == name })
         try await Task.sleep(for: .milliseconds(700))
-    }
-
-    private func eventually(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<250 {
-            if await condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
     }
 
     private func answer(_ title: String) async throws {

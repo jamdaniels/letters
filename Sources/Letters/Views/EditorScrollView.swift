@@ -10,9 +10,15 @@ final class EditorScrollView: NSScrollView {
     static let bottomFade: CGFloat = 48
 
     private let fade = CAGradientLayer()
+    /// What `fade` was last set up for.
+    private var fadeState: [CGFloat] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
         automaticallyAdjustsContentInsets = false
         wantsLayer = true
         layer?.mask = fade
@@ -48,10 +54,7 @@ final class EditorScrollView: NSScrollView {
     }
 
     /// Scrolls back from beyond the end of the content, e.g. after it got shorter.
-    func scrollIntoBounds() {
-        contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds).origin)
-        reflectScrolledClipView(contentView)
-    }
+    func scrollIntoBounds() { scroll(toConstrained: contentView.bounds) }
 
     override func layout() {
         super.layout()
@@ -73,8 +76,11 @@ final class EditorScrollView: NSScrollView {
         let bottom = 1 - min(1, max(0, below / Self.bottomFade))
         // Nothing but scrolled content is ever below the title bar, except for a page, which draws its background there.
         let top = titleBarHeight > 0 ? 0 : 1 - min(1, max(0, scrollOffset / Self.topFade))
-        let middle = titleBarHeight > 0 ? 0.2 : (1 + top) / 2
         let isFlipped = layer.contentsAreFlipped()
+        let state = [top, bottom, titleBarHeight, layer.bounds.width, layer.bounds.height, isFlipped ? 1 : 0]
+        guard state != fadeState else { return }
+        fadeState = state
+        let middle = titleBarHeight > 0 ? 0.2 : (1 + top) / 2
         let end = (titleBarHeight > 0 ? titleBarHeight : Self.topFade) / bounds.height
         let colors = [top, middle, 1, 1, bottom].map { NSColor(white: 0, alpha: $0).cgColor }
         CATransaction.begin()

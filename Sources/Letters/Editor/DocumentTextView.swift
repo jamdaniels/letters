@@ -238,10 +238,8 @@ class DocumentTextView: NSTextView {
         guard let layoutManager, let scrollView = editorScrollView, let length = textStorage?.length, length > 0 else { return }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(character, length - 1))
         let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textContainerOrigin.y
-        let clipView = scrollView.contentView
         let target = NSPoint(x: 0, y: character == 0 ? -scrollView.contentInsets.top : line - scrollView.topClearance)
-        clipView.scroll(to: clipView.constrainBoundsRect(NSRect(origin: target, size: clipView.bounds.size)).origin)
-        scrollView.reflectScrolledClipView(clipView)
+        scrollView.scroll(toConstrained: NSRect(origin: target, size: scrollView.contentView.bounds.size))
     }
 
     /// Keeps the caret and Find matches out of the fades and clear of the buttons.
@@ -300,20 +298,15 @@ class DocumentTextView: NSTextView {
     }
 
     private func showsArrowCursor(_ event: NSEvent) -> Bool {
+        let location = event.locationInWindow
+        let hit = window?.contentView?.hitTest(location)
         // Quick Open has its own cursors.
-        if isUnderQuickOpen(event.locationInWindow) { return true }
-        guard isCovered(event.locationInWindow) || isOverButton(event.locationInWindow) || isOverScroller(event.locationInWindow) else { return false }
+        if sequence(first: hit, next: { $0?.superview }).contains(where: { $0 is QuickOpenView }) { return true }
+        // The title bar, or a button that floats over the text.
+        let isCovered = !uncoveredRect.contains(convert(location, from: nil)) || hit is GlassButton
+        guard isCovered || isOverButton(location) || isOverScroller(location) else { return false }
         NSCursor.arrow.set()
         return true
-    }
-
-    /// Whether the title bar or a button that floats over the text is at a point in the window.
-    private func isCovered(_ location: NSPoint) -> Bool {
-        !uncoveredRect.contains(convert(location, from: nil)) || window?.contentView?.hitTest(location) is GlassButton
-    }
-
-    private func isUnderQuickOpen(_ location: NSPoint) -> Bool {
-        sequence(first: window?.contentView?.hitTest(location), next: { $0?.superview }).contains { $0 is QuickOpenView }
     }
 
     /// Whether a button of the view is at a point in the window.

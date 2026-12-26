@@ -24,9 +24,8 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) { fill(menu, with: Self.urls) }
-
-    func fill(_ menu: NSMenu, with urls: [URL]) {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let urls = Self.urls
         menu.removeAllItems()
         let names = Dictionary(grouping: urls, by: \.lastPathComponent)
         for url in urls {
@@ -34,8 +33,7 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
             // The folder tells items of the same name apart.
             let isUnique = names[name]?.count == 1
             let title = isUnique ? name : "\(name) — \(url.deletingLastPathComponent().lastPathComponent)"
-            let item = menu.addItem(withTitle: title, action: #selector(AppDelegate.openRecent(_:)), keyEquivalent: "")
-            item.target = target
+            let item = menu.add(title, #selector(AppDelegate.openRecent(_:)), target: target)
             item.representedObject = url
             item.toolTip = (url.path as NSString).abbreviatingWithTildeInPath
             let icon = NSWorkspace.shared.icon(forFile: url.path)
@@ -43,8 +41,7 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
             item.image = icon
         }
         if !urls.isEmpty { menu.addItem(.separator()) }
-        let clear = menu.addItem(withTitle: "Clear Menu", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "")
-        clear.target = NSDocumentController.shared
+        menu.add("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)), target: NSDocumentController.shared)
     }
 
     /// Without this, every shortcut would look up the recent items.

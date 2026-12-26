@@ -6,12 +6,8 @@ import Testing
 /// Shows an image of this size in a view of 800 × 600 with a title bar of 50. The image can be 752 × 502.
 @MainActor
 private func makeView(width: Int, height: Int) throws -> ImageDocumentView {
-    let bitmap = try #require(NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
-        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-    ))
     let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
-    try #require(bitmap.representation(using: .png, properties: [:])).write(to: file)
+    try png(width: width, height: height).write(to: file)
     defer { try? FileManager.default.removeItem(at: file) }
     // The window shows an image before it gives the view its size.
     let view = ImageDocumentView()

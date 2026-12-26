@@ -12,9 +12,7 @@ enum MainMenu {
         app.addItem(.separator())
         app.add("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: appDelegate)
         app.addItem(.separator())
-        let services = NSMenu(title: "Services")
-        app.addItem(withTitle: "Services", action: nil, keyEquivalent: "").submenu = services
-        NSApp.servicesMenu = services
+        NSApp.servicesMenu = app.addSubmenu("Services")
         app.addItem(.separator())
         app.add("Hide Letters", #selector(NSApplication.hide(_:)), "h")
         app.add("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
@@ -81,8 +79,8 @@ enum MainMenu {
     }
 }
 
-private extension NSMenu {
-    func addSubmenu(_ title: String) -> NSMenu {
+extension NSMenu {
+    fileprivate func addSubmenu(_ title: String) -> NSMenu {
         let menu = NSMenu(title: title)
         addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
         return menu

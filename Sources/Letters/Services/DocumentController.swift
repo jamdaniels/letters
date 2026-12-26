@@ -188,11 +188,12 @@ final class DocumentController {
         conflicts.remove(id)
         guard document.version != tab.diskVersion else { return }
 
-        let alert = NSAlert()
-        alert.messageText = "“\(tab.title)” was changed by another app"
-        alert.informativeText = "You have unsaved edits. If you keep them, saving replaces the other version. If you reload, your edits are lost."
-        alert.addButton(withTitle: "Keep Edits")
-        alert.addButton(withTitle: "Reload").hasDestructiveAction = true
+        let alert = NSAlert(
+            "“\(tab.title)” was changed by another app",
+            "You have unsaved edits. If you keep them, saving replaces the other version. If you reload, your edits are lost.",
+            buttons: ["Keep Edits", "Reload"]
+        )
+        alert.buttons[1].hasDestructiveAction = true
         let reloads = await alert.present(for: delegate?.window) == .alertSecondButtonReturn
         // It may have changed again in the meantime.
         let latest = (try? await Self.read(url)) ?? document
@@ -219,7 +220,7 @@ final class DocumentController {
 
         var overwrite = false
         while let tab = tabs.tab(id: id) {
-            if let saved = await write(tab, to: url, expecting: tab.diskVersion, overwrite: overwrite) {
+            if let saved = await write(tab, to: url, overwrite: overwrite) {
                 return saved
             }
             switch await askAboutConflict(title: tab.title) {
@@ -250,27 +251,23 @@ final class DocumentController {
 
         if let index = tabs.indexOfTab(linkedTo: url, excluding: id) {
             let otherID = tabs.tabs[index].id
-            let alert = NSAlert()
-            alert.messageText = "“\(url.lastPathComponent)” is open in another tab"
-            alert.informativeText = "Replacing it closes that tab."
-            alert.addButton(withTitle: "Replace")
-            alert.addButton(withTitle: "Cancel")
+            let alert = NSAlert("“\(url.lastPathComponent)” is open in another tab", "Replacing it closes that tab.", buttons: ["Replace", "Cancel"])
             guard await alert.present(for: window) == .alertFirstButtonReturn, await close([otherID]) else { return false }
         }
 
         guard let tab = tabs.tab(id: id), savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
-        guard await write(tab, to: url, expecting: nil, overwrite: true) == true else { return false }
+        guard await write(tab, to: url, overwrite: true) == true else { return false }
         delegate?.documentWasOpened(url)
         return true
     }
 
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
-    private func write(_ tab: TabRecord, to url: URL, expecting expected: FileVersion?, overwrite: Bool) async -> Bool? {
+    private func write(_ tab: TabRecord, to url: URL, overwrite: Bool) async -> Bool? {
         let text = tab.content
         let encoding = tab.encoding
         do {
-            guard case .written(let version) = try await Self.write(text, encoding: encoding, to: url, expecting: expected, overwrite: overwrite) else { return nil }
+            guard let version = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
             tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
             notify()
             return true
@@ -285,13 +282,11 @@ final class DocumentController {
     }
 
     private func askAboutConflict(title: String) async -> NSApplication.ModalResponse {
-        let alert = NSAlert()
-        alert.messageText = "“\(title)” changed on disk"
-        alert.informativeText = "It was changed by another app since you opened it."
-        alert.addButton(withTitle: "Save As…")
-        alert.addButton(withTitle: "Reload")
-        alert.addButton(withTitle: "Overwrite").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
+        let alert = NSAlert(
+            "“\(title)” changed on disk", "It was changed by another app since you opened it.",
+            buttons: ["Save As…", "Reload", "Overwrite", "Cancel"]
+        )
+        alert.buttons[2].hasDestructiveAction = true
         return await alert.present(for: delegate?.window)
     }
 
@@ -358,12 +353,10 @@ final class DocumentController {
     }
 
     private func askToSave(title: String) async -> NSApplication.ModalResponse {
-        let alert = NSAlert()
-        alert.messageText = "Save changes to “\(title)”?"
-        alert.informativeText = "Your changes will be lost if you don’t save them."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+        let alert = NSAlert(
+            "Save changes to “\(title)”?", "Your changes will be lost if you don’t save them.", buttons: ["Save", "Cancel", "Don’t Save"]
+        )
+        alert.buttons[2].hasDestructiveAction = true
         return await alert.present(for: delegate?.window)
     }
 
@@ -396,45 +389,27 @@ final class DocumentController {
     // MARK: - Helpers
 
     func presentError(_ error: any Error, title: String) async {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = error.localizedDescription
-        _ = await alert.present(for: delegate?.window)
-    }
-
-    private enum WriteOutcome: Sendable {
-        case written(FileVersion)
-        case conflict
+        _ = await NSAlert(title, error.localizedDescription).present(for: delegate?.window)
     }
 
     private static func read(_ url: URL) async throws -> LoadedDocument {
         try await Task.detached(priority: .userInitiated) { try DiskFileIO.readDocument(at: url) }.value
     }
 
-    /// Unless overwriting, an existing file whose version isn't `expected` is a conflict. A missing file is recreated.
+    /// Unless overwriting, an existing file whose version isn't `expected` is a conflict, reported as
+    /// nil. A missing file is recreated.
     private static func write(
         _ text: String,
         encoding: TextEncoding,
         to url: URL,
         expecting expected: FileVersion?,
         overwrite: Bool
-    ) async throws -> WriteOutcome {
+    ) async throws -> FileVersion? {
         try await Task.detached(priority: .userInitiated) {
             if !overwrite, let current = DiskFileIO.currentVersion(of: url), current != expected {
-                return .conflict
+                return nil
             }
-            return .written(try DiskFileIO.writeDocument(text, encoding: encoding, to: url))
+            return try DiskFileIO.writeDocument(text, encoding: encoding, to: url)
         }.value
-    }
-}
-
-extension NSAlert {
-    /// As a sheet on a visible window, otherwise app-modal.
-    func present(for window: NSWindow?) async -> NSApplication.ModalResponse {
-        if let window, window.isVisible {
-            return await beginSheetModal(for: window)
-        }
-        return runModal()
     }
 }

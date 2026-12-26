@@ -30,7 +30,6 @@ private final class TabItemView: NSView {
 
     private var tab: TabPresentation
     private var isActive: Bool
-    private var totalTabCount: Int
 
     weak var delegate: TabBarViewDelegate?
     /// Strip-level behavior; everything else goes straight to `delegate`.
@@ -51,7 +50,9 @@ private final class TabItemView: NSView {
         return button
     }()
 
-    private var isHovered = false
+    private var isHovered = false {
+        didSet { refreshVisuals() }
+    }
     /// While dragged, the tab is opaque, so its neighbors don't show through.
     var isLifted = false {
         didSet { if isLifted != oldValue { refreshVisuals() } }
@@ -69,13 +70,12 @@ private final class TabItemView: NSView {
     private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize, label: "Close Tab")
     private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize, label: "Unsaved Changes")
 
-    init(tab: TabPresentation, isActive: Bool, totalTabCount: Int) {
+    init(tab: TabPresentation, isActive: Bool) {
         self.tab = tab
         self.isActive = isActive
-        self.totalTabCount = totalTabCount
         super.init(frame: .zero)
         setupViews()
-        configure(tab: tab, isActive: isActive, totalTabCount: totalTabCount)
+        configure(tab: tab, isActive: isActive)
     }
 
     @available(*, unavailable)
@@ -93,8 +93,7 @@ private final class TabItemView: NSView {
         layer?.shadowRadius = 1.5
         layer?.shadowOffset = CGSize(width: 0, height: -0.5)
         focusRingType = .default
-        // `.inVisibleRect` keeps the area in sync with the view, so it never needs replacing.
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        trackMouse()
 
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
@@ -131,11 +130,10 @@ private final class TabItemView: NSView {
         ])
     }
 
-    func configure(tab: TabPresentation, isActive: Bool, totalTabCount: Int) {
+    func configure(tab: TabPresentation, isActive: Bool) {
         let selectionChanged = isActive != self.isActive
         self.tab = tab
         self.isActive = isActive
-        self.totalTabCount = totalTabCount
         let font = tab.isPreview ? TabItemView.previewTitleFont : TabItemView.titleFont
         if titleField.stringValue != tab.title || titleField.font != font {
             titleField.font = font
@@ -164,15 +162,8 @@ private final class TabItemView: NSView {
         return hit === closeButton ? hit : self
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        refreshVisuals()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        refreshVisuals()
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
 
     override func mouseDown(with event: NSEvent) {
         select()
@@ -217,9 +208,12 @@ private final class TabItemView: NSView {
         }
     }
 
+    /// All tabs in the strip.
+    private var tabs: [NSView] { (superview as? NSStackView)?.arrangedSubviews ?? [] }
+
     private func focusSibling(offset: Int) {
-        guard let tabs = (superview as? NSStackView)?.arrangedSubviews,
-              let index = tabs.firstIndex(of: self), tabs.indices.contains(index + offset) else { return }
+        let tabs = tabs
+        guard let index = tabs.firstIndex(of: self), tabs.indices.contains(index + offset) else { return }
         window?.makeFirstResponder(tabs[index + offset])
     }
 
@@ -237,18 +231,12 @@ private final class TabItemView: NSView {
 
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.isEnabled = enabled
-            menu.addItem(item)
-        }
         menu.autoenablesItems = false
-        add("Save", #selector(menuSave), enabled: tab.canSave)
-        add("Reveal in Finder", #selector(menuReveal), enabled: tab.filePath != nil)
+        menu.add("Save", #selector(menuSave), target: self).isEnabled = tab.canSave
+        menu.add("Reveal in Finder", #selector(menuReveal), target: self).isEnabled = tab.filePath != nil
         menu.addItem(.separator())
-        add("Close Tab", #selector(closeClicked))
-        add("Close Other Tabs", #selector(menuCloseOthers), enabled: totalTabCount > 1)
+        menu.add("Close Tab", #selector(closeClicked), target: self)
+        menu.add("Close Other Tabs", #selector(menuCloseOthers), target: self).isEnabled = tabs.count > 1
         return menu
     }
 
@@ -261,7 +249,7 @@ private final class TabItemView: NSView {
         refreshVisuals()
     }
 
-    func refreshVisuals() {
+    private func refreshVisuals() {
         let bg: NSColor = isLifted ? Palette.tabRaised : isActive ? Palette.tabTrackHover : isHovered ? Palette.tabHover : .clear
         layer?.backgroundColor = Palette.cgColor(bg, for: effectiveAppearance)
         layer?.borderWidth = isLifted ? 0.5 : 0
@@ -444,31 +432,25 @@ final class TabBarView: NSView {
             cancelReorder?()
             // Touch only what changed: re-adding a tab view makes it skip a frame.
             let remaining = Set(newIDs)
-            removed = orderedIDs.filter { !remaining.contains($0) }.compactMap { tabViews[$0] }
+            removed = orderedIDs.filter { !remaining.contains($0) }.compactMap { tabViews.removeValue(forKey: $0) }
             removed.forEach(stackView.removeArrangedSubview)
             let kept = newIDs.compactMap { tabViews[$0] }
             if kept != stackView.arrangedSubviews {
                 stackView.arrangedSubviews.forEach(stackView.removeArrangedSubview)
                 kept.forEach(stackView.addArrangedSubview)
             }
-            var next: [UUID: TabItemView] = [:]
-            for (index, tab) in tabs.enumerated() {
-                if let view = tabViews[tab.id] {
-                    next[tab.id] = view
-                } else {
-                    let view = makeTabItemView(tab: tab, isActive: tab.id == activeID, totalTabCount: tabs.count)
-                    stackView.insertArrangedSubview(view, at: index)
-                    inserted.append(view)
-                    next[tab.id] = view
-                }
+            for (index, tab) in tabs.enumerated() where tabViews[tab.id] == nil {
+                let view = makeTabItemView(tab: tab, isActive: tab.id == activeID)
+                stackView.insertArrangedSubview(view, at: index)
+                inserted.append(view)
+                tabViews[tab.id] = view
             }
-            tabViews = next
             orderedIDs = newIDs
             setAccessibilityTabs(stackView.arrangedSubviews)
             if !animate { removed.forEach { $0.removeFromSuperview() } }
         }
         for tab in tabs {
-            tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID, totalTabCount: tabs.count)
+            tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID)
         }
         if animate {
             animateStripChange(inserted: inserted, removed: removed)
@@ -482,15 +464,13 @@ final class TabBarView: NSView {
     }
 
     /// Width of the strip, or the one it is changing to.
-    var stripWidth: CGFloat { fittingWidth }
-
-    private var fittingWidth: CGFloat {
+    var stripWidth: CGFloat {
         let content = stackView.fittingSize.width
         return max(90, min(content, availableWidth)).rounded()
     }
 
     private func updateWidth() {
-        let width = fittingWidth
+        let width = stripWidth
         if widthConstraint.constant != width {
             widthConstraint.constant = width
             onWidthChange?(width, false)
@@ -535,7 +515,7 @@ final class TabBarView: NSView {
             context.timingFunction = Self.slide
             context.allowsImplicitAnimation = true
             stackView.layoutSubtreeIfNeeded()
-            let width = fittingWidth
+            let width = stripWidth
             widthConstraint.animator().constant = width
             onWidthChange?(width, true)
         }
@@ -555,14 +535,14 @@ final class TabBarView: NSView {
 
     /// Updates a single tab (its title or dirty state) without touching the rest of the strip.
     func update(tab: TabPresentation) {
-        tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID, totalTabCount: orderedIDs.count)
+        tabViews[tab.id]?.configure(tab: tab, isActive: tab.id == activeID)
         updateWidth()
         // A growing title must not push the tab being edited past the strip's edge.
         if tab.id == activeID { scrollTabIntoView(id: tab.id) }
     }
 
-    private func makeTabItemView(tab: TabPresentation, isActive: Bool, totalTabCount: Int) -> TabItemView {
-        let view = TabItemView(tab: tab, isActive: isActive, totalTabCount: totalTabCount)
+    private func makeTabItemView(tab: TabPresentation, isActive: Bool) -> TabItemView {
+        let view = TabItemView(tab: tab, isActive: isActive)
         let id = tab.id
         view.delegate = delegate
         view.onDrag = { [weak self, weak view] event in

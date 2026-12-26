@@ -11,12 +11,6 @@ struct SessionAutosaverTests {
         return dir
     }
 
-    private func eventually(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     @Test func debouncedSaveAndFlushWriteTheLatestState() async throws {
         let url = try temporaryDirectory().appending(path: "session.json")
         var note = "first"

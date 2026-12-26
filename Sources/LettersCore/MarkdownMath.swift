@@ -228,12 +228,12 @@ struct MarkdownMathReader {
         /// Skips fenced code and finds out where the line's text starts and its paragraph ends.
         private mutating func startLine() {
             while index < bytes.count {
-                (lineStart, (contentStart, quoteDepth)) = (index, Self.content(of: bytes, from: index))
+                (lineStart, (contentStart, quoteDepth)) = (index, content(from: index))
                 guard let fence = fence(at: contentStart) else { break }
                 let depth = quoteDepth
                 copy(to: min(endOfLine(index) + 1, bytes.count))
                 while index < bytes.count {
-                    let (start, lineDepth) = Self.content(of: bytes, from: index, listMarkers: false)
+                    let (start, lineDepth) = content(from: index, listMarkers: false)
                     // Code in a quote ends with it.
                     if lineDepth < depth { break }
                     let end = endOfLine(index)
@@ -246,7 +246,7 @@ struct MarkdownMathReader {
             if index >= paragraphEnd { paragraphEnd = endOfParagraph() }
         }
 
-        private static func content(of bytes: [UInt8], from start: Int, listMarkers: Bool = true) -> (start: Int, quoteDepth: Int) {
+        private func content(from start: Int, listMarkers: Bool = true) -> (start: Int, quoteDepth: Int) {
             var (position, depth) = (start, 0)
             func isBlank(_ position: Int) -> Bool { position < bytes.count && (bytes[position] == 0x20 || bytes[position] == 0x09) }
             while position < bytes.count {
@@ -254,7 +254,7 @@ struct MarkdownMathReader {
                 if bytes[position] == UInt8(ascii: ">") { depth += 1; position += 1; continue }
                 guard listMarkers else { break }
                 if "-*+".utf8.contains(bytes[position]), isBlank(position + 1) { position += 2; continue }
-                let digits = bytes[position...].prefix(9).prefix(while: isDigit).count
+                let digits = bytes[position...].prefix(9).prefix(while: Self.isDigit).count
                 let end = position + digits
                 guard digits > 0, end < bytes.count, bytes[end] == UInt8(ascii: ".") || bytes[end] == UInt8(ascii: ")"), isBlank(end + 1) else { break }
                 position = end + 2
@@ -273,7 +273,7 @@ struct MarkdownMathReader {
         private func endOfParagraph() -> Int {
             var end = endOfLine(index)
             while end < bytes.count {
-                let (start, _) = Self.content(of: bytes, from: end + 1, listMarkers: false)
+                let (start, _) = content(from: end + 1, listMarkers: false)
                 guard let first = byte(start), first != 0x0A, fence(at: start) == nil else { return end }
                 end = endOfLine(start)
             }
@@ -372,8 +372,8 @@ struct MarkdownMathReader {
                 case UInt8(ascii: "}"): depth -= 1
                 case 0x0A:
                     // The next list item, heading or table row is another block.
-                    let next = Self.content(of: bytes, from: position + 1, listMarkers: false).start
-                    let text = Self.content(of: bytes, from: position + 1).start
+                    let next = content(from: position + 1, listMarkers: false).start
+                    let text = content(from: position + 1).start
                     if text != next || byte(next) == UInt8(ascii: "|") || byte(next) == UInt8(ascii: "#") { return nil }
                 case UInt8(ascii: "$") where depth <= 0:
                     let isEnd = !Self.isSpace(bytes[position - 1]) && !isWordCharacter(position + 1) && byte(position + 1) != UInt8(ascii: "$")

@@ -15,7 +15,7 @@ enum FileInUseError: LocalizedError {
 /// Asks for the new name of a file or folder. Like in Finder, the name is selected without its extension.
 @MainActor
 final class RenameAlert: NSObject, NSTextFieldDelegate {
-    private let alert = NSAlert()
+    private let alert: NSAlert
     private let field: NSTextField
     private let currentName: String
     private let isDirectory: Bool
@@ -25,11 +25,8 @@ final class RenameAlert: NSObject, NSTextFieldDelegate {
         currentName = item.lastPathComponent
         self.isDirectory = isDirectory
         field = NSTextField(string: name)
+        alert = NSAlert("Rename “\(currentName)”", problem ?? "", buttons: ["Rename", "Cancel"])
         super.init()
-        alert.messageText = "Rename “\(currentName)”"
-        alert.informativeText = problem ?? ""
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.setAccessibilityLabel("Name")

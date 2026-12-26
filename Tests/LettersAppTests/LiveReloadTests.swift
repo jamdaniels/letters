@@ -44,11 +44,6 @@ final class LiveReloadTests: DocumentControllerDelegate {
 
     private func tab(_ id: UUID) throws -> TabRecord { try #require(tabs.tab(id: id)) }
 
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
-        return condition()
-    }
-
     @Test func cleanTabsFollowTheirFiles() async throws {
         let background = try await open("a.txt", "one")
         let active = try await open("sub/b.txt", "one")
@@ -139,20 +134,13 @@ final class LiveReloadTests: DocumentControllerDelegate {
     }
 
     @Test func imagesGetANewVersion() async throws {
-        func png(_ size: Int) throws -> Data {
-            let bitmap = try #require(NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
-                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-            ))
-            return try #require(bitmap.representation(using: .png, properties: [:]))
-        }
         let file = folder.appending(path: "a.png")
-        try png(10).write(to: file)
+        try png(width: 10, height: 10).write(to: file)
         await documents.open([file])
         try await Task.sleep(for: .milliseconds(700))
         let id = tabs.activeTabID
         let version = try #require(try tab(id).diskVersion)
-        try png(300).write(to: file)
+        try png(width: 300, height: 300).write(to: file)
         #expect(await eventually { tabs.tab(id: id)?.diskVersion != version })
         #expect(try tab(id).isImage && !tab(id).dirty)
     }
@@ -163,15 +151,7 @@ final class LiveReloadTests: DocumentControllerDelegate {
 @Test(arguments: [true, false])
 func reloadingKeepsThePlace(isOnScreen: Bool) {
     let lines = (1...300).map { "line \($0) 👋🏽" }
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: true)
-    let scrollView = EditorScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-    window.contentView = scrollView
-    let view = LettersTextView()
-    view.setPlainText(lines.joined(separator: "\n"), font: .systemFont(ofSize: 14))
-    view.setFrameSize(scrollView.contentSize)
-    scrollView.documentView = view
-    view.setFrameOrigin(.zero)
-    view.layOutFullText()
+    let (view, scrollView, window) = editor(lines.joined(separator: "\n"))
 
     func lineTop(_ line: String) -> CGFloat {
         let location = (view.string as NSString).range(of: line + " ").location
