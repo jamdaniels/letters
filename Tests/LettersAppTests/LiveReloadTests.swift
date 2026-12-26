@@ -64,6 +64,16 @@ final class LiveReloadTests: DocumentControllerDelegate {
         #expect(opened == ["a.txt"])
     }
 
+    /// Save As over a file that another tab has unsaved edits of.
+    @Test func replacingAnotherTabKeepsTheSavedText() async throws {
+        let other = try await open("a.txt", "one")
+        let id = try await open("b.txt", "two")
+        tabs.updateContent(id: other, content: "edits")
+        #expect(await documents.save(id, as: folder.appending(path: "a.txt"), replacing: other))
+        #expect(try String(contentsOf: folder.appending(path: "a.txt"), encoding: .utf8) == "two")
+        #expect(tabs.tabs.map(\.id) == [id] && tabs.activeTab.title == "a.txt" && !tabs.activeTab.dirty)
+    }
+
     @Test func ownSavesDontReload() async throws {
         let id = try await open("a.txt", "one")
         tabs.updateContent(id: id, content: "mine")

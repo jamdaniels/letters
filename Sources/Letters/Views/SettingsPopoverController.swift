@@ -173,6 +173,10 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let customRow = NSView()
         customRow.translatesAutoresizingMaskIntoConstraints = false
 
+        customFontField.cell = ClearableFieldCell(textCell: "")
+        customFontField.isEditable = true
+        customFontField.isBezeled = true
+        customFontField.setAccessibilityLabel("Custom Font")
         customFontField.translatesAutoresizingMaskIntoConstraints = false
         customFontField.bezelStyle = .roundedBezel
         customFontField.font = NSFont.systemFont(ofSize: 12.5)
@@ -262,6 +266,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         control.segmentDistribution = .fillEqually
         control.target = self
         control.action = action
+        control.setAccessibilityLabel(title)
 
         addGroup(title, control, to: content)
     }
@@ -277,10 +282,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             themeSegment.selectedSegment = themeIdx
         }
         sizeResetButton.title = "\(settings.fontSize) pt"
+        sizeResetButton.setAccessibilityLabel("Font Size, \(sizeResetButton.title)")
         minusButton.isEnabled = settings.fontSize > LettersDefaults.minFontSize
         plusButton.isEnabled = settings.fontSize < LettersDefaults.maxFontSize
 
         widthResetButton.title = settings.contentWidth.map { "\($0) chars" } ?? "Full"
+        widthResetButton.setAccessibilityLabel("Max Line Width, \(widthResetButton.title)")
         narrowerButton.isEnabled = settings.contentWidth != LettersDefaults.minContentWidth
         widerButton.isEnabled = settings.contentWidth != nil
 
@@ -383,6 +390,15 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             return true
         }
         return false
+    }
+}
+
+/// Keeps the text clear of the clear button over the field's end.
+private final class ClearableFieldCell: NSTextFieldCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        var rect = super.drawingRect(forBounds: rect)
+        rect.size.width -= 20
+        return rect
     }
 }
 

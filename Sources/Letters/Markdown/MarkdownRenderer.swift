@@ -259,8 +259,8 @@ struct MarkdownRenderer {
 
     private func localImage(_ span: MarkdownSpan) -> ImageCell? {
         guard let url = span.image, url.scheme == nil || url.isFileURL,
-              let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0 else { return nil }
-        return ImageCell(image: image, width: span.imageWidth, height: span.imageHeight)
+              let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0, image.size.height > 0 else { return nil }
+        return ImageCell(image: image, label: span.text, width: span.imageWidth, height: span.imageHeight)
     }
 
     private func markerText(_ marker: MarkdownBlock.Marker) -> NSAttributedString {
@@ -501,7 +501,7 @@ private final class ImageCell: NSTextAttachmentCell {
     /// Share of the text's width, if the size is given that way.
     private nonisolated let fraction: CGFloat?
 
-    init(image: NSImage, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
+    init(image: NSImage, label: String, width: MarkdownSpan.Length?, height: MarkdownSpan.Length?) {
         var size = image.size
         var fraction: CGFloat?
         switch (width, height) {
@@ -514,6 +514,7 @@ private final class ImageCell: NSTextAttachmentCell {
         naturalSize = size
         self.fraction = fraction
         super.init(imageCell: image)
+        setAccessibilityLabel(label.isEmpty ? "Image" : label)
     }
 
     @available(*, unavailable)

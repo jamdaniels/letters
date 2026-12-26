@@ -24,7 +24,8 @@ protocol MainWindowHost: AnyObject {
     /// Settings are shared by all windows.
     func settingsDidChange(_ settings: Settings, in controller: MainWindowController)
     /// Moves the notes of a closing window without a folder to the main window, and saves them there.
-    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws
+    /// Unless `mustSave`, the notes are taken over even if they can't be saved.
+    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws
     func windowDidClose(_ controller: MainWindowController)
     /// Files can be open in any window, so these reach all of them.
     func hasUnsavedChanges(in item: URL) -> Bool
@@ -62,6 +63,8 @@ final class MainWindowController: NSWindowController,
     private(set) var settings: Settings
     private var editorFont: NSFont
     private var windowState: WindowState
+    /// Set while the window closes although its session can't be saved.
+    private var closesUnsaved = false
 
     private let rootView = RootCanvasView()
     /// Liquid Glass behind the sidebar over the window's full height, if turned on.
@@ -587,6 +590,7 @@ final class MainWindowController: NSWindowController,
 
     /// Files open here; folders get their own window.
     func openFiles(urls: [URL]) {
+        let urls = urls.map(\.followingFolderLink)
         let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         let files = urls.filter { !folders.contains($0) }
         folders.forEach { host?.openFolder($0) }
@@ -656,6 +660,7 @@ final class MainWindowController: NSWindowController,
                 "Move “\(url.lastPathComponent)” to the Trash?", hasUnsavedChanges ? "Unsaved changes stay open in their tabs." : "",
                 buttons: ["Move to Trash", "Cancel"]
             )
+            alert.buttons[0].hasDestructiveAction = true
             guard await alert.present(for: window) == .alertFirstButtonReturn else { return }
             do {
                 try host?.moveToTrash(url)
@@ -693,7 +698,9 @@ final class MainWindowController: NSWindowController,
         Task { await documents.reopenClosedTab() }
     }
 
+    /// Closes the window if there is nothing else left in it.
     @objc func closeTab(_ sender: Any?) {
+        if tabManager.hasOnlyUntouchedUntitled { return window?.performClose(sender) ?? () }
         close([tabManager.activeTabID])
     }
 
@@ -739,7 +746,7 @@ final class MainWindowController: NSWindowController,
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard let window, window.isVisible, window.attachedSheet == nil else { return false }
+        guard let window, window.isVisible, window.attachedSheet == nil, quickOpenView.isHidden else { return false }
         switch menuItem.action {
         case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
             return !tabManager.activeTab.isImage && !documents.isSaving(tabManager.activeTabID)
@@ -971,9 +978,11 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - Session
 
-    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws {
+    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws {
+        // Notes that are already here aren't added again, so they only come once they can be saved.
+        if mustSave { try flushSession() }
         documents.addNotes(notes, closed: closed)
-        try flushSession()
+        do { try flushSession() } catch where !mustSave {}
     }
 
     func flushSession() throws {
@@ -1169,14 +1178,32 @@ final class MainWindowController: NSWindowController,
                 if folderURL != nil {
                     try autosaver.flush()
                 } else {
-                    try host?.keepNotes(notes, closed: documents.closedTabs)
+                    try host?.keepNotes(notes, closed: documents.closedTabs, mustSave: !closesUnsaved)
                 }
             }
             return true
         } catch {
-            presentSessionSaveFailure(error)
+            guard !closesUnsaved else { return true }
+            Task { await askToCloseUnsaved(error) }
             return false
         }
+    }
+
+    /// The session can't be saved, which must not keep the window open for good.
+    private func askToCloseUnsaved(_ error: any Error) async {
+        let alert = NSAlert(
+            "Couldn’t save your session", "\(error.localizedDescription) Notes in this window may be lost if you close it.",
+            buttons: ["Cancel", "Close Anyway", "Save a Copy…"]
+        )
+        alert.buttons[1].hasDestructiveAction = true
+        switch await alert.present(for: window) {
+        case .alertSecondButtonReturn: break
+        case .alertThirdButtonReturn: guard await saveSessionCopy() else { return }
+        default: return
+        }
+        closesUnsaved = true
+        window?.performClose(nil)
+        closesUnsaved = false
     }
 
     func windowWillClose(_ notification: Notification) {

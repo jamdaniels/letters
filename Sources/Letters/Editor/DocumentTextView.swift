@@ -349,12 +349,12 @@ class DocumentTextView: NSTextView {
 
 @MainActor
 enum FileDrop {
-    /// Dragged files and folders.
+    /// Dragged files and folders, or links to them.
     static func fileURLs(from info: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
         return urls.filter {
-            let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+            let values = try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
             return values?.isRegularFile == true || values?.isDirectory == true
         }
     }

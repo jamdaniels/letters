@@ -745,6 +745,13 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["A", "B"], ["", "1"]])
 }
 
+/// AppKit crashes when it draws an image whose size isn't finite.
+@Test func imageSizesAreLimited() {
+    let huge = String(repeating: "9", count: 400)
+    let spans = MarkdownDocument.parse("<img src=\"a.png\" width=\"\(huge)\" height=\"\(huge)%\">")[0].spans
+    #expect(spans.map(\.imageWidth) == [.points(10_000)] && spans.map(\.imageHeight) == [.fraction(1)])
+}
+
 @Test func markdownReadsTheHTMLOfReadmes() throws {
     let blocks = MarkdownDocument.parse("""
     <p align="center">

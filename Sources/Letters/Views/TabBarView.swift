@@ -142,7 +142,7 @@ private final class TabItemView: NSView {
             titleField.alignment = titleField.intrinsicContentSize.width < TabItemView.minTitleWidth ? .center : .natural
         }
         toolTip = tab.filePath ?? tab.title
-        setAccessibilityLabel(tab.title)
+        setAccessibilityLabel(tab.isDirty ? "\(tab.title), unsaved changes" : tab.title)
         setAccessibilityHelp(tab.filePath)
         setAccessibilityValue(NSNumber(value: isActive))
         setAccessibilitySelected(isActive)
@@ -233,7 +233,7 @@ private final class TabItemView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.add("Save", #selector(menuSave), target: self).isEnabled = tab.canSave
-        menu.add("Reveal in Finder", #selector(menuReveal), target: self).isEnabled = tab.filePath != nil
+        menu.add("Show in Finder", #selector(menuReveal), target: self).isEnabled = tab.filePath != nil
         menu.addItem(.separator())
         menu.add("Close Tab", #selector(closeClicked), target: self)
         menu.add("Close Other Tabs", #selector(menuCloseOthers), target: self).isEnabled = tabs.count > 1

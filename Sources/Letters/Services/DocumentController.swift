@@ -77,6 +77,7 @@ final class DocumentController {
                 notify()
                 await refresh(tabs.tabs[index].id)
             case .reused(let id):
+                forgetFile(of: id)
                 notify(removed: [id])
             case .appended:
                 notify()
@@ -117,6 +118,13 @@ final class DocumentController {
         bookmarks = bookmarks.filter { ids.contains($0.key) }
         missing = missing.filter { ids.contains($0.key) }
         askAboutActiveConflict()
+    }
+
+    /// The tab holds another file now, so it must not follow the old one.
+    private func forgetFile(of id: UUID) {
+        bookmarks[id] = nil
+        missing[id] = nil
+        conflicts.remove(id)
     }
 
     private func refreshAll() {
@@ -249,15 +257,32 @@ final class DocumentController {
         panel.directoryURL = tab.fileURL?.deletingLastPathComponent()
         guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return false }
 
+        var otherID: UUID?
         if let index = tabs.indexOfTab(linkedTo: url, excluding: id) {
-            let otherID = tabs.tabs[index].id
-            let alert = NSAlert("“\(url.lastPathComponent)” is open in another tab", "Replacing it closes that tab.", buttons: ["Replace", "Cancel"])
-            guard await alert.present(for: window) == .alertFirstButtonReturn, await close([otherID]) else { return false }
+            let other = tabs.tabs[index]
+            otherID = other.id
+            let alert = NSAlert(
+                "“\(url.lastPathComponent)” is open in another tab",
+                other.dirty ? "Replacing it closes that tab, and its unsaved changes will be lost." : "Replacing it closes that tab.",
+                buttons: ["Replace", "Cancel"]
+            )
+            alert.buttons[0].hasDestructiveAction = true
+            guard await alert.present(for: window) == .alertFirstButtonReturn else { return false }
         }
+        return await save(id, as: url, replacing: otherID)
+    }
 
-        guard let tab = tabs.tab(id: id), savingTabIDs.insert(id).inserted else { return false }
-        defer { savingTabIDs.remove(id) }
+    /// Saves to another file. The tab `otherID`, which holds that file, closes without saving, but only once the file is written.
+    func save(_ id: UUID, as url: URL, replacing otherID: UUID?) async -> Bool {
+        guard let tab = tabs.tab(id: id), savingTabIDs.isDisjoint(with: [id, otherID ?? id]) else { return false }
+        let saving = Set([id, otherID].compactMap(\.self))
+        savingTabIDs.formUnion(saving)
+        defer { savingTabIDs.subtract(saving) }
         guard await write(tab, to: url, overwrite: true) == true else { return false }
+        if let otherID {
+            tabs.closeTabs(ids: [otherID])
+            notify(removed: [otherID])
+        }
         delegate?.documentWasOpened(url)
         return true
     }
@@ -268,6 +293,7 @@ final class DocumentController {
         let encoding = tab.encoding
         do {
             guard let version = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
+            if tab.fileURL != url { forgetFile(of: tab.id) }
             tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
             notify()
             return true
@@ -365,8 +391,7 @@ final class DocumentController {
         guard let path = entry.tab.filePath else {
             var persisted = entry.tab
             if tabs.index(of: persisted.id) != nil { persisted.id = UUID() }
-            tabs.insert(persisted.toTabRecord(), at: entry.index)
-            return notify()
+            return insert(persisted.toTabRecord(), at: entry.index)
         }
         let url = URL(fileURLWithPath: path)
         if let index = tabs.indexOfTab(linkedTo: url) {
@@ -378,12 +403,18 @@ final class DocumentController {
             if let index = tabs.indexOfTab(linkedTo: url) {
                 tabs.selectTab(at: index)
             } else {
-                tabs.insert(TabRecord(url: url, document: document), at: entry.index)
+                return insert(TabRecord(url: url, document: document), at: entry.index)
             }
             notify()
         } catch {
             await presentError(error, title: "Couldn’t reopen “\(url.lastPathComponent)”")
         }
+    }
+
+    private func insert(_ tab: TabRecord, at index: Int) {
+        let old = Set(tabs.tabs.map(\.id))
+        tabs.insert(tab, at: index)
+        notify(removed: old.subtracting(tabs.tabs.map(\.id)))
     }
 
     // MARK: - Helpers

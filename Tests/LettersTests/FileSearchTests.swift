@@ -31,8 +31,9 @@ private func names(_ query: String, recent: [String] = [], _ paths: [String]) ->
     let folder = FileManager.default.temporaryDirectory.appending(path: "letters-search-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: folder) }
     let deep = folder.appending(path: "a/b", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
-    for url in [folder.appending(path: "one.md"), deep.appending(path: "two ü.md"), folder.appending(path: ".hidden"), folder.appending(path: "film.mov")] {
+    let packages = folder.appending(path: "a/node_modules/c", directoryHint: .isDirectory)
+    for url in [deep, packages] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+    for url in [packages.appending(path: "three.md"), folder.appending(path: "one.md"), deep.appending(path: "two ü.md"), folder.appending(path: ".hidden"), folder.appending(path: "film.mov")] {
         try Data().write(to: url)
     }
     try FileManager.default.createSymbolicLink(at: folder.appending(path: "link.md"), withDestinationURL: folder.appending(path: "one.md"))

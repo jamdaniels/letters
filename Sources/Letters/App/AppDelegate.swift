@@ -111,8 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for other in controllers where other !== controller { other.adopt(settings) }
     }
 
-    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory) throws {
-        try mainWindowController?.addNotes(notes, closed: closed)
+    func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws {
+        try mainWindowController?.addNotes(notes, closed: closed, mustSave: mustSave)
     }
 
     func windowDidClose(_ controller: MainWindowController) {
@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Files inside an open folder open in its window, others in the main one.
     private func open(_ urls: [URL]) {
         var others: [URL] = []
-        for url in urls {
+        for url in urls.map(\.followingFolderLink) {
             if let owner = owner(of: url) {
                 owner.showWindow(nil)
                 owner.openFiles(urls: [url])

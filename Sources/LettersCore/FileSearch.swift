@@ -42,7 +42,10 @@ public struct FileMatch: Equatable, Sendable {
 
 /// Finds files by parts of their names: the characters have to be in the name in the same order, with any gaps.
 public enum FileSearch {
-    /// The files in a folder and the folders below it, without hidden ones. Links to folders aren't followed, as they
+    /// Folders full of files that tools put there.
+    private static let skippedFolders: Set = ["node_modules", "bower_components", "Pods", "DerivedData", "__pycache__"]
+
+    /// The files in a folder and the folders below it, without hidden ones and `skippedFolders`. Links to folders aren't followed, as they
     /// can lead back. Stops early if the task is cancelled.
     public static func files(in folder: URL, where isIncluded: (String) -> Bool) -> [SearchableFile] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
@@ -51,6 +54,10 @@ public enum FileSearch {
         ) else { return [] }
         var files: [SearchableFile] = []
         while !Task.isCancelled, let entry = enumerator.nextObject() as? URL {
+            if entry.hasDirectoryPath, skippedFolders.contains(entry.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             guard isIncluded(entry.lastPathComponent), let values = try? entry.resourceValues(forKeys: keys) else { continue }
             let isFile = values.isSymbolicLink == true
                 ? (try? entry.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true

@@ -340,10 +340,11 @@ enum MarkdownHTMLScanner {
         case tag(Tag)
     }
 
+    // Compiled once, as that takes longer than reading a tag. A regex without captured state is safe to share.
+    private nonisolated(unsafe) static let tagPattern = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/
+    private nonisolated(unsafe) static let attributePattern = /([A-Za-z_:@][\w:.@-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/
+
     static func scan(_ html: String, _ body: (Token) -> Void) {
-        // Compiled once, not for every tag.
-        let tagPattern = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/
-        let attributePattern = /([A-Za-z_:@][\w:.@-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/
         func attributes(_ text: Substring) -> [String: String] {
             var result: [String: String] = [:]
             for match in text.matches(of: attributePattern) {

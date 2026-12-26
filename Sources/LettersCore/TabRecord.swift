@@ -51,6 +51,16 @@ public enum FileIdentity {
     }
 }
 
+extension URL {
+    /// The folder that a link leads to. Other URLs stay as they are.
+    public var followingFolderLink: URL {
+        guard (try? resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true else { return self }
+        let target = resolvingSymlinksInPath()
+        guard (try? target.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return self }
+        return URL(fileURLWithPath: target.path, isDirectory: true)
+    }
+}
+
 public struct TabRecord: Equatable, Identifiable, Sendable {
     public let id: UUID
     public private(set) var content: String

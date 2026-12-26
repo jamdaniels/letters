@@ -18,9 +18,12 @@ public struct MarkdownSpan: Equatable, Sendable {
         case points(Double)
         case fraction(Double)
 
+        /// No image is meant to be larger, and AppKit crashes on sizes that aren't finite.
+        private static let maxPoints = 10_000.0
+
         init?(_ html: String) {
             guard let match = html.prefixMatch(of: /\s*(\d+(?:\.\d+)?)\s*(%|px)?/), let value = Double(match.1), value > 0 else { return nil }
-            self = match.2 == "%" ? .fraction(value / 100) : .points(value)
+            self = match.2 == "%" ? .fraction(min(value / 100, 1)) : .points(min(value, Self.maxPoints))
         }
     }
 

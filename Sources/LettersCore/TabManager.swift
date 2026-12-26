@@ -21,6 +21,8 @@ public final class TabManager {
     public var activeTab: TabRecord { tabs[activeIndex] }
     public var activeTabID: UUID { tabs[activeIndex].id }
 
+    public var hasOnlyUntouchedUntitled: Bool { tabs.count == 1 && activeTab.isUntouchedUntitled }
+
     public func index(of id: UUID) -> Int? {
         tabs.firstIndex { $0.id == id }
     }
@@ -46,8 +48,10 @@ public final class TabManager {
         return tab
     }
 
-    /// Inserts `tab` at `index` (clamped) and activates it, e.g. to reopen a closed tab.
+    /// Inserts `tab` at `index` (clamped) and activates it, e.g. to reopen a closed tab. It replaces an untouched
+    /// `Untitled` tab that is the only one.
     public func insert(_ tab: TabRecord, at index: Int) {
+        if hasOnlyUntouchedUntitled { tabs.removeAll() }
         let target = min(max(0, index), tabs.count)
         tabs.insert(tab, at: target)
         activeIndex = target
