@@ -135,7 +135,6 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
             emptyLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
         ])
-        scrollView.contentInsets = NSEdgeInsets(top: Self.inset, left: 0, bottom: Self.inset, right: 0)
     }
 
     // MARK: - Showing
@@ -229,13 +228,17 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         layOutList()
     }
 
-    /// As high as its rows, if the window has room for them.
+    /// As high as its rows, if the window has room for them. Without any, only the field is left, as a pill.
     private func layOutList() {
         let rows = emptyLabel.isHidden ? min(matches.count, Self.maxVisibleRows) : 1
         let height = rows == 0 ? 0 : CGFloat(rows) * Self.rowHeight + Self.inset * 2
         let room = bounds.height - top.constant - Self.fieldHeight - Self.margin
         let new = bounds.height > 0 ? max(min(height, room), 0) : height
-        if listHeight.constant != new { listHeight.constant = new }
+        guard listHeight.constant != new else { return }
+        // A scroll view is never lower than its insets.
+        let inset = new > 0 ? Self.inset : 0
+        scrollView.contentInsets = NSEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
+        listHeight.constant = new
     }
 
     // MARK: - Choosing
