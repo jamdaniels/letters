@@ -32,6 +32,23 @@ public enum SessionStore {
         defaultDirectory().appending(path: "swift-session.json", directoryHint: .notDirectory)
     }
 
+    /// The user's own home folder, also inside a sandbox.
+    public static var userHome: URL? {
+        getpwuid(getuid())?.pointee.pw_dir.map { URL(filePath: String(cString: $0), directoryHint: .isDirectory) }
+    }
+
+    /// The settings as last saved. For the Quick Look extension, whose own Application Support folder is in its sandbox.
+    public static func userSettings() -> Settings {
+        guard let userHome else { return Settings() }
+        return settings(at: userHome.appending(path: "Library/Application Support/Letters/swift-session.json"))
+    }
+
+    /// The settings in a session file, or the defaults.
+    static func settings(at url: URL) -> Settings {
+        struct Saved: Decodable { var settings: Settings }
+        return (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: url)))?.settings ?? Settings()
+    }
+
     /// Every folder window has its own session, named after the folder's identity.
     public static func sessionURL(forFolder folder: URL, in directory: URL = defaultDirectory()) -> URL {
         let digest = SHA256.hash(data: Data(FileIdentity.key(for: folder).utf8))

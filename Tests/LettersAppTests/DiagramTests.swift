@@ -11,7 +11,7 @@ struct DiagramTests {
 
     init() {
         _ = NSApplication.shared
-        DiagramStore.shared.executable = executable
+        DiagramStore.shared.draw = { [executable] in await DiagramHelper.draw($0, with: executable) }
     }
 
     @Test func onlyRealDiagramsAreDrawn() async {

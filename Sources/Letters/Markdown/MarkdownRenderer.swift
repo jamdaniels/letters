@@ -259,7 +259,8 @@ struct MarkdownRenderer {
 
     private func localImage(_ span: MarkdownSpan) -> ImageCell? {
         guard let url = span.image, url.scheme == nil || url.isFileURL,
-              let file = MarkdownLink.file(url, relativeTo: folder), let image = NSImage(contentsOf: file), image.size.width > 0, image.size.height > 0 else { return nil }
+              let file = MarkdownLink.file(url, relativeTo: folder), !PreviewExtension.isRunning || PreviewExtension.canRead(file),
+              let image = NSImage(contentsOf: file), image.size.width > 0, image.size.height > 0 else { return nil }
         return ImageCell(image: image, label: span.text, width: span.imageWidth, height: span.imageHeight)
     }
 

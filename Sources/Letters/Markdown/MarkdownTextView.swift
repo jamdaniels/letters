@@ -13,7 +13,8 @@ enum MarkdownLink {
     /// Opens a web or mail link. Other schemes could launch any app.
     @MainActor
     static func openExternal(_ url: URL) {
-        if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) } else { NSSound.beep() }
+        guard ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return NSSound.beep() }
+        if PreviewExtension.isRunning { PreviewService.open(url) } else { NSWorkspace.shared.open(url) }
     }
 
     /// Anchor of a heading as GitHub writes it.

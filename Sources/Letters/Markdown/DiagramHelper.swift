@@ -83,7 +83,11 @@ final class DiagramStore {
         var dark: NSImage
     }
 
-    var executable = Bundle.main.executableURL
+    var draw: @Sendable (String) async -> DiagramHelper.Drawing? = { source in
+        guard !PreviewExtension.isRunning else { return await PreviewService.draw(source) }
+        guard let executable = Bundle.main.executableURL else { return nil }
+        return await DiagramHelper.draw(source, with: executable)
+    }
     /// Nil for sources that can't be drawn.
     private var diagrams: [String: Diagram?] = [:]
 
@@ -92,13 +96,13 @@ final class DiagramStore {
 
     /// Draws the diagrams that aren't there yet.
     func load(_ sources: [String]) async {
-        guard let executable else { return }
+        let draw = draw
         var rest = Set(sources.filter { !isKnown($0) })
         if diagrams.count + rest.count > Self.maxCount { diagrams = diagrams.filter { sources.contains($0.key) } }
         await withTaskGroup(of: (String, DiagramHelper.Drawing?).self) { group in
             func startNext() {
                 guard !Task.isCancelled, let source = rest.popFirst() else { return }
-                group.addTask { (source, await DiagramHelper.draw(source, with: executable)) }
+                group.addTask { (source, await draw(source)) }
             }
             for _ in 0..<Self.maxProcesses { startNext() }
             for await (source, drawing) in group {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds "Letters.app" (SwiftPM release, stripped, ad-hoc signed) and runs the tests.
+# Builds "Letters.app" (SwiftPM release, stripped, ad-hoc signed) with its Quick Look extension and runs the tests.
 # Usage: ./build.sh [build|test|run|install|all]
 set -euo pipefail
 
@@ -12,9 +12,27 @@ BUNDLE_ID="com.jamdaniels.letters"
 APP_NAME="Letters"
 BUILD_DIR="$SCRIPT_DIR/.build/app"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
+EXTENSION_DIR="$APP_DIR/Contents/PlugIns/LettersPreview.appex"
+SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersPreviewService.xpc"
 INSTALL_DIR="$HOME/Applications"
 # The packages are public. Without --disable-keychain, SwiftPM may ask for the GitHub login in the keychain.
 SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
+
+# Markdown and code that macOS doesn't know. An app that declares a type for one of these files takes precedence.
+MARKDOWN_EXTENSIONS=(mdown mkd mdx)
+CODE_EXTENSIONS=(
+  asm bat cfg cjs clj cmake conf cs csproj cts dart elm env erl ex exs fish go gradle graphql groovy hcl hs ini jl json5 jsonl jsx
+  kt kts less lisp lock lua ml nim nix properties proto ps1 rs sass scala scss sql svelte tex tf toml tsx vb vim vue zig
+)
+# What Quick Look asks Letters for.
+PREVIEW_TYPES=(
+  net.daringfireball.markdown "$BUNDLE_ID.markdown" "$BUNDLE_ID.source-code"
+  public.swift-source public.c-source public.c-header public.c-plus-plus-source public.c-plus-plus-header
+  public.objective-c-source public.objective-c-plus-plus-source com.sun.java-source com.netscape.javascript-source
+  public.python-script public.ruby-script public.php-script public.perl-script public.shell-script public.bash-script public.zsh-script
+  public.make-source public.assembly-source public.css public.json public.yaml public.xml public.patch-file
+  com.microsoft.typescript com.microsoft.ini public.toml public.protobuf-source org.iso.sql
+)
 
 # Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
 compile_icon() {
@@ -81,9 +99,103 @@ write_info_plist() {
       </array>
     </dict>
   </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.markdown</string>
+      <key>UTTypeDescription</key><string>Markdown Document</string>
+      <key>UTTypeConformsTo</key><array><string>net.daringfireball.markdown</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+$(printf '          <string>%s</string>\n' "${MARKDOWN_EXTENSIONS[@]}")
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.source-code</string>
+      <key>UTTypeDescription</key><string>Source Code</string>
+      <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+$(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
+        </array>
+      </dict>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
+}
+
+# The Quick Look extension, and in it a service that draws diagrams and opens links
+# for it. Both run Letters' own executable. The extension has to be in a sandbox; the service isn't. Quick Look only asks for exactly the types that are listed. For HTML, SVG, images, plain text and
+# property lists, the previews of macOS stay.
+write_extension_info_plists() {
+  cat > "$EXTENSION_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>${APP_NAME} Preview</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+  <key>CFBundleExecutable</key><string>LettersPreview</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
+    <key>NSExtensionPrincipalClass</key><string>PreviewController</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>QLSupportsSearchableItems</key><false/>
+      <key>QLSupportedContentTypes</key>
+      <array>
+$(printf '        <string>%s</string>\n' "${PREVIEW_TYPES[@]}")
+      </array>
+    </dict>
+  </dict>
+</dict>
+</plist>
+PLIST
+  cat > "$SERVICE_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>${APP_NAME} Preview Service</string>
+  <key>CFBundleExecutable</key><string>LettersPreviewService</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview.service</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+  <key>XPCService</key>
+  <dict>
+    <key>ServiceType</key><string>Application</string>
+  </dict>
+</dict>
+</plist>
+PLIST
+}
+
+build_extension() {
+  mkdir -p "$EXTENSION_DIR/Contents/MacOS" "$EXTENSION_DIR/Contents/Resources" "$SERVICE_DIR/Contents/MacOS"
+  cp "$APP_DIR/Contents/MacOS/Letters" "$EXTENSION_DIR/Contents/MacOS/LettersPreview"
+  cp "$APP_DIR/Contents/MacOS/Letters" "$SERVICE_DIR/Contents/MacOS/LettersPreviewService"
+  cp -R "$APP_DIR/Contents/Resources/SwaTex_SwaTexRender.bundle" "$EXTENSION_DIR/Contents/Resources/"
+  write_extension_info_plists
+  plutil -lint -s "$EXTENSION_DIR/Contents/Info.plist" "$SERVICE_DIR/Contents/Info.plist"
+  codesign --force --options runtime --sign - "$SERVICE_DIR"
+  codesign --force --options runtime --sign - --entitlements "$SCRIPT_DIR/Resources/Preview.entitlements" "$EXTENSION_DIR"
 }
 
 build_app() {
@@ -104,6 +216,7 @@ build_app() {
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
+  build_extension
   codesign --force --options runtime --sign - "$APP_DIR"
   codesign --verify --strict "$APP_DIR"
 
@@ -133,9 +246,13 @@ install_app() {
   fi
   echo "==> Installing to $target..."
   mkdir -p "$INSTALL_DIR"
+  # Quick Look keeps the extension running for a while.
+  pkill -f "^$target/Contents/PlugIns/" || true
   rm -rf "$target"
   ditto "$APP_DIR" "$target"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target"
+  # Otherwise Finder may not find the extension until the app is opened.
+  pluginkit -a "$target/Contents/PlugIns/LettersPreview.appex"
 }
 
 run_tests() {

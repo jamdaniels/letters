@@ -944,3 +944,21 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     // 👋 and 👍 share their first half.
     #expect(TextChange(from: "👋", to: "👍").old == NSRange(location: 0, length: 2))
 }
+
+@Test func previewsReadMoreThanLettersCanSave() throws {
+    try withTempDir { dir in
+        let file = dir.appending(path: "a.txt")
+        try Data("one\ntwo\nthree".utf8).write(to: file)
+        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "one\ntwo\nthree")
+        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 9) == "one\ntwo\n", "cut at a line break")
+        try Data([0x63, 0x61, 0x66, 0xE9]).write(to: file)
+        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "café")
+        try Data([0x63, 0, 0xE9]).write(to: file)
+        #expect(throws: DocumentError.self) { try DiskFileIO.readPreview(at: file, maxBytes: 100) }
+
+        let session = dir.appending(path: "session.json")
+        #expect(SessionStore.settings(at: session) == Settings())
+        try SessionStore.save(SessionData(settings: Settings(fontSize: 20)), to: session)
+        #expect(SessionStore.settings(at: session).fontSize == 20)
+    }
+}

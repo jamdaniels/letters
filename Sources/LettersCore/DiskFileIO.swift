@@ -187,6 +187,24 @@ public enum DiskFileIO {
         return relationship == .contains ? nil : moved
     }
 
+    /// The text of a file that is only looked at: long ones are cut, at a line break if there is one, and other
+    /// encodings than Letters can save are read as Windows Latin.
+    public static func readPreview(at url: URL, maxBytes: Int) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var data = try file.read(upToCount: maxBytes + 1) ?? Data()
+        if data.count > maxBytes {
+            data.removeLast(data.count - maxBytes)
+            if !data.contains(0), let lineBreak = data.lastIndex(of: 0x0A) { data = data[...lineBreak] }
+        }
+        do {
+            return try decode(data).0
+        } catch DocumentError.unsupportedEncoding {
+            guard !data.contains(0), let text = String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1) else { throw DocumentError.unsupportedEncoding }
+            return text
+        }
+    }
+
     static func decode(_ data: Data) throws -> (String, TextEncoding) {
         let text: String?
         let encoding: TextEncoding
