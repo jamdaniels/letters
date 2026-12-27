@@ -19,7 +19,7 @@
 ## What it shows
 
 - **Markdown** with tables, task lists, local images, LaTeX math and Mermaid diagrams.
-- **Code** with syntax colors and line numbers.
+- **Code** with syntax colors, plus line numbers while you edit.
 - **HTML, SVG and images**, rendered.
 
 <p align="center">
