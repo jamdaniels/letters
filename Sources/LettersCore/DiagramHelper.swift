@@ -1,17 +1,21 @@
 import Foundation
 
 /// Draws Mermaid diagrams in a process of its own, the program `LettersDiagrams`: some malformed diagrams crash MermaidKit,
-/// which would take unsaved edits along. It also decodes the images from the web, because files made for it can take
-/// forever or attack the decoder. The process can't reach the network, the user's files or other programs.
+/// which would take unsaved edits along. It also decodes the images in Markdown, because files made for it can take
+/// forever, fill the memory or attack the decoder. The process can't reach the network, the user's files or other programs.
 public enum DiagramHelper {
     /// Makes the program draw one diagram: it reads a `Request` and writes a `Drawing`. Without it, it is the service of the
     /// Quick Look extension.
     public static let argument = "--draw-diagram"
-    /// Makes it decode one image, a bitmap or an SVG: it reads the file and writes a `Picture`.
+    /// Makes it decode one image, a bitmap or an SVG: it reads the file and writes a `Picture`. The longest side in pixels
+    /// follows, and `anyFormatArgument` for a file on this Mac.
     public static let pictureArgument = "--draw-picture"
+    public static let anyFormatArgument = "--any-format"
     /// Longer sources and slower drawings are shown as text.
     public static let maxLength = 50_000
     public static let timeout: TimeInterval = 5
+    /// The program ends when it uses more. The largest images it draws need about half.
+    public static let maxMemory = 600_000_000
 
     /// Colors as red, green, blue and opacity.
     public struct Colors: Codable, Sendable {
@@ -67,9 +71,13 @@ public enum DiagramHelper {
     public static let maxPixels = 3000
 
     /// Nil if the file isn't an image, or can't be drawn in time.
-    public static func drawPicture(_ file: Data, with executable: URL) async -> Picture? {
-        let output = await run(executable, argument: pictureArgument, input: file)
+    public static func drawPicture(_ file: Data, maxPixels: Int = maxPixels, anyFormat: Bool = false, with executable: URL) async -> Picture? {
+        let output = await run(executable, arguments: pictureArguments(maxPixels: maxPixels, anyFormat: anyFormat), input: file)
         return output.flatMap { try? PropertyListDecoder().decode(Picture.self, from: $0) }
+    }
+
+    public static func pictureArguments(maxPixels: Int, anyFormat: Bool) -> [String] {
+        [pictureArgument, "\(maxPixels)"] + (anyFormat ? [anyFormatArgument] : [])
     }
 
     /// Nil if the source isn't a diagram, or can't be drawn.
@@ -80,17 +88,17 @@ public enum DiagramHelper {
     }
 
     /// What the helper writes, or nil if it fails.
-    public static func run(_ executable: URL, argument: String = argument, input: Data) async -> Data? {
+    public static func run(_ executable: URL, arguments: [String] = [argument], input: Data) async -> Data? {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: start(executable, argument: argument, input: input)) }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: start(executable, arguments: arguments, input: input)) }
         }
     }
 
-    private static func start(_ executable: URL, argument: String, input data: Data) -> Data? {
+    private static func start(_ executable: URL, arguments: [String], input data: Data) -> Data? {
         let process = Process()
         let (input, output) = (Pipe(), Pipe())
         process.executableURL = executable
-        process.arguments = [argument]
+        process.arguments = arguments
         (process.standardInput, process.standardOutput, process.standardError) = (input, output, FileHandle.nullDevice)
         // A helper that is gone must not end the app when it writes to it.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -111,6 +119,8 @@ public enum DiagramHelper {
 @objc public protocol PreviewServing {
     /// Takes an encoded `DiagramHelper.Request` and replies with an encoded `DiagramHelper.Drawing`, or nil.
     func draw(_ request: Data, reply: @escaping @Sendable (Data?) -> Void)
+    /// Takes an image file and replies with an encoded `DiagramHelper.Picture`, or nil.
+    func drawPicture(_ file: Data, maxPixels: Int, reply: @escaping @Sendable (Data?) -> Void)
     /// Opens a web or mail link in its app, and a file in Letters.
     func open(_ url: URL)
 }

@@ -1,0 +1,109 @@
+import Cocoa
+import LettersCore
+import Testing
+@testable import Letters
+
+/// Files from strangers must not fill the memory or freeze the app.
+@MainActor
+@Suite(.serialized)
+struct SafetyTests {
+    private final class Marker {}
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private let view = MarkdownTextView()
+
+    init() throws {
+        _ = NSApplication.shared
+        DiagramStore.shared.executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "LettersDiagrams")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        view.setFrameSize(NSSize(width: 600, height: 400))
+    }
+
+    private func write(_ data: Data, _ name: String) throws { try data.write(to: folder.appending(path: name)) }
+    private func show(_ text: String) { view.show(text, folder: folder, font: .systemFont(ofSize: 15)) }
+    private func imageSizes() -> [NSSize] {
+        var sizes: [NSSize] = []
+        view.textStorage?.enumerateAttribute(.attachment, in: view.textStorage!.fullRange) { value, _, _ in
+            if let image = ((value as? NSTextAttachment)?.attachmentCell as? NSTextAttachmentCell)?.image { sizes.append(image.size) }
+        }
+        return sizes
+    }
+
+    /// Ten copies of ten copies, nine times over.
+    private var endlessSVG: Data {
+        let copies = (1...9).map { level in "<g id=\"a\(level)\">" + String(repeating: "<use xlink:href=\"#a\(level - 1)\"/>", count: 10) + "</g>" }.joined()
+        return Data("""
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="90" height="20">\
+        <defs><g id="a0"><rect width="5" height="5"/></g>\(copies)</defs><use xlink:href="#a9"/></svg>
+        """.utf8)
+    }
+
+    @Test func imageFilesAreShownInTheirSize() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try write(png(width: 30, height: 20), "a b.png")
+        try write(try #require(NSBitmapImageRep(data: png(width: 40, height: 10))?.tiffRepresentation), "c.tiff")
+        try write(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"60\"/>".utf8), "d.svg")
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 70, height: 80))
+        try write(page.dataWithPDF(inside: page.bounds), "e.pdf")
+        show("![](a%20b.png) ![](c.tiff) <img src=\"d.svg\"> ![](e.pdf)")
+        let sizes = [NSSize(width: 30, height: 20), NSSize(width: 40, height: 10), NSSize(width: 50, height: 60), NSSize(width: 70, height: 80)]
+        #expect(await eventually { imageSizes() == sizes })
+
+        // A changed file is read again with the next change of the text; an unchanged one is there right away.
+        try write(png(width: 31, height: 21), "a b.png")
+        show("Now ![](a%20b.png)")
+        #expect(await eventually { imageSizes() == [NSSize(width: 31, height: 21)] })
+        show("Then ![](a%20b.png)")
+        #expect(imageSizes() == [NSSize(width: 31, height: 21)])
+    }
+
+    @Test func imageFilesThatFillTheMemoryStayLinks() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try write(endlessSVG, "endless.svg")
+        try write(png(width: 20_000, height: 6000), "huge.png")
+        #expect(mkfifo(folder.appending(path: "pipe.png").path, 0o600) == 0)
+        try write(png(width: 30, height: 20), "good.png")
+        show("![Endless](endless.svg) ![Huge](huge.png) ![Pipe](pipe.png) ![Device](/dev/zero) ![Good](good.png)")
+        #expect(await eventually { view.string.hasPrefix("Endless Huge Pipe Device ") }, "the text doesn't wait for long")
+        for _ in 0..<3 where imageSizes().isEmpty { await eventually { !imageSizes().isEmpty } }
+        #expect(imageSizes() == [NSSize(width: 30, height: 20)])
+    }
+
+    @Test func theHelperEndsWhenItUsesTooMuchMemory() async {
+        let start = ContinuousClock.now
+        #expect(await DiagramHelper.drawPicture(endlessSVG, anyFormat: true, with: DiagramStore.shared.executable) == nil)
+        #expect(ContinuousClock.now - start < .seconds(4), "before its time is over")
+    }
+
+    @Test func manyImagesFitInMemoryTogether() {
+        #expect(Pictures.maxPixels(count: 1) == 3000 && Pictures.maxPixels(count: 27) == 3000)
+        for count in [28, 60, 100, 250] {
+            let pixels = Pictures.maxPixels(count: count)
+            #expect(pixels * pixels * 4 * count <= Pictures.maxMemory)
+        }
+    }
+
+    @Test func slowCodeAndHugeTablesDoNotFreeze() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = ContinuousClock()
+        // Both took minutes. The time allowed is for debug builds on a busy Mac.
+        #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "a", count: 30_000), language: "c") } < .seconds(8))
+        #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "\n", count: 60_000), language: "javascript") } < .seconds(8))
+        show("|" + String(repeating: "a|", count: 200) + "\n|" + String(repeating: "-|", count: 200) + "\n|" + String(repeating: "b|", count: 200) + "\n\nEnd")
+        #expect(view.string.hasPrefix("a | a | ") && view.string.contains("b | b") && view.string.hasSuffix("End"))
+    }
+
+    @Test func codeInPartsHasTheColorsOfTheWhole() {
+        let line = "/* a\n b */ let name = \"text\" // comment 🎉\n"
+        /// The color of each character. A comment that goes on in the next part is two ranges.
+        func roles(_ text: String) -> [CodeHighlighter.Role?] {
+            var roles = [CodeHighlighter.Role?](repeating: nil, count: text.utf16.count)
+            for item in CodeHighlighter.colors(for: text, language: "swift") {
+                for index in item.range.location..<NSMaxRange(item.range) { roles[index] = item.role }
+            }
+            return roles
+        }
+        let one = roles(line)
+        #expect(Set(one) == [.comment, .keyword, .string, nil])
+        #expect(roles(String(repeating: line, count: 200)) == Array(repeating: one, count: 200).flatMap(\.self))
+    }
+}

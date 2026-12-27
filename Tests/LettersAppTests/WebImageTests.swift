@@ -180,6 +180,16 @@ struct WebImageTests {
         #expect(await load("pdf") == nil)
     }
 
+    @Test func onlySomeImagesLoadAtATimeAndPerText() async {
+        show((0..<(WebImages.maxCount + 5)).map { "![](\(address("slow\($0)")))" }.joined(separator: "\n\n"))
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(FakeWeb.requests.count <= WebImages.maxLoads)
+        // Another text stops the rest.
+        show("Text")
+        try? await Task.sleep(for: .seconds(2))
+        #expect(FakeWeb.requests.count <= WebImages.maxLoads)
+    }
+
     @Test func hugeImagesStayLinks() async throws {
         FakeWeb.answers = ["large": Data(count: WebImages.maxBytes + 1), "pixels": try png(width: 20_000, height: 6000)]
         #expect(await load("large") == nil)

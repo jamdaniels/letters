@@ -10,6 +10,12 @@ enum MarkdownLink {
         return folder.map { $0.appending(path: path).standardizedFileURL }
     }
 
+    /// The file of an image that can be read without asking for permission in Quick Look. Nil for web images.
+    static func image(_ url: URL, relativeTo folder: URL?) -> URL? {
+        guard url.scheme == nil || url.isFileURL, let file = file(url, relativeTo: folder) else { return nil }
+        return !PreviewExtension.isRunning || PreviewExtension.canRead(file) ? file : nil
+    }
+
     /// Opens a web or mail link. Other schemes could launch any app.
     @MainActor
     static func openExternal(_ url: URL) {
@@ -30,8 +36,11 @@ enum MarkdownLink {
 final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Above this size (UTF-16 units) texts are parsed in the background.
     private static let liveParseLimit = 60_000
-    /// How long to wait for new diagrams before their source is shown.
-    private static let diagramDelay = Duration.milliseconds(400)
+    /// How long to wait for new diagrams and image files before the text is shown without them.
+    private static let pictureDelay = Duration.milliseconds(400)
+
+    /// How long image files are read for one text.
+    private static let loadingTime = Duration.seconds(20)
 
     /// Images that arrive within this time are shown together.
     private static let imageInterval = Duration.milliseconds(200)
@@ -45,7 +54,11 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private var blocks: [MarkdownBlock] = []
     private var anchors: [String: Int] = [:]
     private var parseTask: Task<Void, Never>?
-    private var diagramTask: Task<Void, Never>?
+    private var pictureTask: Task<Void, Never>?
+    /// The images on this Mac in the text, by their file.
+    private var localImages: [URL: NSImage] = [:]
+    /// The longest side of an image; smaller if there are many.
+    private var maxPixels = DiagramHelper.maxPixels
     /// The web images in the text. Quick Look has no network access and shows links.
     private var webImages: [URL: WebImages.State] = [:]
     private var imageTask: Task<Void, Never>?
@@ -94,43 +107,78 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         self.folder = folder
         renderedFont = font
         parseTask?.cancel()
-        diagramTask?.cancel()
+        pictureTask?.cancel()
         imageTask?.cancel()
         imageRenderTask?.cancel()
         isPreparing = true
         guard source.utf16.count > Self.liveParseLimit else {
             blocks = MarkdownDocument.parse(source)
-            findWebImages()
-            return renderWithDiagrams()
+            return renderWithPictures()
         }
         parseTask = Task { [weak self] in
             let blocks = await Task.detached(priority: .userInitiated) { MarkdownDocument.parse(source) }.value
             guard let self, !Task.isCancelled else { return }
             self.blocks = blocks
-            findWebImages()
-            renderWithDiagrams()
+            renderWithPictures()
         }
     }
 
-    /// Renders once new diagrams are drawn. If that takes long, their source is shown until then.
-    private func renderWithDiagrams() {
+    /// Renders once new diagrams are drawn and image files are read. If that takes long, their source or link is shown
+    /// until then.
+    private func renderWithPictures() {
+        var seen: Set<URL> = []
+        let images = blocks.flatMap(\.images).filter { seen.insert($0).inserted }
+        maxPixels = Pictures.maxPixels(count: images.count)
+        findWebImages(images)
+        var files: [URL] = []
+        localImages = [:]
+        for file in images.compactMap({ MarkdownLink.image($0, relativeTo: folder) }) where localImages[file] == nil {
+            if let image = Pictures.known(file, maxPixels: maxPixels) { localImages[file] = image } else { files.append(file) }
+        }
         let sources = blocks.compactMap(MarkdownRenderer.diagramSource).filter { !DiagramStore.shared.isKnown($0) }
-        guard !sources.isEmpty else { return render() }
+        guard !sources.isEmpty || !files.isEmpty else { return render() }
         let interim = Task { [weak self] in
-            try? await Task.sleep(for: Self.diagramDelay)
+            try? await Task.sleep(for: Self.pictureDelay)
             if !Task.isCancelled { self?.render() }
         }
-        diagramTask = Task { [weak self] in
-            await withTaskCancellationHandler { await DiagramStore.shared.load(sources) } onCancel: { interim.cancel() }
+        pictureTask = Task { [weak self, files] in
+            await withTaskCancellationHandler {
+                async let diagrams: Void = DiagramStore.shared.load(sources)
+                await self?.loadFiles(files)
+                await diagrams
+            } onCancel: { interim.cancel() }
             interim.cancel()
             if !Task.isCancelled { self?.render() }
         }
     }
 
-    private func findWebImages() {
+    /// Images that take too much time or memory together stay links.
+    private func loadFiles(_ files: [URL]) async {
+        let deadline = ContinuousClock.now + Self.loadingTime
+        let maxPixels = maxPixels
+        var rest = files[...]
+        await withTaskGroup(of: (URL, NSImage?).self) { group in
+            @MainActor func startNext() {
+                guard !Task.isCancelled, ContinuousClock.now < deadline, memory < Pictures.maxMemory, let file = rest.popFirst() else { return }
+                group.addTask { (file, await Pictures.load(file, maxPixels: maxPixels)) }
+            }
+            for _ in 0..<4 { startNext() }
+            for await (file, image) in group {
+                if !Task.isCancelled { localImages[file] = image }
+                startNext()
+            }
+        }
+    }
+
+    /// What the images in the text take.
+    private var memory: Int {
+        localImages.values.reduce(0) { $0 + $1.memory } + webImages.values.reduce(0) { if case .loaded(let image) = $1 { $0 + image.memory } else { $0 } }
+    }
+
+    private func findWebImages(_ images: [URL]) {
         webImages = [:]
         guard !PreviewExtension.isRunning else { return }
-        for url in blocks.flatMap(\.webImages) { webImages[url] = WebImages.shared.state(of: url) }
+        for url in images.filter({ WebImages.address(of: $0) != nil }).prefix(WebImages.maxCount) { webImages[url] = WebImages.shared.state(of: url, maxPixels: maxPixels) }
         loadWebImages()
     }
 
@@ -139,14 +187,23 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         guard imageTask == nil || imageTask?.isCancelled == true else { return }
         let missing = webImages.keys.filter { url in
             if case .loaded = webImages[url] { return false }
-            if case .failed = WebImages.shared.state(of: url) { return false }
+            if case .failed = WebImages.shared.state(of: url, maxPixels: maxPixels) { return false }
             return true
         }
         guard !missing.isEmpty else { return }
         imageTask = Task { [weak self] in
+            var rest = missing[...]
             await withTaskGroup(of: (URL, NSImage?).self) { group in
-                for url in missing { group.addTask { (url, await WebImages.shared.load(url)) } }
-                for await (url, image) in group where !Task.isCancelled { self?.show(image, for: url) }
+                @MainActor func startNext() {
+                    guard !Task.isCancelled, let self, self.memory < Pictures.maxMemory, let url = rest.popFirst() else { return }
+                    let maxPixels = self.maxPixels
+                    group.addTask { (url, await WebImages.shared.load(url, maxPixels: maxPixels)) }
+                }
+                for _ in 0..<WebImages.maxLoads { startNext() }
+                for await (url, image) in group {
+                    if !Task.isCancelled { self?.show(image, for: url) }
+                    startNext()
+                }
             }
             if !Task.isCancelled { self?.imageTask = nil }
         }
@@ -170,7 +227,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         isPreparing = false
         let line = pendingLine ?? (keepingPosition ? firstVisibleLine : nil)
         pendingLine = nil
-        let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40), webImages: webImages).render(blocks)
+        let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40), webImages: webImages, localImages: localImages).render(blocks)
         anchors = rendered.anchors
         hideCopyButton()
         replaceContent(with: rendered.text.string) { storage, _ in storage.setAttributedString(rendered.text) }

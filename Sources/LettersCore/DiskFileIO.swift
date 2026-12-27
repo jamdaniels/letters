@@ -17,6 +17,7 @@ public enum DocumentError: LocalizedError, Equatable, Sendable {
     case unsupportedEncoding
     case binaryContent
     case unreadableImage
+    case hugeImage
     case folderMissing
 
     public var errorDescription: String? {
@@ -24,6 +25,7 @@ public enum DocumentError: LocalizedError, Equatable, Sendable {
         case .unsupportedEncoding: "Letters can only open UTF-8 or UTF-16 plain-text files."
         case .binaryContent: "This file isn’t plain text."
         case .unreadableImage: "This image is damaged or in a format Letters can’t show."
+        case .hugeImage: "This image has too many pixels for Letters to show."
         case .folderMissing: "The folder containing this file no longer exists."
         }
     }
@@ -104,6 +106,27 @@ public enum DiskFileIO {
               let data = try? Data(contentsOf: file)
         else { return nil }
         return (data, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+    }
+
+    /// An image file for the helper. Nil for anything but a file: devices and pipes never end.
+    public static func readImage(at url: URL, maxBytes: Int) -> Data? {
+        let file = url.resolvingSymlinksInPath()
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
+              let size = values.fileSize, size <= maxBytes else { return nil }
+        return try? Data(contentsOf: file)
+    }
+
+    /// Nil if the image doesn't tell.
+    public static func pixelCount(of source: CGImageSource) -> Double? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double else { return nil }
+        return width * height
+    }
+
+    /// Whether an image has more pixels than fit in memory well: a small file can stand for many gigabytes.
+    public static func isTooLargeToShow(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let pixels = pixelCount(of: source) else { return false }
+        return pixels > 250_000_000
     }
 
     /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.

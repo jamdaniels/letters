@@ -125,11 +125,12 @@ final class LettersTextView: DocumentTextView {
         highlightTask?.cancel()
         guard let language, let length = textStorage?.length, length <= CodeHighlighter.maxLength else { return setHighlighting([]) }
         let code = string
-        guard length > 20_000 else { return setHighlighting(CodeHighlighter.colors(for: code, language: language)) }
+        guard length > 20_000 else { return setHighlighting(CodeHighlighter.colors(for: code, language: language, until: .now + .milliseconds(200))) }
         highlightTask = Task { [weak self] in
             if afterEdit { try? await Task.sleep(for: .milliseconds(120)) }
             guard !Task.isCancelled else { return }
-            let colors = await Task.detached(priority: .userInitiated) { CodeHighlighter.colors(for: code, language: language) }.value
+            let coloring = Task.detached(priority: .userInitiated) { CodeHighlighter.colors(for: code, language: language, until: .now + .seconds(5)) }
+            let colors = await withTaskCancellationHandler { await coloring.value } onCancel: { coloring.cancel() }
             guard !Task.isCancelled else { return }
             self?.setHighlighting(colors)
         }

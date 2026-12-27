@@ -86,10 +86,43 @@ enum CodeHighlighter {
         return Highlighter.shared.hasLanguage(named: language) ? language : nil
     }
 
-    static func colors(for code: String, language: String) -> [ColoredRange] {
-        Highlighter.shared.highlight(code, as: language).tokens.compactMap { token in
-            role(of: token.scopes).map { ColoredRange(range: token.range, role: $0) }
+    /// Colored in parts of about this size: some texts take time that grows with the square of their length, up to half a
+    /// second for a part.
+    private static let partLength = 2000
+
+    private final class Colors { let ranges: [ColoredRange]; init(_ ranges: [ColoredRange]) { self.ranges = ranges } }
+    private nonisolated(unsafe) static let cache: NSCache<NSString, Colors> = {
+        let cache = NSCache<NSString, Colors>()
+        cache.countLimit = 500
+        return cache
+    }()
+
+    /// The rest of the text stays uncolored when the time is over.
+    static func colors(for code: String, language: String, until deadline: ContinuousClock.Instant = .now + .seconds(1)) -> [ColoredRange] {
+        let key = "\(language)\n\(code)" as NSString
+        if let colors = cache.object(forKey: key) { return colors.ranges }
+        let text = code as NSString
+        var (ranges, start, state): ([ColoredRange], Int, Continuation?) = ([], 0, nil)
+        while start < text.length, ContinuousClock.now < deadline, !Task.isCancelled {
+            let end = endOfPart(from: start, in: text)
+            let result = Highlighter.shared.highlight(text.substring(with: NSRange(location: start, length: end - start)), as: language, continuation: state)
+            state = result.continuation
+            for token in result.tokens {
+                guard let role = role(of: token.scopes) else { continue }
+                ranges.append(ColoredRange(range: NSRange(location: start + token.range.location, length: token.range.length), role: role))
+            }
+            start = end
         }
+        // A text that ran out of time would again.
+        if !Task.isCancelled { cache.setObject(Colors(ranges), forKey: key) }
+        return ranges
+    }
+
+    /// After a line, or within one that is longer than a part.
+    private static func endOfPart(from start: Int, in text: NSString) -> Int {
+        guard start + partLength < text.length else { return text.length }
+        let lineBreak = text.rangeOfCharacter(from: .newlines, options: .backwards, range: NSRange(location: start, length: partLength))
+        return lineBreak.location == NSNotFound ? text.rangeOfComposedCharacterSequence(at: start + partLength).location : NSMaxRange(lineBreak)
     }
 
     /// The innermost scope that has a color. Names of functions and variables keep the text color.

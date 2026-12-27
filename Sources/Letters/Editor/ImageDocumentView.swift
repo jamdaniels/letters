@@ -62,7 +62,9 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         if let shown, shown == (tab.filePath, tab.diskVersion) { return }
         if shown?.path != tab.filePath { isInDefaultSize = true }
         shown = (tab.filePath, tab.diskVersion)
-        let image = tab.fileURL.flatMap(NSImage.init(contentsOf:))
+        let isTooLarge = tab.fileURL.map(DiskFileIO.isTooLargeToShow) == true
+        messageLabel.stringValue = (isTooLarge ? DocumentError.hugeImage : .unreadableImage).localizedDescription
+        let image = isTooLarge ? nil : tab.fileURL.flatMap(NSImage.init(contentsOf:))
         imageView.image = image
         imageView.setAccessibilityLabel(tab.title)
         messageLabel.isHidden = image != nil

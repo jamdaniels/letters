@@ -16,7 +16,9 @@ final class WebImages {
 
     /// Larger files stay links.
     nonisolated static let maxBytes = 40_000_000
-    private static let maxProcesses = 4
+    /// How many are loaded at a time, and at most for one text; the rest stay links.
+    static let maxLoads = 8
+    static let maxCount = 300
     /// How long a failed image isn't tried again.
     var retryDelay: TimeInterval = 30
 
@@ -30,15 +32,18 @@ final class WebImages {
         return URLSession(configuration: configuration)
     }()
 
-    private let images: NSCache<NSURL, NSImage> = {
-        let cache = NSCache<NSURL, NSImage>()
+    private struct Key: Hashable {
+        var url: URL
+        var maxPixels: Int
+    }
+
+    private let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 200_000_000
         return cache
     }()
-    private var loading: [URL: Task<NSImage?, Never>] = [:]
+    private var loading: [Key: Task<NSImage?, Never>] = [:]
     private var failures: [URL: Date] = [:]
-    private var processes = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
 
     /// Where to load an image from, or nil for one that stays a link. Only encrypted connections are made: nearly every
     /// server has the image at the same address with encryption, and what runs on this Mac or its network rarely does.
@@ -91,31 +96,32 @@ final class WebImages {
     }
 
     /// Without loading it.
-    func state(of url: URL) -> State {
-        if let image = images.object(forKey: url as NSURL) { return .loaded(image) }
+    func state(of url: URL, maxPixels: Int = DiagramHelper.maxPixels) -> State {
+        if let image = images.object(forKey: "\(maxPixels) \(url.absoluteString)" as NSString) { return .loaded(image) }
         if let failure = failures[url], -failure.timeIntervalSinceNow < retryDelay { return .failed }
         return .loading
     }
 
     /// Nil if it can't be loaded. Goes on if the caller is cancelled, because the image is likely needed again soon.
-    func load(_ url: URL) async -> NSImage? {
-        if case .loaded(let image) = state(of: url) { return image }
-        if let task = loading[url] { return await task.value }
+    func load(_ url: URL, maxPixels: Int = DiagramHelper.maxPixels) async -> NSImage? {
+        let key = Key(url: url, maxPixels: maxPixels)
+        if case .loaded(let image) = state(of: url, maxPixels: maxPixels) { return image }
+        if let task = loading[key] { return await task.value }
         let task = Task {
-            let image = await fetch(url)
-            loading[url] = nil
+            let image = await fetch(url, maxPixels: maxPixels)
+            loading[key] = nil
             failures[url] = image == nil ? .now : nil
-            if let image { images.setObject(image, forKey: url as NSURL, cost: image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? 0) }
+            if let image { images.setObject(image, forKey: "\(maxPixels) \(url.absoluteString)" as NSString, cost: image.memory) }
             return image
         }
-        loading[url] = task
+        loading[key] = task
         return await task.value
     }
 
-    private func fetch(_ url: URL) async -> NSImage? {
+    private func fetch(_ url: URL, maxPixels: Int) async -> NSImage? {
         guard let address = Self.address(of: url), await !Self.leadsNearby(address.host() ?? ""),
               let data = await Self.download(address, with: session) else { return nil }
-        return await decode(data)
+        return await Pictures.decode(data, maxPixels: maxPixels, anyFormat: false)
     }
 
     /// Stops as soon as the file is too large.
@@ -147,36 +153,13 @@ final class WebImages {
             return request
         }
     }
-
-    /// In the helper, a few at a time.
-    private func decode(_ data: Data) async -> NSImage? {
-        if processes == Self.maxProcesses { await withCheckedContinuation { waiting.append($0) } } else { processes += 1 }
-        defer { if waiting.isEmpty { processes -= 1 } else { waiting.removeFirst().resume() } }
-        guard let picture = await DiagramHelper.drawPicture(data, with: DiagramStore.shared.executable),
-              1...100_000 ~= picture.width, 1...100_000 ~= picture.height else { return nil }
-        let image = NSImage(size: NSSize(width: picture.width, height: picture.height))
-        for bitmap in picture.bitmaps {
-            let sizes = 1...DiagramHelper.maxPixels
-            guard sizes ~= bitmap.width, sizes ~= bitmap.height, bitmap.pixels.count == bitmap.width * bitmap.height * 4,
-                  let provider = CGDataProvider(data: bitmap.pixels as CFData), let space = CGColorSpace(name: CGColorSpace.displayP3),
-                  let pixels = CGImage(
-                      width: bitmap.width, height: bitmap.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bitmap.width * 4, space: space,
-                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
-                      decode: nil, shouldInterpolate: true, intent: .defaultIntent
-                  ) else { return nil }
-            let representation = NSBitmapImageRep(cgImage: pixels)
-            representation.size = image.size
-            image.addRepresentation(representation)
-        }
-        return image.representations.isEmpty ? nil : image
-    }
 }
 
 extension MarkdownBlock {
-    /// Addresses of the web images in the block that can be loaded.
-    var webImages: [URL] {
+    /// Addresses of the images in the block.
+    var images: [URL] {
         var spans = spans
         if case .table(let table) = kind { spans += table.rows.joined().joined() }
-        return spans.compactMap(\.image).filter { WebImages.address(of: $0) != nil }
+        return spans.compactMap(\.image)
     }
 }

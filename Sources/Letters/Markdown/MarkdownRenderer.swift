@@ -19,6 +19,14 @@ struct MarkdownRenderer {
     let width: CGFloat
     /// Web images by their address. Those that aren't there are shown as links.
     var webImages: [URL: WebImages.State] = [:]
+    /// Images on this Mac by their file. Others are shown as links.
+    var localImages: [URL: NSImage] = [:]
+    /// When code stops getting colors, so that text made to be slow can't hold up the app.
+    private let colorDeadline = ContinuousClock.now + .seconds(1)
+    /// Deeper quotes and lists can't be read, and take long to lay out.
+    private static let maxDepth = 30
+    /// Larger tables are shown as text.
+    private static let (maxColumns, maxCells) = (100, 30_000)
 
     private var em: CGFloat { font.pointSize }
     private var listIndent: CGFloat { (em * 1.6).rounded() }
@@ -41,7 +49,7 @@ struct MarkdownRenderer {
             var textBlocks: [NSTextBlock] = []
             var indent: CGFloat = 0
             var marker: MarkdownBlock.Marker?
-            for container in block.containers {
+            for container in block.containers.prefix(Self.maxDepth) {
                 switch container {
                 case .quote(let id):
                     let quote = quotes[id] ?? QuoteBlock(indent: indent, padding: em)
@@ -114,6 +122,10 @@ struct MarkdownRenderer {
                 style.textBlocks = textBlocks + [RuleBlock(indent: indent, spacing: spacing)]
                 setPlain(style)
                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
+            case .table(let table) where table.alignments.count > Self.maxColumns || table.rows.count * table.alignments.count > Self.maxCells:
+                setPlain(style)
+                let rows = table.rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: " | ") }
+                result.append(NSAttributedString(string: rows.joined(separator: "\u{2028}"), attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text]))
             case .table(let table):
                 append(table, to: result, in: textBlocks, indent: indent, spacing: spacing)
                 result.addAttribute(.sourceLine, value: block.line, range: NSRange(location: start, length: result.length - start))
@@ -273,9 +285,7 @@ struct MarkdownRenderer {
     }
 
     private func localImage(_ span: MarkdownSpan) -> ImageCell? {
-        guard let url = span.image, url.scheme == nil || url.isFileURL,
-              let file = MarkdownLink.file(url, relativeTo: folder), !PreviewExtension.isRunning || PreviewExtension.canRead(file),
-              let image = NSImage(contentsOf: file), image.size.width > 0, image.size.height > 0 else { return nil }
+        guard let file = span.image.flatMap({ MarkdownLink.image($0, relativeTo: folder) }), let image = localImages[file] else { return nil }
         return ImageCell(image: image, label: span.text, width: span.imageWidth, height: span.imageHeight)
     }
 
@@ -314,7 +324,7 @@ struct MarkdownRenderer {
     private func code(_ code: String, language: String?) -> NSAttributedString {
         let result = NSMutableAttributedString(string: code, attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text])
         if let language = language.flatMap(CodeHighlighter.language), result.length <= CodeHighlighter.maxLength {
-            for item in CodeHighlighter.colors(for: code, language: language) where NSMaxRange(item.range) <= result.length {
+            for item in CodeHighlighter.colors(for: code, language: language, until: colorDeadline) where NSMaxRange(item.range) <= result.length {
                 result.addAttribute(.foregroundColor, value: item.role.color, range: item.range)
             }
         }
