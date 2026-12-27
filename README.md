@@ -7,10 +7,7 @@
 <p align="center">A small, native code and Markdown viewer for macOS.</p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
-    <img src="assets/screenshot-light.png" width="720" alt="Letters with a folder in the sidebar and a Markdown file that has a task list, a table, a formula, a diagram and code">
-  </picture>
+  <img src="assets/screenshot-markdown.jpg" width="720" alt="Letters with a folder in the sidebar and a Markdown page that has a table, a diagram and a formula">
 </p>
 
 ## Usage
@@ -24,6 +21,10 @@
 - **Markdown** with tables, task lists, local images, LaTeX math and Mermaid diagrams.
 - **Code** with syntax colors and line numbers.
 - **HTML, SVG and images**, rendered.
+
+<p align="center">
+  <img src="assets/screenshot-side-by-side.jpg" width="820" alt="Two Letters windows side by side: a Swift file with syntax colors and a Markdown file with a task list, code and a table">
+</p>
 
 ## Good to know
 
