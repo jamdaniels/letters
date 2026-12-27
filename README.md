@@ -1,32 +1,42 @@
-# Letters
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Letters app icon">
+</p>
 
-A small, native text and Markdown editor for macOS. Notes live in tabs and are saved as you type; files and folders open next to them.
+<h1 align="center">Letters</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img src="docs/screenshot-light.png" width="800" alt="Letters with a folder in the sidebar and a Markdown file that has a task list, a table, a formula, a diagram and code">
-</picture>
+<p align="center">A small, native text and Markdown editor for macOS.</p>
 
-## Features
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
+    <img src="assets/screenshot-light.png" width="720" alt="Letters with a folder in the sidebar and a Markdown file that has a task list, a table, a formula, a diagram and code">
+  </picture>
+</p>
 
-- **Notes without files:** New tabs keep their text without being saved anywhere. Tabs and windows come back after a restart.
-- **Markdown:** GitHub-style tables, task lists, callouts, local images and simple HTML, plus LaTeX math and Mermaid diagrams. ⌘E switches between viewing and editing.
-- **Code:** Syntax colors and line numbers.
-- **HTML, SVG and images:** Shown rendered. HTML pages can't run scripts or load anything from the web.
-- **Folders:** A sidebar with the files, and Quick Open (⌘P) to find them by name.
-- **Live reload:** Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
-- **Appearance:** Light and dark, any installed font, adjustable text size and line width.
+## Usage
 
-Letters makes no network connections. Links open in your browser.
+- **Write** in a new tab. Notes are saved as you type, without a file.
+- **Open** files and folders with ⌘O. A folder gets its own window with a sidebar.
+- **Switch** between viewing and editing a file with ⌘E.
+- **Find** a file by name with ⌘P, or text in the current one with ⌘F.
 
-## Requirements
+## What it shows
 
-- macOS 26 or later
-- To build: Xcode 26 or later (the full app, for the icon)
+- **Markdown** with tables, task lists, local images, LaTeX math and Mermaid diagrams.
+- **Code** with syntax colors and line numbers.
+- **HTML, SVG and images**, rendered.
 
-Letters is built and tested on Apple silicon. Intel Macs are untested.
+## Good to know
 
-## Install from source
+- Tabs, windows and notes come back when you reopen Letters.
+- Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
+- Theme, font, text size and line width are in the settings (⌘,).
+- Notes and settings are stored in `~/Library/Application Support/Letters`.
+- No network access, no tracking. HTML pages can't run scripts or load anything from the web.
+
+## Install
+
+Requires macOS 26 or later and the full Xcode 26 or later, not just the Command Line Tools.
 
 ```sh
 git clone https://github.com/jamdaniels/letters.git
@@ -34,37 +44,19 @@ cd letters
 ./build.sh install
 ```
 
-This builds Letters and puts it in `~/Applications`. Run it again after a `git pull` to update; it asks a running Letters to quit first.
+This builds Letters and puts it in `~/Applications`. To update, run `git pull` and `./build.sh install` again.
 
-## Shortcuts
-
-| Shortcut | Action |
-|---|---|
-| ⌘T, ⌘W, ⇧⌘T | New tab, close tab, reopen closed tab |
-| ⌘N | New window |
-| ⌘O, ⌘P | Open a file or folder, Quick Open |
-| ⌘E | Switch between viewing and editing |
-| ⌘B | Show or hide the sidebar |
-| ⌘F, ⌘G, ⇧⌘G | Find, next match, previous match |
-| ⌘+, ⌘−, ⌘0 | Larger, smaller, default text size |
-
-## Where your data is
-
-Unsaved notes, open tabs and settings are JSON files in `~/Library/Application Support/Letters`. Files you open stay where they are and change only when you save.
+Letters is built and tested on Apple silicon. Intel Macs are untested.
 
 ## Development
 
-```sh
-./build.sh build   # .build/app/Letters.app
-./build.sh run     # build and open
-./build.sh test    # run the tests
-./build.sh all     # build and test
-```
+`./build.sh run` builds and opens the app, `./build.sh test` runs the tests. There is no Xcode project; open `Package.swift` in Xcode instead.
 
-Letters is a Swift package without an Xcode project; Xcode can open `Package.swift` directly.
-
-- `Sources/LettersCore`: documents, sessions, search and Markdown parsing, without any UI
 - `Sources/Letters`: the AppKit app
-- `Tests`: tests for both
+- `Sources/LettersCore`: documents, sessions, search and Markdown parsing, without any UI
 
-It uses [HighlightKit](https://github.com/PhraseHQ/HighlightKit) for syntax colors, [SwaTex](https://github.com/PhraseHQ/SwaTex) for math and [MermaidKit](https://github.com/2389-research/MermaidKit) for diagrams. Their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Letters uses [HighlightKit](https://github.com/PhraseHQ/HighlightKit), [SwaTex](https://github.com/PhraseHQ/SwaTex) and [MermaidKit](https://github.com/2389-research/MermaidKit). Their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Contributing
+
+Bug reports are welcome. Letters stays small on purpose, so please open an issue before a pull request.
