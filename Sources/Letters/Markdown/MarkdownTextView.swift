@@ -249,6 +249,8 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     // MARK: - Position in the source
 
     var firstVisibleLine: Int {
+        // The text on screen isn't the one to scroll in yet.
+        if let pendingLine { return pendingLine }
         guard let storage = textStorage, storage.length > 0 else { return 1 }
         let character = firstVisibleCharacter
         guard character > 0 else { return 1 }

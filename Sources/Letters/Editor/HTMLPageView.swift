@@ -17,6 +17,8 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     }
 
     private let files: PageFiles
+    /// The last search, if the page doesn't have it.
+    private(set) var missingQuery: String?
 
     /// `openFolder`: the one in the sidebar, if any.
     init(openFolder: URL?) {
@@ -40,6 +42,7 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         guard reload || files.text != text || files.page != file else { return }
         files.text = text
         files.page = file
+        missingQuery = nil
         // The end of a page scrolls clear of the button. An SVG is centered in the whole window instead.
         obscuredContentInsets.bottom = files.isSVG ? 0 : GlassButton.clearance
         Task {
@@ -71,7 +74,9 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         if fromStart { _ = try? await evaluateJavaScript("getSelection().removeAllRanges()", in: nil, contentWorld: .defaultClient) }
         let options = WKFindConfiguration()
         options.backwards = !forward
-        return (try? await find(query, configuration: options).matchFound) ?? false
+        let isFound = (try? await find(query, configuration: options).matchFound) ?? false
+        missingQuery = isFound ? nil : query
+        return isFound
     }
 
     // MARK: - Zoomable
@@ -178,6 +183,7 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        missingQuery = nil  // from a search before the page was there
         // The page starts in its default size.
         if zoom > 1 { applyZoom() }
     }

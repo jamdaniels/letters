@@ -218,7 +218,14 @@ public enum DiskFileIO {
         var data = try file.read(upToCount: maxBytes + 1) ?? Data()
         if data.count > maxBytes {
             data.removeLast(data.count - maxBytes)
-            if !data.contains(0), let lineBreak = data.lastIndex(of: 0x0A) { data = data[...lineBreak] }
+            if !data.contains(0) {
+                if let lineBreak = data.lastIndex(of: 0x0A) {
+                    data = data[...lineBreak]
+                } else if let last = data.suffix(4).lastIndex(where: { $0 & 0xC0 != 0x80 }) {
+                    // The last character may be incomplete.
+                    data = data[..<last]
+                }
+            }
         }
         do {
             return try decode(data).0

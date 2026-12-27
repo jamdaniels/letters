@@ -769,7 +769,7 @@ final class MainWindowController: NSWindowController,
         case #selector(copyAll(_:)):
             return !tabManager.activeTab.content.isEmpty
         case #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)):
-            if isFindVisible, activeEditorPane?.page != nil { return !findBarView.query.isEmpty }
+            if isFindVisible, let page = activeEditorPane?.page { return !findBarView.query.isEmpty && !isMissing(in: page) }
             return isFindVisible ? !currentFindResult.matches.isEmpty : !tabManager.activeTab.isImage
         case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)):
             return tabManager.tabs.count > 1
@@ -869,7 +869,7 @@ final class MainWindowController: NSWindowController,
             activeTextView?.clearFindHighlights()
             if !query.isEmpty, let page = activeEditorPane?.page {
                 // A page selects and scrolls to what it finds, so it is only searched while typing or stepping.
-                if selectAndScroll { find(in: page, fromStart: true) } else { findBarView.update(isFound: true) }
+                if selectAndScroll { find(in: page, fromStart: true) } else { findBarView.update(isFound: !isMissing(in: page)) }
             }
             return
         }
@@ -884,6 +884,9 @@ final class MainWindowController: NSWindowController,
         findBarView.update(result: currentFindResult)
         textView.applyFindHighlights(currentFindResult, selectAndScroll: selectAndScroll)
     }
+
+    /// Whether the page was already searched without a match.
+    private func isMissing(in page: HTMLPageView) -> Bool { page.missingQuery == findBarView.query }
 
     private func find(in page: HTMLPageView, forward: Bool = true, fromStart: Bool = false) {
         let query = findBarView.query

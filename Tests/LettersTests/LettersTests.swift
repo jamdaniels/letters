@@ -967,6 +967,8 @@ func brokenTagsAreReadQuickly(html: String) {
         try Data("one\ntwo\nthree".utf8).write(to: file)
         #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "one\ntwo\nthree")
         #expect(try DiskFileIO.readPreview(at: file, maxBytes: 9) == "one\ntwo\n", "cut at a line break")
+        try Data(String(repeating: "é", count: 10).utf8).write(to: file)
+        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 9) == "éééé", "never within a character")
         try Data([0x63, 0x61, 0x66, 0xE9]).write(to: file)
         #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "café")
         try Data([0x63, 0, 0xE9]).write(to: file)

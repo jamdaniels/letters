@@ -93,7 +93,8 @@ enum CodeHighlighter {
     private final class Colors { let ranges: [ColoredRange]; init(_ ranges: [ColoredRange]) { self.ranges = ranges } }
     private nonisolated(unsafe) static let cache: NSCache<NSString, Colors> = {
         let cache = NSCache<NSString, Colors>()
-        cache.countLimit = 500
+        // The editor adds a text for every edit.
+        cache.totalCostLimit = 50_000_000
         return cache
     }()
 
@@ -101,6 +102,7 @@ enum CodeHighlighter {
     static func colors(for code: String, language: String, until deadline: ContinuousClock.Instant = .now + .seconds(1)) -> [ColoredRange] {
         let key = "\(language)\n\(code)" as NSString
         if let colors = cache.object(forKey: key) { return colors.ranges }
+        let hasTime = deadline - .now > .milliseconds(500)
         let text = code as NSString
         var (ranges, start, state): ([ColoredRange], Int, Continuation?) = ([], 0, nil)
         while start < text.length, ContinuousClock.now < deadline, !Task.isCancelled {
@@ -113,8 +115,10 @@ enum CodeHighlighter {
             }
             start = end
         }
-        // A text that ran out of time would again.
-        if !Task.isCancelled { cache.setObject(Colors(ranges), forKey: key) }
+        // A text that ran out of time would again, unless there was little left for it.
+        if !Task.isCancelled, start == text.length || hasTime {
+            cache.setObject(Colors(ranges), forKey: key, cost: text.length * 2 + ranges.count * MemoryLayout<ColoredRange>.stride)
+        }
         return ranges
     }
 
