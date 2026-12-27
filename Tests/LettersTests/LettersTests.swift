@@ -789,8 +789,9 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(blocks.map { $0.spans.map(\.text) } == [["a"], ["b"]])
 }
 
-/// Each of these took minutes, or would have.
+/// Each of these took many seconds or minutes, or would have.
 @Test(arguments: [
+    String(repeating: "<ul>a", count: 12_000), String(repeating: "<b>a", count: 15_000),
     String(repeating: "<a ", count: 20_000), String(repeating: "<a \"", count: 15_000), "<a \"" + String(repeating: "<a '", count: 15_000),
     "<" + String(repeating: "a", count: 60_000), "<a " + String(repeating: "x", count: 60_000) + ">",
 ])

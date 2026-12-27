@@ -32,6 +32,9 @@ struct MarkdownHTMLReader {
         var link: URL?
     }
 
+    /// Tags open at the same time. Further ones only end the line, because every text looks through all of them.
+    private static let maxOpenTags = 200
+
     private var frames: [Frame] = []
     private var inlineTags: [InlineTag] = []
     private var table: Table?
@@ -161,7 +164,7 @@ struct MarkdownHTMLReader {
         }
         if tag.isClosing {
             if let index = inlineTags.lastIndex(where: { $0.name == tag.name }) { inlineTags.remove(at: index) }
-        } else {
+        } else if inlineTags.count < Self.maxOpenTags {
             inlineTags.append(InlineTag(name: tag.name, style: style, link: tag["href"].flatMap(Self.url)))
         }
         return nil
@@ -183,7 +186,7 @@ struct MarkdownHTMLReader {
                 close(tag.name)
             } else {
                 open(tag)
-                inlineTags.append(InlineTag(name: tag.name, style: .bold))
+                if inlineTags.count < Self.maxOpenTags { inlineTags.append(InlineTag(name: tag.name, style: .bold)) }
             }
         case "blockquote":
             if tag.isClosing { close(tag.name) } else { open(tag, container: .quote(id: newID())) }
@@ -244,6 +247,7 @@ struct MarkdownHTMLReader {
     ) {
         flush()
         if frames.last?.name == "p" { frames.removeLast() }
+        guard frames.count < Self.maxOpenTags else { return }
         let alignment = tag.name == "center" ? .center : tag.alignment
         frames.append(Frame(name: tag.name, base: base, alignment: alignment, headingLevel: headingLevel, container: container, list: list))
     }
