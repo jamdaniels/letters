@@ -74,6 +74,35 @@ final class LiveReloadTests: DocumentControllerDelegate {
         #expect(tabs.tabs.map(\.id) == [id] && tabs.activeTab.title == "a.txt" && !tabs.activeTab.dirty)
     }
 
+    /// Another file takes over the tab of a preview while that is being saved.
+    @Test func lateSavesLeaveTheNextFileAlone() async throws {
+        let (a, b) = (folder.appending(path: "a.txt"), folder.appending(path: "b.txt"))
+        try write("one", to: "a.txt")
+        try write("two", to: "b.txt")
+        await documents.open([a], preview: true)
+        let id = tabs.activeTabID
+        let saving = Task { await documents.save(id) }
+        for _ in 0..<1000 where !documents.isSaving(id) { await Task.yield() }
+        // The save can't end before the next `await`.
+        try #require(documents.isSaving(id))
+        tabs.openLoadedFile(url: b, document: try DiskFileIO.readDocument(at: b), preview: true)
+        #expect(await saving.value)
+        #expect(tabs.tabs.map(\.id) == [id])
+        #expect(try tab(id).title == "b.txt" && tab(id).content == "two" && !tab(id).dirty)
+    }
+
+    /// The version another app saved is only replaced once the user agrees.
+    @Test func savingReportsAnotherVersionOnDisk() async throws {
+        let file = folder.appending(path: "a.txt")
+        try write("one", to: "a.txt")
+        let version = try #require(DiskFileIO.currentVersion(of: file))
+        try write("theirs", to: "a.txt")
+        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, overwrite: false) == nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "theirs")
+        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, overwrite: true) != nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mine")
+    }
+
     @Test func ownSavesDontReload() async throws {
         let id = try await open("a.txt", "one")
         tabs.updateContent(id: id, content: "mine")

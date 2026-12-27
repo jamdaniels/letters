@@ -293,6 +293,8 @@ final class DocumentController {
         let encoding = tab.encoding
         do {
             guard let version = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
+            // The text is saved, but the tab may have been taken over by another file meanwhile.
+            if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
             if tab.fileURL != url { forgetFile(of: tab.id) }
             tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
             notify()
@@ -320,7 +322,7 @@ final class DocumentController {
         guard let url = tabs.tab(id: id)?.fileURL else { return }
         do {
             let document = try await Self.read(url)
-            guard tabs.tab(id: id) != nil else { return }
+            guard tabs.tab(id: id)?.fileURL == url else { return }
             apply(document, to: id)
         } catch {
             await presentError(error, title: "Couldn’t reload “\(url.lastPathComponent)”")
@@ -429,7 +431,7 @@ final class DocumentController {
 
     /// Unless overwriting, an existing file whose version isn't `expected` is a conflict, reported as
     /// nil. A missing file is recreated.
-    private static func write(
+    static func write(
         _ text: String,
         encoding: TextEncoding,
         to url: URL,

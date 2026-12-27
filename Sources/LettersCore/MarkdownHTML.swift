@@ -191,7 +191,7 @@ struct MarkdownHTMLReader {
             if tag.isClosing {
                 close(tag.name)
             } else {
-                open(tag, list: (newID(), tag.name == "ol", tag["start"].flatMap { Int($0) } ?? 1))
+                open(tag, list: (newID(), tag.name == "ol", tag["start"].flatMap { Int32($0) }.map(Int.init) ?? 1))
             }
         case "li":
             close("li", within: ["ul", "ol"])
@@ -341,8 +341,10 @@ enum MarkdownHTMLScanner {
     }
 
     // Compiled once, as that takes longer than reading a tag. A regex without captured state is safe to share.
-    private nonisolated(unsafe) static let tagPattern = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/
-    private nonisolated(unsafe) static let attributePattern = /([A-Za-z_:@][\w:.@-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/
+    // Broken tags must not be read to the end of the text again and again: a tag ends at the next `<` outside quotes, and
+    // names are read once (`(?>`) or up to a length.
+    private nonisolated(unsafe) static let tagPattern = /<(\/?)((?>[A-Za-z][A-Za-z0-9-]*))((?:[^<>"']|"[^"]*"|'[^']*')*)>/
+    private nonisolated(unsafe) static let attributePattern = /((?>[A-Za-z_:@][\w:.@-]{0,40}))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/
 
     static func scan(_ html: String, _ body: (Token) -> Void) {
         func attributes(_ text: Substring) -> [String: String] {

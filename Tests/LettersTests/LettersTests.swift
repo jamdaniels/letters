@@ -784,6 +784,22 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["", ""], ["a", "1"], ["b", ""]], "the header is empty")
 }
 
+@Test func hugeListNumbersInHTMLAreFine() {
+    let blocks = MarkdownDocument.parse("<ol start=\"\(Int.max)\"><li>a</li><li>b</li></ol>")
+    #expect(blocks.map { $0.spans.map(\.text) } == [["a"], ["b"]])
+}
+
+/// Each of these took minutes, or would have.
+@Test(arguments: [
+    String(repeating: "<a ", count: 20_000), String(repeating: "<a \"", count: 15_000), "<a \"" + String(repeating: "<a '", count: 15_000),
+    "<" + String(repeating: "a", count: 60_000), "<a " + String(repeating: "x", count: 60_000) + ">",
+])
+func brokenTagsAreReadQuickly(html: String) {
+    let start = ContinuousClock.now
+    _ = MarkdownDocument.parse("<div>" + html)
+    #expect(ContinuousClock.now - start < .seconds(5))
+}
+
 @Test func unclosedHTMLDoesNotSwallowTheText() {
     let blocks = MarkdownDocument.parse("<p align=\"center\">\n<b>Logo\n\nText\n\n<table><tr><td>\n\ncell <\n")
     #expect(blocks.first?.spans.map(\.text) == ["Logo"])
