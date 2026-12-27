@@ -25,6 +25,8 @@ final class DocumentController {
     private var bookmarks: [UUID: Data] = [:]
     /// Tabs with unsaved edits whose file was changed by another app, until the user was asked.
     private var conflicts: Set<UUID> = []
+    /// Tabs whose conflict is being asked about, until the answer is applied. The question closes before that.
+    private var askingTabIDs: Set<UUID> = []
     /// Counts previews, so a slow read can't replace a file clicked later.
     private var previewRequest = 0
 
@@ -190,13 +192,15 @@ final class DocumentController {
     private func askAboutConflict(_ id: UUID) async {
         func canAsk() -> Bool {
             guard let window = delegate?.window, window.isVisible, window.attachedSheet == nil else { return false }
-            return conflicts.contains(id) && tabs.activeTabID == id && !isSaving(id)
+            return conflicts.contains(id) && tabs.activeTabID == id && !isSaving(id) && !askingTabIDs.contains(id)
         }
         guard canAsk(), let url = tabs.tab(id: id)?.fileURL, let document = try? await Self.read(url), canAsk(),
               let tab = tabs.tab(id: id), tab.fileURL == url
         else { return }
         conflicts.remove(id)
         guard document.version != tab.diskVersion else { return }
+        askingTabIDs.insert(id)
+        defer { askingTabIDs.remove(id) }
 
         let alert = NSAlert(
             "“\(tab.title)” was changed by another app",
@@ -215,6 +219,7 @@ final class DocumentController {
             tabs.updateDiskBaseline(id: id, from: latest)
             notify()
         }
+        askingTabIDs.remove(id)
         await refresh(id)
     }
 

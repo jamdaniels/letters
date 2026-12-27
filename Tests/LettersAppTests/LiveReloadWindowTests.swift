@@ -76,6 +76,38 @@ final class LiveReloadWindowTests {
         #expect(window?.attachedSheet == nil)
     }
 
+    /// Saving in TextEdit reports a file more than once, also while the question is already open.
+    @Test(arguments: [true, false])
+    func asksOnceWhenAChangeIsReportedTwice(keepsEdits: Bool) async throws {
+        try await open("a.txt", "one")
+        let file = folder.appending(path: "a.txt")
+        controller.toggleReading(nil)
+        let editor = try #require(editor)
+        editor.insertText("mine ", replacementRange: NSRange(location: 0, length: 0))
+        try write("theirs", to: "a.txt")
+        #expect(await eventually { self.window?.attachedSheet != nil })
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try await Task.sleep(for: .seconds(1))
+        // The window checks for a question when a sheet closes, while the answer is still being applied. Checking more
+        // often makes it very likely that one check is faster.
+        let controller = controller
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                for _ in 0..<50 { controller.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification)) }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        try await answer(keepsEdits ? "Keep Edits" : "Reload")
+        try await Task.sleep(for: .seconds(1))
+        try #require(window?.attachedSheet == nil)
+        #expect(editor.string == (keepsEdits ? "mine one" : "theirs"))
+        // A later change is still noticed.
+        editor.insertText("more ", replacementRange: NSRange(location: 0, length: 0))
+        try write("theirs, later", to: "a.txt")
+        try await answer("Reload")
+        #expect(await eventually { editor.string == "theirs, later" })
+    }
+
     @Test func asksAboutABackgroundTabOnceItIsShown() async throws {
         try await open("a.txt", "one")
         controller.toggleReading(nil)
