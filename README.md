@@ -4,7 +4,7 @@
 
 <h1 align="center">Letters</h1>
 
-<p align="center">A small, native text and Markdown editor for macOS.</p>
+<p align="center">A small, native code and Markdown viewer for macOS.</p>
 
 <p align="center">
   <picture>
@@ -15,10 +15,9 @@
 
 ## Usage
 
-- **Write** in a new tab. Notes are saved as you type, without a file.
 - **Open** files and folders with ⌘O. A folder gets its own window with a sidebar.
-- **Switch** between viewing and editing a file with ⌘E.
 - **Find** a file by name with ⌘P, or text in the current one with ⌘F.
+- **Edit** a file with ⌘E for quick changes, or jot down a note in a new tab.
 
 ## What it shows
 
