@@ -52,6 +52,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private var folder: URL?
     private var renderedFont: NSFont?
     private var blocks: [MarkdownBlock] = []
+    private var hasTables: Bool { blocks.contains { if case .table = $0.kind { true } else { false } } }
     private var anchors: [String: Int] = [:]
     private var parseTask: Task<Void, Never>?
     private var pictureTask: Task<Void, Never>?
@@ -306,6 +307,12 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
                 self.updateCopyButton(at: window.mouseLocationOutsideOfEventStream, only: hovered)
             }
         }
+    }
+
+    /// While the size changes, AppKit starts with what is on screen. If that is in the middle of a table, the space
+    /// below the table gets lost.
+    override func layOutAfterResizing() {
+        if hasTables { layOutFromStart() } else { layOutFullText() }
     }
 
     override func setFrameSize(_ newSize: NSSize) {

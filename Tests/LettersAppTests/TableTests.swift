@@ -64,4 +64,30 @@ struct TableTests {
             for text in ["Size of the plant", "A short name", "18 cm at the top"] { #expect(try lines(of: text) == 1, "\(text) \(width)") }
         }
     }
+
+    /// AppKit lays out what is on screen first, and can start in the middle of a table.
+    @Test func spaceBelowTablesStaysWhenResizing() async throws {
+        let table = "| Plant | Height | Notes |\n|---|---|---|\n" + (0..<3).map { "| Fern \($0) | 18 cm | \(Self.long)|\n" }.joined()
+        show((1...20).map { "Paragraph \($0). \(Self.long)\n\n\(table)\n" }.joined(), width: 900)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let layout = try #require(view.layoutManager)
+        func spaces() -> [CGFloat] {
+            (2...20).map { number in
+                let glyph = layout.glyphIndexForCharacter(at: (view.string as NSString).range(of: "Paragraph \(number). ").location)
+                return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - layout.lineFragmentUsedRect(forGlyphAt: glyph - 2, effectiveRange: nil).maxY
+            }
+        }
+        #expect(spaces().allSatisfy { $0 > 20 })
+        view.scroll(toLine: 40)
+        for width in Array(stride(from: 890, through: 500, by: -10)) + Array(stride(from: 500, through: 900, by: 10)) {
+            window.setContentSize(NSSize(width: width, height: 400))
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let line = view.firstVisibleLine
+        #expect(await eventually { spaces().allSatisfy { $0 > 20 } })
+        #expect(view.firstVisibleLine == line)
+    }
 }

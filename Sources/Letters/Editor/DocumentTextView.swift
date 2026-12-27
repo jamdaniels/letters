@@ -173,8 +173,31 @@ class DocumentTextView: NSTextView {
         layoutTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            self?.layOutFullText()
+            self?.layOutAfterResizing()
         }
+    }
+
+    func layOutAfterResizing() {
+        layOutFullText()
+    }
+
+    /// Lays out the whole text from its start. The first line on screen stays where it is.
+    func layOutFromStart() {
+        guard let layoutManager, let textContainer, let textStorage, let scrollView = editorScrollView,
+              textStorage.length > 0, textStorage.length <= Self.fullLayoutLimit
+        else { return layOutFullText() }
+        let offset = scrollView.scrollOffset
+        let point = NSPoint(x: 0, y: max(0, offset - textContainerOrigin.y) + 1)
+        let character = layoutManager.characterIndex(for: point, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        func top() -> CGFloat {
+            layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(character, textStorage.length - 1)), effectiveRange: nil).minY
+        }
+        let old = top()
+        layoutManager.invalidateLayout(forCharacterRange: textStorage.fullRange, actualCharacterRange: nil)
+        layOutText()
+        guard offset > 0, top() != old else { return }
+        scrollView.scrollOffset = max(0, offset + top() - old)
+        scrollView.scrollIntoBounds()
     }
 
     // MARK: - Scroll position
