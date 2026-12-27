@@ -60,3 +60,7 @@ Letters uses [HighlightKit](https://github.com/PhraseHQ/HighlightKit), [SwaTex](
 ## Contributing
 
 Bug reports are welcome. Letters stays small on purpose, so please open an issue before a pull request.
+
+## License
+
+[MIT](LICENSE)
