@@ -25,7 +25,12 @@ private final class FakeWeb: URLProtocol, @unchecked Sendable {
             client?.urlProtocolDidFinishLoading(self)
             return
         }
-        if url.path.contains("slow") { Thread.sleep(forTimeInterval: 0.5) }
+        // Without holding up the requests after it.
+        if url.path.contains("slow") { return DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { self.answer(url, name) } }
+        answer(url, name)
+    }
+
+    private func answer(_ url: URL, _ name: String) {
         let response = HTTPURLResponse(url: url, statusCode: url.path.contains("missing") ? 404 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: url.path.contains("page") ? Data("<html></html>".utf8) : Self.answers[name] ?? Self.image)
@@ -171,18 +176,30 @@ struct WebImageTests {
         #expect(await load("pdf") == nil)
     }
 
-    @Test func onlySomeImagesLoadAtATimeAndPerText() async {
-        show((0..<(WebImages.maxCount + 5)).map { "![](\(address("slow\($0)")))" }.joined(separator: "\n\n"))
+    @Test func onlySomeImagesLoadAtATime() async {
+        show((0..<50).map { "![](\(address("slow\($0)")))" }.joined(separator: "\n\n"))
         try? await Task.sleep(for: .milliseconds(300))
-        #expect(FakeWeb.requests.count <= WebImages.maxLoads)
+        #expect(FakeWeb.requests.count == WebImages.maxLoads)
         // Another text stops the rest.
         show("Text")
         try? await Task.sleep(for: .seconds(2))
-        #expect(FakeWeb.requests.count <= WebImages.maxLoads)
+        #expect(FakeWeb.requests.count == WebImages.maxLoads)
+    }
+
+    @Test func onlySomeImagesLoadPerText() async {
+        show((0..<(WebImages.maxCount + 20)).map { "![](\(address("missing\($0)")))" }.joined(separator: "\n\n"))
+        #expect(await eventually { FakeWeb.requests.count >= WebImages.maxCount })
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(FakeWeb.requests.count == WebImages.maxCount)
     }
 
     @Test func hugeImagesStayLinks() async throws {
-        FakeWeb.answers = ["large": Data(count: WebImages.maxBytes + 1), "pixels": try png(width: 20_000, height: 6000)]
+        // What follows an image in its file is ignored.
+        let image = try png(width: 30, height: 20)
+        FakeWeb.answers = [
+            "longer": image + Data(count: 1000), "large": image + Data(count: WebImages.maxBytes), "pixels": try png(width: 20_000, height: 6000),
+        ]
+        #expect(await load("longer") != nil)
         #expect(await load("large") == nil)
         #expect(await load("pixels") == nil)
     }

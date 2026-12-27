@@ -89,6 +89,70 @@ final class LiveReloadWindowTests {
         #expect(await eventually { self.editor?.string == "theirs" })
     }
 
+    /// Closing a tab whose file changed asks about that once.
+    @Test func cancelledSavesDoNotAskAgain() async throws {
+        try await open("a.txt", "one")
+        controller.toggleReading(nil)
+        try #require(editor).insertText("mine ", replacementRange: NSRange(location: 0, length: 0))
+        try await open("b.txt", "other")
+        try write("theirs", to: "a.txt")
+        try await Task.sleep(for: .milliseconds(1200))
+        try controller.flushSession()
+        let session = SessionStore.load(from: folder.appending(path: "session.json")).session
+        controller.tabBarDidRequestCloseTab(id: try #require(session.tabs.first { $0.dirty }).id)
+        try await answer("Save")
+        try await answer("Cancel")
+        try await Task.sleep(for: .seconds(1))
+        #expect(window?.attachedSheet == nil)
+        #expect(editor?.string == "mine one")
+    }
+
+    @Test func draftsAreSavedWhileTyping() async throws {
+        try controller.flushSession()  // nothing from opening the window is left to save
+        let editor = try #require(editor)
+        editor.insertText("draft", replacementRange: NSRange(location: 0, length: 0))
+        let session = folder.appending(path: "session.json")
+        #expect(await eventually { SessionStore.load(from: session).session.tabs.first?.content == "draft" })
+    }
+
+    /// Without a copy, saving would destroy what is left of a damaged session.
+    @Test func damagedSessionsWithoutACopyAreNotReplaced() throws {
+        let damaged = folder.appending(path: "damaged", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: damaged, withIntermediateDirectories: true)
+        let session = damaged.appending(path: "session.json")
+        try Data("damaged".utf8).write(to: session)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: damaged.path)
+        let loaded = SessionStore.load(from: session)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: damaged.path)
+        let controller = MainWindowController(session: loaded, sessionURL: session, isMain: false)
+        #expect(throws: SessionSavingDisabledError.self) { try controller.flushSession() }
+        #expect(try String(contentsOf: session, encoding: .utf8) == "damaged")
+    }
+
+    /// A page isn't searched again when its tab is shown again, so what is known about it has to stay.
+    @Test func pagesKeepThatNothingWasFound() async throws {
+        try await open("a.html", "<p>one</p>")
+        let page = try #require(scrollView?.documentView as? HTMLPageView)
+        #expect(await eventually { (try? await page.evaluateJavaScript("document.body?.innerText") as? String) == "one" })
+        controller.toggleFindBar(nil)
+        let bars = views(FindBarView.self, in: window?.contentView)
+        let bar = try #require(bars.first)
+        let next = NSMenuItem(title: "", action: #selector(MainWindowController.findNextMatch(_:)), keyEquivalent: "")
+        func search(_ query: String) {
+            bar.query = query
+            controller.findBarDidChangeQuery(query)
+        }
+        func shows(_ text: String) -> Bool { views(NSTextField.self, in: bar).contains { $0.stringValue == text } }
+        search("two")
+        #expect(await eventually { shows("0 matches") })
+        controller.newTab(nil)
+        controller.showPreviousTab(nil)
+        #expect(shows("0 matches") && !controller.validateMenuItem(next))
+        // The next version of the page may have it.
+        try write("<p>two</p>", to: "a.html")
+        #expect(await eventually { !shows("0 matches") && self.controller.validateMenuItem(next) })
+    }
+
     @Test func staysAtItsPlace() async throws {
         let name = "a.md"
         let lines = (1...400).map { "Line \($0).\n" }

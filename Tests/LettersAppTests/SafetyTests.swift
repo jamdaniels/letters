@@ -92,6 +92,38 @@ struct SafetyTests {
         #expect(view.string.hasPrefix("a | a | ") && view.string.contains("b | b") && view.string.hasSuffix("End"))
     }
 
+    @Test func codeWithoutTimeIsColoredLater() {
+        let code = "let later = 1 // \(UUID())"
+        #expect(CodeHighlighter.colors(for: code, language: "swift", until: .now).isEmpty)
+        #expect(!CodeHighlighter.colors(for: code, language: "swift").isEmpty)
+    }
+
+    /// Images and diagrams from strangers are read in a process that can't do anything else.
+    @Test func theHelperIsSandboxed() async throws {
+        let helper = Process()
+        let input = Pipe()
+        helper.executableURL = DiagramStore.shared.executable
+        helper.arguments = DiagramHelper.pictureArguments(maxPixels: 100, anyFormat: true)
+        (helper.standardInput, helper.standardOutput) = (input, FileHandle.nullDevice)
+        try helper.run()
+        // It enters the sandbox, then waits for its input.
+        defer { try? input.fileHandleForWriting.close() }
+        typealias Check = @convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32
+        let check = unsafeBitCast(try #require(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "sandbox_check")), to: Check.self)
+        #expect(await eventually { check(helper.processIdentifier, nil, 0) == 1 })
+        for operation in ["network-outbound", "file-read-data", "file-write-data", "process-exec*", "process-fork"] {
+            #expect(check(helper.processIdentifier, operation, 0) == 1, "\(operation)")
+        }
+        #expect(check(getpid(), "network-outbound", 0) == 0, "the check itself works")
+    }
+
+    @Test func thePlaceIsKeptUntilTheTextIsThere() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        show(String(repeating: "A paragraph.\n\n", count: 6000))
+        view.scroll(toLine: 500)
+        #expect(view.firstVisibleLine == 500)
+    }
+
     @Test func codeInPartsHasTheColorsOfTheWhole() {
         let line = "/* a\n b */ let name = \"text\" // comment 🎉\n"
         /// The color of each character. A comment that goes on in the next part is two ranges.
