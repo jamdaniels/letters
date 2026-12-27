@@ -2,8 +2,8 @@ import Cocoa
 import LettersCore
 
 /// Loads the web images of Markdown files. They are kept in memory while there is room, and on disk for as long as their
-/// server allows. Nothing is sent along: no cookies and no page they are on. A file can come from anyone, so its images
-/// can't reach this Mac or its network, nor use much memory or time.
+/// server allows. Nothing is sent along: no cookies and no page they are on. A file can come from anyone, so
+/// local and unencrypted addresses stay links, and images can't use much memory or time.
 @MainActor
 final class WebImages {
     static let shared = WebImages()
@@ -54,39 +54,6 @@ final class WebImages {
         return address
     }
 
-    /// Whether the name leads to this Mac or its network, which names on the internet can do as well.
-    nonisolated static func leadsNearby(_ host: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                var list: UnsafeMutablePointer<addrinfo>?
-                guard getaddrinfo(host, nil, nil, &list) == 0 else { return continuation.resume(returning: false) }
-                defer { freeaddrinfo(list) }
-                let isNearby = sequence(first: list) { $0?.pointee.ai_next }.prefix { $0 != nil }.contains { entry in
-                    guard let address = entry?.pointee.ai_addr else { return false }
-                    switch Int32(address.pointee.sa_family) {
-                    case AF_INET:
-                        return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { isNearby(withUnsafeBytes(of: $0.pointee.sin_addr, Array.init)) }
-                    case AF_INET6:
-                        let bytes = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin6_addr, Array.init) }
-                        if bytes.starts(with: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF]) { return isNearby(Array(bytes.suffix(4))) }
-                        // Itself, unique local, link-local and multicast.
-                        return bytes.prefix(15).allSatisfy { $0 == 0 } || bytes[0] & 0xFE == 0xFC || (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) || bytes[0] == 0xFF
-                    default:
-                        return false
-                    }
-                }
-                continuation.resume(returning: isNearby)
-            }
-        }
-    }
-
-    private nonisolated static func isNearby(_ ip: [UInt8]) -> Bool {
-        switch (ip[0], ip[1]) {
-        case (0, _), (10, _), (127, _), (100, 64...127), (169, 254), (172, 16...31), (192, 168), (224..., _): true
-        default: false
-        }
-    }
-
     /// Names of this Mac and of devices nearby, and all numeric addresses, in any notation.
     private nonisolated static func isLocal(_ host: String) -> Bool {
         let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -119,8 +86,7 @@ final class WebImages {
     }
 
     private func fetch(_ url: URL, maxPixels: Int) async -> NSImage? {
-        guard let address = Self.address(of: url), await !Self.leadsNearby(address.host() ?? ""),
-              let data = await Self.download(address, with: session) else { return nil }
+        guard let address = Self.address(of: url), let data = await Self.download(address, with: session) else { return nil }
         return await Pictures.decode(data, maxPixels: maxPixels, anyFormat: false)
     }
 
@@ -147,7 +113,7 @@ final class WebImages {
     /// Follows redirects only to where an image could be loaded from directly.
     private final class Redirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
-            guard let url = request.url, let address = WebImages.address(of: url), await !WebImages.leadsNearby(address.host() ?? "") else { return nil }
+            guard let url = request.url, let address = WebImages.address(of: url) else { return nil }
             var request = request
             request.url = address
             return request

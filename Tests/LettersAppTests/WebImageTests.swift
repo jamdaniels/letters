@@ -135,15 +135,6 @@ struct WebImageTests {
         #expect(view.string == "Local" && attachments().isEmpty)
     }
 
-    @Test func namesThatLeadToTheLocalNetworkAreFound() async {
-        for address in ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.1.1", "100.100.1.1", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.1", "localhost"] {
-            #expect(await WebImages.leadsNearby(address), "\(address)")
-        }
-        for address in ["1.1.1.1", "172.32.0.1", "192.169.1.1", "2606:4700::1111"] {
-            #expect(await !WebImages.leadsNearby(address), "\(address)")
-        }
-    }
-
     @Test func redirectsStayOnTheInternet() async {
         FakeWeb.redirects = ["moved": address("new"), "local": "https://127.0.0.1/x.png", "plain": "http://localhost:8080/x.png"]
         #expect(await load("moved") != nil)
