@@ -25,8 +25,6 @@ final class DocumentController {
     private var bookmarks: [UUID: Data] = [:]
     /// Tabs with unsaved edits whose file was changed by another app, until the user was asked.
     private var conflicts: Set<UUID> = []
-    /// Tabs without own edits whose file is gone, by when their text last changed. They follow the file if it comes back.
-    private var missing: [UUID: Date] = [:]
     /// Counts previews, so a slow read can't replace a file clicked later.
     private var previewRequest = 0
 
@@ -39,11 +37,20 @@ final class DocumentController {
         delegate?.documentsDidChange(replaced: replaced, removed: removed)
     }
 
-    /// Takes over the notes of a window that closes, including its closed ones.
-    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory) {
+    /// Takes over the notes of a window that closes, including its closed ones. If `save` fails, they are taken out
+    /// again: their window stays open, and its notes may change before it closes.
+    func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory, save: () throws -> Void) rethrows {
+        let known = Set(tabs.tabs.map(\.id))
+        let ownClosedTabs = closedTabs
         tabs.append(notes)
         closedTabs.addDrafts(from: closed)
         notify()
+        do { try save() } catch {
+            closedTabs = ownClosedTabs
+            let removed = tabs.closeTabs(ids: Set(notes.map(\.id)).subtracting(known))
+            notify(removed: Set(removed.map(\.id)))
+            throw error
+        }
     }
 
     // MARK: - Open
@@ -116,14 +123,12 @@ final class DocumentController {
         let ids = Set(tabs.tabs.map(\.id))
         conflicts.formIntersection(ids)
         bookmarks = bookmarks.filter { ids.contains($0.key) }
-        missing = missing.filter { ids.contains($0.key) }
         askAboutActiveConflict()
     }
 
     /// The tab holds another file now, so it must not follow the old one.
     private func forgetFile(of id: UUID) {
         bookmarks[id] = nil
-        missing[id] = nil
         conflicts.remove(id)
     }
 
@@ -151,9 +156,7 @@ final class DocumentController {
         case .unchanged:
             conflicts.remove(id)
         case .changed(let document):
-            let isUnedited = !tab.dirty || missing[id].map { $0 == tab.editedAt } == true
-            missing[id] = nil
-            if isUnedited || tab.content.utf8.elementsEqual(document.text.utf8) {
+            if !tab.dirty || tab.isMissingUnedited || tab.content.utf8.elementsEqual(document.text.utf8) {
                 conflicts.remove(id)
                 apply(document, to: id)
             } else if tab.diskVersion == nil || tab.diskVersion == document.version {
@@ -171,7 +174,6 @@ final class DocumentController {
         case .moved, .gone:
             conflicts.remove(id)
             guard tab.diskSnapshot != nil else { return }
-            if !tab.dirty { missing[id] = tab.editedAt ?? .distantPast }
             tabs.markDiskFileMissing(id: id)
             notify()
         case .unknown:
@@ -229,8 +231,11 @@ final class DocumentController {
         var overwrite = false
         while let tab = tabs.tab(id: id) {
             if let saved = await write(tab, to: url, overwrite: overwrite) {
+                if !saved { refreshAfterSaving(id) }
                 return saved
             }
+            // It is asked about now, so not again afterwards.
+            conflicts.remove(id)
             switch await askAboutConflict(title: tab.title) {
             case .alertFirstButtonReturn:
                 savingTabIDs.remove(id)
@@ -241,10 +246,16 @@ final class DocumentController {
             case .alertThirdButtonReturn:
                 overwrite = true
             default:
+                if tabs.tab(id: id)?.dirty == false { refreshAfterSaving(id) }
                 return false
             }
         }
         return false
+    }
+
+    /// Picks up what happened to the file during a save that failed or was cancelled. Runs once the save is over.
+    private func refreshAfterSaving(_ id: UUID) {
+        Task { await refresh(id) }
     }
 
     @discardableResult
@@ -296,6 +307,7 @@ final class DocumentController {
             // The text is saved, but the tab may have been taken over by another file meanwhile.
             if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
             if tab.fileURL != url { forgetFile(of: tab.id) }
+            conflicts.remove(tab.id)
             tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
             notify()
             return true

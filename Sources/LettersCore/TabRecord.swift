@@ -78,6 +78,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// The file is an image: the tab has no text and is never saved. Kept with the tab, not derived from the name,
     /// so an image renamed to ".txt" can't be overwritten with text.
     public private(set) var isImage: Bool
+    /// The file is gone, and the text is as it was in the file. If the file comes back, the tab follows it.
+    public private(set) var isMissingUnedited: Bool
 
     public init(
         id: UUID = UUID(),
@@ -89,7 +91,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         encoding: TextEncoding = .utf8,
         editedAt: Date? = nil,
         isPreview: Bool = false,
-        isImage: Bool = false
+        isImage: Bool = false,
+        isMissingUnedited: Bool = false
     ) {
         self.id = id
         self.content = content
@@ -101,6 +104,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         self.encoding = encoding
         self.editedAt = editedAt
         self.isPreview = self.filePath != nil && !self.dirty && isPreview
+        self.isMissingUnedited = self.dirty && isMissingUnedited
     }
 
     /// A clean tab linked to the document read from `url`.
@@ -167,6 +171,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func updateContent(_ newContent: String) {
         content = newContent
         isPreview = false
+        isMissingUnedited = false
         editedAt = Date()
         recomputeDirty()
     }
@@ -175,6 +180,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func markSaved(to url: URL, version: FileVersion?, encoding: TextEncoding, content savedContent: String? = nil) {
         filePath = url.standardizedFileURL.path
         isPreview = false
+        isMissingUnedited = false
         diskSnapshot = savedContent ?? content
         diskVersion = version
         self.encoding = encoding
@@ -202,6 +208,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
 
     /// Updates what is known about the disk file without touching the content (e.g. a restored unsaved draft).
     public mutating func updateDiskBaseline(from document: LoadedDocument) {
+        isMissingUnedited = false
         diskSnapshot = document.text
         diskVersion = document.version
         encoding = document.encoding
@@ -210,8 +217,9 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     }
 
     /// The linked file is gone: the content is now the only copy, so the tab stays dirty until saved again.
-    /// The last known version is kept so a file that reappears changed is reported as a conflict.
+    /// The last known version is kept so a file that reappears changed is reported as a conflict if the tab has edits.
     public mutating func markDiskFileMissing() {
+        if !dirty, !isImage { isMissingUnedited = true }
         diskSnapshot = nil
         recomputeDirty()
         if dirty { isPreview = false }

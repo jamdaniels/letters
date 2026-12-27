@@ -148,6 +148,31 @@ final class LiveReloadTests: DocumentControllerDelegate {
         #expect(try tab(id).content == "edited since" && tab(id).dirty)
     }
 
+    /// Also after a relaunch without the file, there are no own edits to ask about.
+    @Test func deletedFilesCanComeBackAfterARelaunch() async throws {
+        let id = try await open("a.txt", "one")
+        try FileManager.default.removeItem(at: folder.appending(path: "a.txt"))
+        #expect(await eventually { tabs.tab(id: id)?.dirty == true })
+        let session = SessionData.fromState(tabs: tabs.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
+        let restored = TabManager(tabs: try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).toTabRecords(), activeIndex: 0)
+        let documents = DocumentController(tabs: restored, closedTabs: ClosedTabHistory())
+        documents.startWatching()
+        try await Task.sleep(for: .milliseconds(700))
+        try write("two", to: "a.txt")
+        #expect(await eventually { restored.activeTab.content == "two" && !restored.activeTab.dirty })
+    }
+
+    /// The window of the notes stays open then, and they may change.
+    @Test func notesThatCannotBeSavedAreNotTakenOver() throws {
+        let id = UUID()
+        #expect(throws: CocoaError.self) {
+            try documents.addNotes([TabRecord(id: id, content: "old")], closed: ClosedTabHistory()) { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        #expect(tabs.tab(id: id) == nil)
+        documents.addNotes([TabRecord(id: id, content: "new")], closed: ClosedTabHistory()) {}
+        #expect(tabs.tab(id: id)?.content == "new")
+    }
+
     @Test func movedFilesAreFollowed() async throws {
         let id = try await open("sub/a.txt", "one")
         try FileManager.default.moveItem(at: folder.appending(path: "sub/a.txt"), to: folder.appending(path: "b.md"))

@@ -996,8 +996,9 @@ final class MainWindowController: NSWindowController,
     func addNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws {
         // Notes that are already here aren't added again, so they only come once they can be saved.
         if mustSave { try flushSession() }
-        documents.addNotes(notes, closed: closed)
-        do { try flushSession() } catch where !mustSave {}
+        try documents.addNotes(notes, closed: closed) {
+            do { try flushSession() } catch where !mustSave {}
+        }
     }
 
     func flushSession() throws {
