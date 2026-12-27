@@ -227,7 +227,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         isPreparing = false
         let line = pendingLine ?? (keepingPosition ? firstVisibleLine : nil)
         pendingLine = nil
-        let rendered = MarkdownRenderer(font: font, folder: folder, width: maxColumnWidth ?? max(frame.width, font.pointSize * 40), webImages: webImages, localImages: localImages).render(blocks)
+        let rendered = MarkdownRenderer(font: font, folder: folder, webImages: webImages, localImages: localImages).render(blocks)
         anchors = rendered.anchors
         hideCopyButton()
         replaceContent(with: rendered.text.string) { storage, _ in storage.setAttributedString(rendered.text) }

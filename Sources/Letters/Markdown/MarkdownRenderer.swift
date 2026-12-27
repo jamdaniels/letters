@@ -15,8 +15,6 @@ struct MarkdownRenderer {
     let font: NSFont
     /// Folder relative image paths start from.
     let folder: URL?
-    /// Width of the text, which table columns share.
-    let width: CGFloat
     /// Web images by their address. Those that aren't there are shown as links.
     var webImages: [URL: WebImages.State] = [:]
     /// Images on this Mac by their file. Others are shown as links.
@@ -335,24 +333,19 @@ struct MarkdownRenderer {
 
     /// Only a hairline under each row; the first column starts at the text's edge.
     private func append(_ table: MarkdownTable, to result: NSMutableAttributedString, in outer: [NSTextBlock], indent: CGFloat, spacing: CGFloat) {
-        let textTable = NSTextTable()
-        textTable.numberOfColumns = table.alignments.count
-        textTable.layoutAlgorithm = .automaticLayoutAlgorithm
-        textTable.hidesEmptyCells = false
-
         // A table without header has an empty first row.
         let rows = table.rows.enumerated().filter { $0.offset > 0 || $0.element.contains { !$0.isEmpty } }
         let texts = rows.map { row, cells in
             cells.map { inline($0, font: row == 0 ? font.adding(.bold) : font, color: Palette.text) }
         }
         let gap = (em * 1.6).rounded()
-        let widths = columnWidths(texts, gap: gap, available: width - indent)
+        let textTable = FittingTable(texts, columns: table.alignments.count, em: em, gap: gap, indent: indent)
 
         for (row, cells) in texts.enumerated() {
             for (column, content) in cells.enumerated() {
                 let cell = NSTextTableBlock(table: textTable, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
                 cell.verticalAlignment = .topAlignment
-                cell.setValue(widths[column], type: .percentageValueType, for: .width)
+                textTable.cells.add(cell)
                 cell.set((em * 0.5).rounded(), .padding, .minY)
                 cell.set((em * 0.5).rounded(), .padding, .maxY)
                 if column < table.alignments.count - 1 {
@@ -377,55 +370,6 @@ struct MarkdownRenderer {
             }
         }
     }
-
-    /// Columns as wide as their text if there is room. Otherwise every column gets its longest word, and those with
-    /// more text share the rest. In percent, so tables follow the width of the window.
-    private func columnWidths(_ rows: [[NSAttributedString]], gap: CGFloat, available: CGFloat) -> [CGFloat] {
-        let count = rows.first?.count ?? 0
-        let sizes = rows.map { row in row.map { $0.size().width.rounded(.up) + 2 } }
-        var texts = Array(repeating: em, count: count)
-        for row in sizes {
-            for (column, size) in row.enumerated() { texts[column] = max(texts[column], size) }
-        }
-        for column in 0..<max(0, count - 1) { texts[column] += gap }
-        let most = texts.reduce(0, +)
-        guard most > available else { return texts.map { $0 / available * 100 } }
-
-        var (longestWords, widest) = (Array(repeating: em, count: count), Array(repeating: em, count: count))
-        for (row, sizes) in zip(rows, sizes) {
-            for (column, text) in row.enumerated() {
-                widest[column] = max(widest[column], sizes[column])
-                guard widest[column] > longestWords[column] else { continue }
-                text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
-                    let word = text.attributedSubstring(from: NSRange(range, in: text.string))
-                    longestWords[column] = max(longestWords[column], word.size().width.rounded(.up) + 8)
-                }
-                text.enumerateAttribute(.attachment, in: text.fullRange) { value, _, _ in
-                    guard let cell = (value as? NSTextAttachment)?.attachmentCell as? MathCell else { return }
-                    longestWords[column] = max(longestWords[column], cell.cellSize().width + 2)
-                }
-            }
-        }
-        for column in 0..<max(0, count - 1) { longestWords[column] += gap }
-        let least = longestWords.reduce(0, +)
-        let widths = if least >= available {
-            capped(longestWords, total: available)
-        } else {
-            zip(longestWords, texts).map { $0 + ($1 - $0) * (available - least) / (most - least) }
-        }
-        return widths.map { $0 / available * 100 }
-    }
-
-    /// Narrows only the widest columns, so the others keep their words whole.
-    private func capped(_ widths: [CGFloat], total: CGFloat) -> [CGFloat] {
-        var (rest, cap) = (total, total)
-        for (index, width) in widths.sorted().enumerated() {
-            cap = rest / CGFloat(widths.count - index)
-            if width >= cap { break }
-            rest -= width
-        }
-        return widths.map { min($0, cap) }
-    }
 }
 
 extension NSFont {
@@ -449,6 +393,115 @@ extension NSAttributedString {
 private extension NSTextBlock {
     func set(_ value: CGFloat, _ layer: NSTextBlock.Layer, _ edge: NSRectEdge) {
         setWidth(value, type: .absoluteValueType, for: layer, edge: edge)
+    }
+}
+
+/// A table that fits its columns to the space there is whenever it is laid out, so it follows the width of the window.
+private final class FittingTable: NSTextTable {
+    let cells = NSHashTable<NSTextTableBlock>.weakObjects()
+    private let em: CGFloat
+    private let gap: CGFloat
+    private let indent: CGFloat
+    private let rows: [[NSAttributedString]]
+    private let sizes: [[CGFloat]]
+    private var fittedWidth: CGFloat?
+
+    /// `gap`: space after all columns but the last one; `indent`: space before the first one.
+    init(_ rows: [[NSAttributedString]], columns: Int, em: CGFloat, gap: CGFloat, indent: CGFloat) {
+        (self.rows, self.em, self.gap, self.indent) = (rows, em, gap, indent)
+        sizes = rows.map { row in row.map { $0.size().width.rounded(.up) + 2 } }
+        super.init()
+        numberOfColumns = columns
+        layoutAlgorithm = .automaticLayoutAlgorithm
+        hidesEmptyCells = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func rect(
+        for block: NSTextTableBlock, layoutAt startingPoint: NSPoint, in rect: NSRect,
+        textContainer: NSTextContainer, characterRange charRange: NSRange
+    ) -> NSRect {
+        if rect.width != fittedWidth, rect.width > 0 {
+            fittedWidth = rect.width
+            let widths = columnWidths(available: max(1, rect.width - indent))
+            for cell in cells.allObjects {
+                let column = cell.startingColumn
+                let content = max(1, widths[column] - (column < widths.count - 1 ? gap : 0))
+                // In percent, so tables pasted elsewhere fit there too.
+                cell.setValue(content / rect.width * 100, type: .percentageValueType, for: .width)
+            }
+        }
+        return super.rect(for: block, layoutAt: startingPoint, in: rect, textContainer: textContainer, characterRange: charRange)
+    }
+
+    /// The width of each column's text on a single line.
+    private lazy var fullWidths: [CGFloat] = widest(sizes)
+
+    private lazy var longestWords: [CGFloat] = {
+        var widest = Array(repeating: em, count: numberOfColumns)
+        return self.widest(zip(rows, sizes).map { row, sizes in
+            row.enumerated().map { column, text in
+                guard sizes[column] > widest[column] else { return 0 }
+                var longest: CGFloat = 0
+                text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
+                    let word = text.attributedSubstring(from: NSRange(range, in: text.string))
+                    longest = max(longest, word.size().width.rounded(.up) + 8)
+                }
+                text.enumerateAttribute(.attachment, in: text.fullRange) { value, _, _ in
+                    guard let cell = (value as? NSTextAttachment)?.attachmentCell as? MathCell else { return }
+                    longest = max(longest, cell.cellSize().width + 2)
+                }
+                widest[column] = max(widest[column], longest)
+                return longest
+            }
+        })
+    }()
+
+    /// The widest cell of each column, with the space after it.
+    private func widest(_ sizes: [[CGFloat]]) -> [CGFloat] {
+        var result = Array(repeating: em, count: numberOfColumns)
+        for row in sizes {
+            for (column, size) in row.enumerated() { result[column] = max(result[column], size) }
+        }
+        for column in 0..<max(0, numberOfColumns - 1) { result[column] += gap }
+        return result
+    }
+
+    /// Columns as wide as their text if there is room. Otherwise those with little text stay on one line; the others get
+    /// their longest word, and those with more text share the rest.
+    private func columnWidths(available: CGFloat) -> [CGFloat] {
+        guard fullWidths.reduce(0, +) > available else { return fullWidths }
+        // Words are measured with some room, so a single one can be wider than the text.
+        let longestWords = zip(longestWords, fullWidths).map { min($0, $1) }
+        var least = longestWords.reduce(0, +)
+        guard least < available else { return capped(longestWords, total: available) }
+
+        var (widths, rest, others) = (fullWidths, available, Array(fullWidths.indices))
+        for column in fullWidths.indices.sorted(by: { fullWidths[$0] < fullWidths[$1] }) {
+            let full = fullWidths[column]
+            guard full <= rest / CGFloat(others.count), rest - full >= least - longestWords[column] else { break }
+            rest -= full
+            least -= longestWords[column]
+            others.removeAll { $0 == column }
+        }
+        let most = others.reduce(0) { $0 + fullWidths[$1] }
+        for column in others where most > least {
+            widths[column] = longestWords[column] + (fullWidths[column] - longestWords[column]) * (rest - least) / (most - least)
+        }
+        return widths
+    }
+
+    /// Narrows only the widest columns, so the others keep their words whole.
+    private func capped(_ widths: [CGFloat], total: CGFloat) -> [CGFloat] {
+        var (rest, cap) = (total, total)
+        for (index, width) in widths.sorted().enumerated() {
+            cap = rest / CGFloat(widths.count - index)
+            if width >= cap { break }
+            rest -= width
+        }
+        return widths.map { min($0, cap) }
     }
 }
 
