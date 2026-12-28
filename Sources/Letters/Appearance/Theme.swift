@@ -44,7 +44,7 @@ enum Palette {
     /// Fill of the active tab and of flat buttons under the mouse.
     static let tabTrackHover = overlay(light: 0.1, dark: 0.12, highContrastLight: 0.18, highContrastDark: 0.2)
     /// A dragged tab. Opaque, so the tabs under it don't show through.
-    static let tabRaised = dynamic(light: srgb(0xFFFFFF), dark: srgb(0x4E5053), highContrastDark: srgb(0x6D6E71))
+    static let tabRaised = dynamic(light: srgb(0xE6E5E3), dark: srgb(0x4E5053), highContrastLight: srgb(0xFFFFFF), highContrastDark: srgb(0x6D6E71))
     static let tabRaisedBorder = overlay(light: 0.1, dark: 0.1, highContrastLight: 0.3, highContrastDark: 0.3)
     static let tabHover = overlay(light: 0.04, dark: 0.055, highContrastLight: 0.08, highContrastDark: 0.11)
 
