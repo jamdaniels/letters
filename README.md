@@ -32,6 +32,7 @@
 - Tabs, windows and notes come back when you reopen Letters.
 - Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
 - Theme, font, text size and line width are in the settings (⌘,).
+- Looking for a nice font? Try [Katagami](https://github.com/Kevin-Liu-01/Katagami). It's free and works great for both text and code.
 - Notes and settings are stored in `~/Library/Application Support/Letters`.
 - No tracking. Letters only goes online to load web images in Markdown files and to update itself. HTML pages can't run scripts or load anything from the web.
 - If you allow automatic update checks, Letters asks GitHub for a new version once a day. Change this in the settings.
