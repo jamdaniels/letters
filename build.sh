@@ -20,7 +20,7 @@ FRAMEWORKS_DIR="$APP_DIR/Contents/Frameworks"
 INSTALL_DIR="$HOME/Applications"
 UPDATE_FEED="https://github.com/jamdaniels/letters/releases/latest/download/appcast.xml"
 # The public half of the key that signs updates. Without it, the app has no updater.
-UPDATE_KEY=""
+UPDATE_KEY="9nDsbIGi/lgxjBO8SQOVNJPSVnQYPgjeTeJzyyVrDUI="
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
 SIGN_FLAGS=(--force --options runtime --sign "$IDENTITY")

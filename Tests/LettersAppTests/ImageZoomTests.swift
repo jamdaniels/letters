@@ -206,9 +206,10 @@ func scrollingWithCommandZooms(isSVG: Bool) throws {
 
     #expect(try await page.evaluateJavaScript("getComputedStyle(document.images[0]).cursor") as? String == "grab")
 
-    // With 24 around, and clear of the buttons at the end.
+    // With 24 around, and clear of the buttons at the end. With a mouse connected, scroll bars take up space.
     _ = try await page.evaluateJavaScript("scrollTo(9999, 9999)")
-    #expect(try await frame() == "-624,-556,1000,800")
+    let scrollBar = try #require(try await page.evaluateJavaScript("innerWidth - document.documentElement.clientWidth") as? Int)
+    #expect(try await frame() == "\(-624 - scrollBar),\(-556 - scrollBar),1000,800")
     _ = try await page.evaluateJavaScript("scrollTo(0, 0)")
     #expect(try await frame() == "24,24,1000,800")
     page.resetZoom()
