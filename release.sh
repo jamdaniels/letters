@@ -49,7 +49,11 @@ mkdir -p "$OUT" "$WORK/dmg" "$WORK/feed"
 # Move instead of copy, so launchers and Quick Look only find the installed app.
 mv .build/app/Letters.app "$WORK/dmg/Letters.app"
 ln -s /Applications "$WORK/dmg/Applications"
-diskutil image create from --format UDZO --volumeName Letters "$WORK/dmg" "$DMG" >/dev/null
+# The window's size and icon positions, as Finder saves them. To change them, lay out the window of a writable image,
+# eject it, and copy its .DS_Store.
+cp Resources/dmg-window.DS_Store "$WORK/dmg/.DS_Store"
+# Not diskutil, which leaves out .DS_Store.
+hdiutil create -volname Letters -srcfolder "$WORK/dmg" -fs APFS -format UDZO "$DMG" >/dev/null
 codesign --sign "$IDENTITY" --timestamp "$DMG"
 
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
