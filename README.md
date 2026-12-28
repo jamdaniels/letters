@@ -33,11 +33,19 @@
 - Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
 - Theme, font, text size and line width are in the settings (⌘,).
 - Notes and settings are stored in `~/Library/Application Support/Letters`.
-- No tracking. Letters only goes online to load web images in Markdown files. HTML pages can't run scripts or load anything from the web.
+- No tracking. Letters only goes online to load web images in Markdown files and to update itself. HTML pages can't run scripts or load anything from the web.
+- If you allow automatic update checks, Letters asks GitHub for a new version once a day. Change this in the settings.
 
 ## Install
 
-Requires macOS 26 or later and the full Xcode 26 or later, not just the Command Line Tools.
+1. [Download the latest release](https://github.com/jamdaniels/letters/releases/latest), open `Letters.dmg` and drag Letters to Applications.
+2. Open Letters. It tells you when there is a new version, if you allow it to check.
+
+Requires a Mac with Apple silicon and macOS 26 or later.
+
+## Build from source
+
+Optional, and needs the full Xcode 26 or later, not just the Command Line Tools.
 
 ```sh
 git clone https://github.com/jamdaniels/letters.git
@@ -45,18 +53,16 @@ cd letters
 ./build.sh install
 ```
 
-This builds Letters and puts it in `~/Applications`. To update, run `git pull` and `./build.sh install` again.
-
-Letters is built and tested on Apple silicon. Intel Macs are untested.
+This builds Letters and puts it in `~/Applications`.
 
 ## Development
 
-`./build.sh run` builds and opens the app, `./build.sh test` runs the tests. There is no Xcode project; open `Package.swift` in Xcode instead.
+`./build.sh run` builds and opens the app, `./build.sh test` runs the tests. There is no Xcode project; open `Package.swift` in Xcode instead. `./release.sh` makes a signed and notarized `Letters.dmg` and its update feed; it publishes nothing.
 
 - `Sources/Letters`: the AppKit app
 - `Sources/LettersCore`: documents, sessions, search and Markdown parsing, without any UI
 
-Letters uses [HighlightKit](https://github.com/PhraseHQ/HighlightKit), [SwaTex](https://github.com/PhraseHQ/SwaTex) and [MermaidKit](https://github.com/2389-research/MermaidKit). Their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Letters uses [HighlightKit](https://github.com/PhraseHQ/HighlightKit), [SwaTex](https://github.com/PhraseHQ/SwaTex), [MermaidKit](https://github.com/2389-research/MermaidKit) and [Sparkle](https://github.com/sparkle-project/Sparkle). Their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Contributing
 

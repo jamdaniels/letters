@@ -9,6 +9,7 @@ enum MainMenu {
 
         let app = main.addSubmenu("Letters")
         app.add("About Letters", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        if let updates = Updater.shared.makeMenuItem() { app.addItem(updates) }
         app.addItem(.separator())
         app.add("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: appDelegate)
         app.addItem(.separator())

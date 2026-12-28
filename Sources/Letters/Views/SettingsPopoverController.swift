@@ -53,6 +53,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     )
     private let glassSwitch = NSSwitch()
     private let spellcheckSwitch = NSSwitch()
+    private let updatesSwitch = NSSwitch()
 
     private var customFontCommit: Task<Void, Never>?
 
@@ -69,6 +70,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         self.view = root
         buildUI()
         syncControls()
+    }
+
+    /// Sparkle keeps this setting itself, and can change it too.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        updatesSwitch.state = Updater.shared.checksAutomatically ? .on : .off
     }
 
     /// The popover would focus its first text field (Custom Font); open with nothing focused. Tab still reaches it.
@@ -218,6 +225,9 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         // 7. Switches
         addRow(makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled)), to: content)
         addRow(makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled)), to: content)
+        if Updater.shared.isAvailable {
+            addRow(makeSwitchRow("Check for Updates", updatesSwitch, action: #selector(updatesToggled)), to: content)
+        }
     }
 
     /// Adds a view as wide as the stack.
@@ -359,6 +369,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
 
     @objc private func openModeChanged() { change { $0.openMode = OpenMode.allCases[openModeSegment.selectedSegment] } }
     @objc private func glassSidebarToggled() { change { $0.glassSidebar = glassSwitch.state == .on } }
+    @objc private func updatesToggled() { Updater.shared.checksAutomatically = updatesSwitch.state == .on }
     @objc private func spellcheckToggled() { change { $0.spellcheck = spellcheckSwitch.state == .on } }
 
     // MARK: NSTextFieldDelegate

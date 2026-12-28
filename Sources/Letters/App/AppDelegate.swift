@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         pendingOpenURLs.removeAll()
         open(urls)
         NSApp.activate()
+        Updater.shared.start()
     }
 
     // MARK: - Windows

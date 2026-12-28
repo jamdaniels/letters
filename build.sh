@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds "Letters.app" (SwiftPM release, stripped, ad-hoc signed) with its Quick Look extension and runs the tests.
+# Builds "Letters.app" (SwiftPM release, stripped) with its Quick Look extension and runs the tests. It is signed ad hoc,
+# or with the certificate named in CODESIGN_IDENTITY; release.sh uses that.
 # Usage: ./build.sh [build|test|run|install|all]
 set -euo pipefail
 
@@ -7,6 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 MIN_MACOS="26.0"
+# Raise it for every release. Sparkle compares it with the version in the update feed.
 VERSION="0.1.0"
 BUNDLE_ID="com.jamdaniels.letters"
 APP_NAME="Letters"
@@ -14,7 +16,21 @@ BUILD_DIR="$SCRIPT_DIR/.build/app"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 EXTENSION_DIR="$APP_DIR/Contents/PlugIns/LettersPreview.appex"
 SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersDiagrams.xpc"
+FRAMEWORKS_DIR="$APP_DIR/Contents/Frameworks"
 INSTALL_DIR="$HOME/Applications"
+UPDATE_FEED="https://github.com/jamdaniels/letters/releases/latest/download/appcast.xml"
+# The public half of the key that signs updates. Without it, the app has no updater.
+UPDATE_KEY=""
+
+IDENTITY="${CODESIGN_IDENTITY:--}"
+SIGN_FLAGS=(--force --options runtime --sign "$IDENTITY")
+if [[ "$IDENTITY" == "-" ]]; then
+  # With an ad-hoc signature, the hardened runtime would refuse to load Sparkle.
+  APP_SIGN_FLAGS=(--force --sign -)
+else
+  SIGN_FLAGS+=(--timestamp)
+  APP_SIGN_FLAGS=("${SIGN_FLAGS[@]}")
+fi
 # The packages are public. Without --disable-keychain, SwiftPM may ask for the GitHub login in the keychain.
 SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
 
@@ -129,6 +145,22 @@ $(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
 </dict>
 </plist>
 PLIST
+  if [[ -n "$UPDATE_KEY" ]]; then
+    plutil -insert SUFeedURL -string "$UPDATE_FEED" "$APP_DIR/Contents/Info.plist"
+    plutil -insert SUPublicEDKey -string "$UPDATE_KEY" "$APP_DIR/Contents/Info.plist"
+  fi
+}
+
+# $1: folder of the built programs. Only sandboxed apps need Sparkle's XPC services.
+add_sparkle() {
+  local sparkle="$FRAMEWORKS_DIR/Sparkle.framework" item
+  mkdir -p "$FRAMEWORKS_DIR"
+  ditto "$1/Sparkle.framework" "$sparkle"
+  rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+  # From the inside out, as Sparkle documents, instead of with --deep.
+  for item in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
+    codesign "${APP_SIGN_FLAGS[@]}" "$item"
+  done
 }
 
 # The Quick Look extension runs Letters' own executable in a sandbox. The service in it draws diagrams, also for the app,
@@ -196,8 +228,8 @@ build_extension() {
   cp -R "$APP_DIR/Contents/Resources/SwaTex_SwaTexRender.bundle" "$EXTENSION_DIR/Contents/Resources/"
   write_extension_info_plists
   plutil -lint -s "$EXTENSION_DIR/Contents/Info.plist" "$SERVICE_DIR/Contents/Info.plist"
-  codesign --force --options runtime --sign - "$SERVICE_DIR"
-  codesign --force --options runtime --sign - --entitlements "$SCRIPT_DIR/Resources/Preview.entitlements" "$EXTENSION_DIR"
+  codesign "${SIGN_FLAGS[@]}" "$SERVICE_DIR"
+  codesign "${APP_SIGN_FLAGS[@]}" --entitlements "$SCRIPT_DIR/Resources/Preview.entitlements" "$EXTENSION_DIR"
 }
 
 build_app() {
@@ -220,9 +252,10 @@ build_app() {
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
+  add_sparkle "$bin_dir"
   build_extension "$bin_dir"
-  codesign --force --options runtime --sign - "$APP_DIR"
-  codesign --verify --strict "$APP_DIR"
+  codesign "${APP_SIGN_FLAGS[@]}" "$APP_DIR"
+  codesign --verify --deep --strict "$APP_DIR"
 
   echo "==> Built in $(($(date +%s) - start)) s:"
   ls -lh "$exe"
