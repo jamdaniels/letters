@@ -18,9 +18,10 @@
 
 ## What it shows
 
-- **Markdown** with tables, task lists, local images, LaTeX math and Mermaid diagrams.
+- **Markdown** with tables, task lists, images, LaTeX math and Mermaid diagrams.
 - **Code** with syntax colors, plus line numbers while you edit.
 - **HTML, SVG and images**, rendered.
+- **Quick Look**: press Space on a Markdown or code file in Finder.
 
 <p align="center">
   <img src="assets/screenshot-side-by-side.jpg" width="820" alt="Two Letters windows side by side: a Swift file with syntax colors and a Markdown file with a task list, code and a table">
@@ -32,7 +33,7 @@
 - Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
 - Theme, font, text size and line width are in the settings (⌘,).
 - Notes and settings are stored in `~/Library/Application Support/Letters`.
-- No network access, no tracking. HTML pages can't run scripts or load anything from the web.
+- No tracking. Letters only goes online to load web images in Markdown files. HTML pages can't run scripts or load anything from the web.
 
 ## Install
 
