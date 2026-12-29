@@ -47,8 +47,6 @@ final class LettersTextView: DocumentTextView {
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
-        isAutomaticDataDetectionEnabled = false
-        isAutomaticLinkDetectionEnabled = false
         isGrammarCheckingEnabled = false
     }
 
@@ -77,9 +75,7 @@ final class LettersTextView: DocumentTextView {
         textColor = Palette.text
         typingAttributes = attrs
         if let storage = textStorage, storage.length > 0 {
-            storage.beginEditing()
             storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
         }
         updateLineNumbers()
         needsDisplay = true

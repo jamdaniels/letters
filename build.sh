@@ -130,7 +130,6 @@ write_info_plist() {
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
@@ -237,10 +236,6 @@ PLIST
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
-  <key>XPCService</key>
-  <dict>
-    <key>ServiceType</key><string>Application</string>
-  </dict>
 </dict>
 </plist>
 PLIST
@@ -264,14 +259,13 @@ build_app() {
   local start bin_dir exe
   start=$(date +%s)
 
-  swift build -c "$CONFIG" --product letters "${SWIFT_FLAGS[@]}"
-  swift build -c "$CONFIG" --product LettersDiagrams "${SWIFT_FLAGS[@]}"
+  swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}"
   bin_dir="$(swift build --disable-keychain -c "$CONFIG" --show-bin-path)"
 
   rm -rf "$APP_DIR"
   mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
   exe="$APP_DIR/Contents/MacOS/$APP_NAME"
-  cp "$bin_dir/letters" "$exe"
+  cp "$bin_dir/Letters" "$exe"
   strip -u -r "$exe"
   # The math fonts; SwaTex looks for them there.
   cp -R "$bin_dir/SwaTex_SwaTexRender.bundle" "$APP_DIR/Contents/Resources/"

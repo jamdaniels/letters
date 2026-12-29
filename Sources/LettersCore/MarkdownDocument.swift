@@ -227,7 +227,7 @@ public enum MarkdownDocument {
         private let lines: [Substring.UTF8View]
 
         init(_ source: String) {
-            lines = source.contains("[![") ? source.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map { $0 } : []
+            lines = source.contains("[![") ? source.utf8.split(separator: 0x0A, omittingEmptySubsequences: false) : []
         }
 
         func image(at position: AttributeScopes.FoundationAttributes.MarkdownSourcePositionAttribute.Value) -> URL? {

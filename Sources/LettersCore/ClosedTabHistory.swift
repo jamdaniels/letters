@@ -15,11 +15,7 @@ public struct ClosedTabHistory: Equatable, Sendable {
 
     public private(set) var entries: [Entry]
 
-    public init() {
-        entries = []
-    }
-
-    init(entries: [Entry]) {
+    public init(entries: [Entry] = []) {
         self.entries = entries
         evictOldFileReferences()
     }

@@ -92,11 +92,11 @@ struct MarkdownHTMLReader {
     }
 
     private mutating func addToCell(_ block: MarkdownBlock) {
-        var content = block.spans
         if case .code = block.kind {
-            content = content.map { MarkdownSpan(text: $0.text.replacing("\n", with: "\u{2028}"), style: .code) }
+            spans = block.spans.map { MarkdownSpan(text: $0.text.replacing("\n", with: "\u{2028}"), style: .code) }
+        } else {
+            spans = block.spans
         }
-        spans = content
         flush()
     }
 

@@ -92,7 +92,6 @@ private final class TabItemView: NSView {
         layer?.shadowColor = NSColor(white: 0, alpha: 0.06).cgColor
         layer?.shadowRadius = 1.5
         layer?.shadowOffset = CGSize(width: 0, height: -0.5)
-        focusRingType = .default
         trackMouse()
 
         setAccessibilityElement(true)
@@ -305,7 +304,7 @@ final class TabBarView: NSView {
     private var tabViews: [UUID: TabItemView] = [:]
     private var orderedIDs: [UUID] = []
     private var activeID: UUID?
-    private var widthConstraint: NSLayoutConstraint!
+    private lazy var widthConstraint = widthAnchor.constraint(equalToConstant: 100)
     /// Set while a tab is lifted out of the strip: puts it back and ends the drag.
     private var cancelReorder: (() -> Void)?
 
@@ -351,30 +350,20 @@ final class TabBarView: NSView {
         scrollView.layer?.masksToBounds = true
         scrollView.layer?.mask = edgeFade
         scrollView.drawsBackground = false
-        scrollView.hasHorizontalScroller = false
-        scrollView.hasVerticalScroller = false
         scrollView.verticalScrollElasticity = .none
         scrollView.horizontalLineScroll = 40
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentView.drawsBackground = false
         scrollView.setAccessibilityElement(false)
 
         stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.orientation = .horizontal
-        stackView.alignment = .centerY
         stackView.spacing = 2
         stackView.edgeInsets = NSEdgeInsets(top: 0, left: TabBarView.inset, bottom: 0, right: TabBarView.inset)
         scrollView.documentView = stackView
 
-        scrollView.contentView.postsBoundsChangedNotifications = true
         // Not this view's `layout()`: the glass lays out the scroll view later, so its size would be the previous one.
-        scrollView.contentView.postsFrameChangedNotifications = true
-        stackView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: stackView)
-
-        widthConstraint = widthAnchor.constraint(equalToConstant: 100)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabBarView.height),

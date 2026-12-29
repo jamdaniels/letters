@@ -45,14 +45,6 @@ final class TitleBarBackground: NSVisualEffectView {
 final class TitleBarMouseArea: NSView {
     var onScroll: ((NSEvent) -> Void)?
 
-    init() {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 

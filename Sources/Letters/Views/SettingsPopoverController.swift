@@ -66,8 +66,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 276, height: 268))
-        self.view = root
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 276, height: 268))
         buildUI()
         syncControls()
     }
@@ -98,7 +97,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     ) -> NSButton {
         let button = NSButton(frame: .zero)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.isBordered = true
         button.bezelStyle = .accessoryBarAction
         button.showsBorderOnlyWhileMouseInside = true
         button.imagePosition = .imageOnly
@@ -115,7 +113,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let btn = NSButton(title: "", target: self, action: action)
         btn.translatesAutoresizingMaskIntoConstraints = false
         btn.bezelStyle = .accessoryBarAction
-        btn.isBordered = true
         btn.showsBorderOnlyWhileMouseInside = true
         btn.focusRingType = .none
         btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)

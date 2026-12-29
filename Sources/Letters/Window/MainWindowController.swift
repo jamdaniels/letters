@@ -144,7 +144,6 @@ final class MainWindowController: NSWindowController,
         window.titlebarAppearsTransparent = true  // the title bar has its own background
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary]
-        window.isReleasedWhenClosed = false
 
         super.init(window: window)
         window.delegate = self
@@ -261,6 +260,7 @@ final class MainWindowController: NSWindowController,
 
         tabBarView.delegate = self
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
+        titleBarMouseArea.translatesAutoresizingMaskIntoConstraints = false
         titleBarMouseArea.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
         modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 

@@ -305,15 +305,13 @@ final class DocumentController {
 
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
     private func write(_ tab: TabRecord, to url: URL, overwrite: Bool) async -> Bool? {
-        let text = tab.content
-        let encoding = tab.encoding
         do {
-            guard let version = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
+            guard let version = try await Self.write(tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
             // The text is saved, but the tab may have been taken over by another file meanwhile.
             if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
             if tab.fileURL != url { forgetFile(of: tab.id) }
             conflicts.remove(tab.id)
-            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
+            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: tab.encoding, content: tab.content)
             notify()
             return true
         } catch {

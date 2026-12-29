@@ -23,8 +23,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     /// The text on screen was replaced while rendering in the background.
     var onRendered: (() -> Void)?
 
-    private var kind: DocumentKind
     private var file: URL?
+    private var kind: DocumentKind { DocumentKind(fileName: file?.lastPathComponent) }
     private var style: EditorStyle
     /// The text until the editor exists, which then owns it.
     private var source: String
@@ -41,7 +41,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         self.openFolder = openFolder
         self.style = style
         self.source = tab.content
-        self.kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
         self.file = tab.fileURL
         self.isReading = mode == .view && tab.fileURL != nil && !tab.content.isEmpty
     }
@@ -132,7 +131,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     /// Brings the text view on screen up to date with the tab's file and the settings.
     func update(tab: TabRecord, style: EditorStyle) {
         self.style = style
-        kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
         file = tab.fileURL
         if !canRead { isReading = false }
         refresh()

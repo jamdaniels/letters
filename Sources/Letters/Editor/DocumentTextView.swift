@@ -112,11 +112,7 @@ class DocumentTextView: NSTextView {
         layoutManager.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
 
-        importsGraphics = false
-        usesFindBar = false
-        usesFindPanel = false
         drawsBackground = false
-        isHorizontallyResizable = false
         isVerticallyResizable = true
         autoresizingMask = [.width]
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)

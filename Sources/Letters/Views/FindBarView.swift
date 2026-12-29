@@ -55,7 +55,6 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         navControl.translatesAutoresizingMaskIntoConstraints = false
         navControl.segmentCount = 2
         navControl.trackingMode = .momentary
-        navControl.segmentStyle = .automatic
         navControl.setImage(.symbol("chevron.left", pointSize: 11, weight: .medium, label: "Previous"), forSegment: 0)
         navControl.setImage(.symbol("chevron.right", pointSize: 11, weight: .medium, label: "Next"), forSegment: 1)
         navControl.setToolTip("Previous Match (⇧↩ / ⇧⌘G)", forSegment: 0)

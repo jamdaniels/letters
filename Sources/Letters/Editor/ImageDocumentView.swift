@@ -14,7 +14,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
     var onZoom: (() -> Void)?
 
     private let imageView = NSImageView()
-    private let messageLabel = NSTextField(labelWithString: DocumentError.unreadableImage.localizedDescription)
+    private let messageLabel = NSTextField(labelWithString: "")
     private var shown: (path: String?, version: FileVersion?)?
     private var lastZoom: CGFloat = 0
     /// Kept, because an image can be shown before the view has its size.
@@ -38,7 +38,6 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         messageLabel.alignment = .center
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.maximumNumberOfLines = 0
-        messageLabel.isHidden = true
         addSubview(messageLabel)
         trackMouse([.mouseMoved, .cursorUpdate])
     }
