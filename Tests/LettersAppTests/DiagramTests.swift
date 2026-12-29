@@ -5,15 +5,9 @@ import Testing
 
 /// Diagrams are drawn by a program of their own, which the tests are built next to.
 @MainActor
-@Suite(.serialized)
 struct DiagramTests {
     private final class Marker {}
     private let executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "LettersDiagrams")
-
-    init() {
-        _ = NSApplication.shared
-        DiagramStore.shared.executable = executable
-    }
 
     @Test func onlyRealDiagramsAreDrawn() async {
         #expect(await DiagramHelper.draw(DiagramHelper.request(for: "flowchart LR\nA --> B"), with: executable) != nil)

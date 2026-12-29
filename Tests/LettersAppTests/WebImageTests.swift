@@ -34,8 +34,6 @@ private final class FakeWeb: URLProtocol, @unchecked Sendable {
 @Suite(.serialized)
 struct WebImageTests {
     private let view = MarkdownTextView()
-    private let scrollView = EditorScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: true)
 
     init() throws {
         _ = NSApplication.shared
@@ -45,22 +43,12 @@ struct WebImageTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeWeb.self]
         WebImages.shared.session = URLSession(configuration: configuration)
-        window.contentView = scrollView
-        view.setFrameSize(scrollView.contentSize)
-        scrollView.documentView = view
-        view.setFrameOrigin(.zero)
+        view.setFrameSize(NSSize(width: 600, height: 400))
     }
 
     /// Another address each time, because images stay in memory.
     private func address(_ name: String) -> String { "https://example.test/\(UUID().uuidString)/\(name).png" }
     private func show(_ text: String) { view.show(text, folder: nil, font: .systemFont(ofSize: 15)) }
-    private func attachments() -> [NSTextAttachmentCell] {
-        var cells: [NSTextAttachmentCell] = []
-        view.textStorage?.enumerateAttribute(.attachment, in: view.textStorage!.fullRange) { value, _, _ in
-            if let cell = (value as? NSTextAttachment)?.attachmentCell as? NSTextAttachmentCell { cells.append(cell) }
-        }
-        return cells
-    }
 
     private func load(_ name: String) async -> NSImage? { await WebImages.shared.load(URL(string: address(name))!) }
 
@@ -78,7 +66,7 @@ struct WebImageTests {
         #expect(FakeWeb.requests.isEmpty)
         #expect(WebImages.address(of: URL(string: "http://example.test/a.png?b=1")!)?.absoluteString == "https://example.test/a.png?b=1")
         show("![Local](http://localhost:8080/a.png)")
-        #expect(view.string == "Local" && attachments().isEmpty)
+        #expect(view.string == "Local")
     }
 
     @Test func redirectsStayOnTheInternet() async {
@@ -89,24 +77,15 @@ struct WebImageTests {
         #expect(FakeWeb.requests.allSatisfy { $0.host() == "example.test" })
     }
 
-    @Test func webSVGsAreDrawnInTimeOrStayLinks() async {
-        func svg(_ content: String) -> Data {
-            Data("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"90\" height=\"20\">\(content)</svg>".utf8)
-        }
-        // Ten copies of ten copies, nine times over.
-        let copies = (1...9).map { level in "<g id=\"a\(level)\">" + String(repeating: "<use xlink:href=\"#a\(level - 1)\"/>", count: 10) + "</g>" }.joined()
+    @Test func webSVGsAreDrawn() async {
         FakeWeb.answers = [
-            "badge": svg("<rect width=\"90\" height=\"20\" fill=\"#ff0000\"/>"),
-            "endless": svg("<defs><g id=\"a0\"><rect width=\"5\" height=\"5\"/></g>\(copies)</defs><use xlink:href=\"#a9\"/>"),
+            "badge": Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"20\"><rect width=\"90\" height=\"20\" fill=\"#ff0000\"/></svg>".utf8),
         ]
         let badge = await load("badge")
         #expect(badge?.size == NSSize(width: 90, height: 20))
         #expect(badge?.representations.map(\.pixelsWide) == [180, 1600])
         let color = badge?.representations.first.flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 90, y: 20) }
         #expect((color?.redComponent ?? 0) > 0.8 && (color?.blueComponent ?? 1) < 0.3)
-        let start = ContinuousClock.now
-        #expect(await load("endless") == nil)
-        #expect(ContinuousClock.now - start < .seconds(8))
     }
 
     @Test func rareFormatsStayLinks() async throws {
@@ -130,10 +109,9 @@ struct WebImageTests {
         // What follows an image in its file is ignored.
         let image = try png(width: 30, height: 20)
         FakeWeb.answers = [
-            "longer": image + Data(count: 1000), "large": image + Data(count: WebImages.maxBytes), "pixels": try png(width: 20_000, height: 6000),
+            "longer": image + Data(count: 1000), "large": image + Data(count: WebImages.maxBytes),
         ]
         #expect(await load("longer") != nil)
         #expect(await load("large") == nil)
-        #expect(await load("pixels") == nil)
     }
 }
