@@ -39,3 +39,34 @@ final class TitleBarBackground: NSVisualEffectView {
         didSet { if isShown != oldValue { fade(to: isShown ? 1 : 0, duration: 0.2) } }
     }
 }
+
+/// Takes the mouse in the title bar's empty parts, where it would reach the content below. Only there: the toolbar's items
+/// lie above it.
+final class TitleBarMouseArea: NSView {
+    var onScroll: ((NSEvent) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Like the title bar itself, which can't be asked: it passes clicks it doesn't use on to the view below, this one.
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        guard event.clickCount == 2 else { return window.performDrag(with: event) }
+        // Set in System Settings > Desktop & Dock.
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "None": break
+        case "Minimize": window.performMiniaturize(nil)
+        default: window.performZoom(nil)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) { onScroll?(event) }
+}

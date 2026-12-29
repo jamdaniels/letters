@@ -77,6 +77,7 @@ final class MainWindowController: NSWindowController,
     private lazy var contentLeading = contentView.leadingAnchor.constraint(equalTo: splitViewController.splitViewItems[1].viewController.view.leadingAnchor)
     private lazy var contentTop = contentView.topAnchor.constraint(equalTo: rootView.topAnchor)
     private let titleBarBackground = TitleBarBackground()
+    private let titleBarMouseArea = TitleBarMouseArea()
     private var titleBarHeight: CGFloat = 0
     private let tabBarView = TabBarView()
     /// The strip with a space before it, which moves the centered strip to the middle of the text beside the sidebar.
@@ -257,6 +258,7 @@ final class MainWindowController: NSWindowController,
 
         tabBarView.delegate = self
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
+        titleBarMouseArea.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
         modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 
         findBarView.delegate = self
@@ -300,6 +302,7 @@ final class MainWindowController: NSWindowController,
         rootView.addSubview(view)
         rootView.addSubview(contentView)
         rootView.addSubview(titleBarBackground)
+        rootView.addSubview(titleBarMouseArea)
         rootView.addSubview(splitViewController.dividerView)
         rootView.addSubview(modeButton)
         rootView.addSubview(zoomControl)
@@ -323,6 +326,10 @@ final class MainWindowController: NSWindowController,
             titleBarLeading,
             titleBarBackground.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             titleBarBackground.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
+            titleBarMouseArea.topAnchor.constraint(equalTo: rootView.topAnchor),
+            titleBarMouseArea.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            titleBarMouseArea.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            titleBarMouseArea.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
 
             view.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
             view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
