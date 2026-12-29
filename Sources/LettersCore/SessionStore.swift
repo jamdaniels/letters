@@ -25,7 +25,7 @@ public struct SessionLoadResult: Sendable {
 
 public enum SessionStore {
     public static func defaultDirectory() -> URL {
-        URL.applicationSupportDirectory.appending(path: "Letters", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: AppIdentity.name, directoryHint: .isDirectory)
     }
 
     public static func defaultSessionURL() -> URL {
@@ -40,7 +40,7 @@ public enum SessionStore {
     /// The settings as last saved. For the Quick Look extension, whose own Application Support folder is in its sandbox.
     public static func userSettings() -> Settings {
         guard let userHome else { return Settings() }
-        return settings(at: userHome.appending(path: "Library/Application Support/Letters/swift-session.json"))
+        return settings(at: userHome.appending(path: "Library/Application Support/\(AppIdentity.name)/swift-session.json"))
     }
 
     /// The settings in a session file, or the defaults.

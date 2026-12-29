@@ -26,7 +26,7 @@ final class WebImages {
         let configuration = URLSessionConfiguration.default
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 200_000_000, directory: URL.cachesDirectory.appending(path: "Letters/Images"))
+        configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 200_000_000, directory: URL.cachesDirectory.appending(path: "\(AppIdentity.name)/Images"))
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 120
         return URLSession(configuration: configuration)

@@ -1,4 +1,5 @@
 import Cocoa
+import LettersCore
 
 /// Main menu. Window commands have no target and travel the responder chain to `MainWindowController`;
 /// New Tab, Open and Settings target the app delegate so they also work while the window is closed.
@@ -7,19 +8,19 @@ enum MainMenu {
     static func make(appDelegate: AppDelegate) -> NSMenu {
         let main = NSMenu()
 
-        let app = main.addSubmenu("Letters")
-        app.add("About Letters", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        let app = main.addSubmenu(AppIdentity.name)
+        app.add("About \(AppIdentity.name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         if let updates = Updater.shared.makeMenuItem() { app.addItem(updates) }
         app.addItem(.separator())
         app.add("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: appDelegate)
         app.addItem(.separator())
         NSApp.servicesMenu = app.addSubmenu("Services")
         app.addItem(.separator())
-        app.add("Hide Letters", #selector(NSApplication.hide(_:)), "h")
+        app.add("Hide \(AppIdentity.name)", #selector(NSApplication.hide(_:)), "h")
         app.add("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
         app.add("Show All", #selector(NSApplication.unhideAllApplications(_:)))
         app.addItem(.separator())
-        app.add("Quit Letters", #selector(NSApplication.terminate(_:)), "q")
+        app.add("Quit \(AppIdentity.name)", #selector(NSApplication.terminate(_:)), "q")
 
         let file = main.addSubmenu("File")
         file.add("New Window", #selector(AppDelegate.newWindow(_:)), "n", target: appDelegate)

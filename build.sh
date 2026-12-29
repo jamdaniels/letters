@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds "Letters.app" (SwiftPM release, stripped) with its Quick Look extension and runs the tests. It is signed ad hoc,
 # or with the certificate named in CODESIGN_IDENTITY; release.sh uses that.
-# Usage: ./build.sh [build|test|run|install|all]
+# Usage: ./build.sh [build|test|run|quicklook|install|all]
+#   run        builds and opens "Letters Dev", a separate app for testing that shares nothing with the installed Letters
+#   quicklook  the same, but Letters Dev also shows the previews in Finder, until the next run or install
+#   install    builds Letters and puts it in /Applications, in place of the one there
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -12,15 +15,38 @@ MIN_MACOS="26.0"
 VERSION="0.1.0"
 BUNDLE_ID="com.jamdaniels.letters"
 APP_NAME="Letters"
-BUILD_DIR="$SCRIPT_DIR/.build/app"
-APP_DIR="$BUILD_DIR/$APP_NAME.app"
-EXTENSION_DIR="$APP_DIR/Contents/PlugIns/LettersPreview.appex"
-SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersDiagrams.xpc"
-FRAMEWORKS_DIR="$APP_DIR/Contents/Frameworks"
-INSTALL_DIR="$HOME/Applications"
+CONFIG="release"
+HAS_EXTENSION=1
+# The file types Letters declares. The same in Letters Dev, or files would get a type that Letters' previews don't know.
+TYPE_ID="$BUNDLE_ID"
+HANDLER_RANK="Alternate"
 UPDATE_FEED="https://github.com/jamdaniels/letters/releases/latest/download/appcast.xml"
 # The public half of the key that signs updates. Without it, the app has no updater.
 UPDATE_KEY="9nDsbIGi/lgxjBO8SQOVNJPSVnQYPgjeTeJzyyVrDUI="
+
+MODE="${1:-all}"
+if [[ "$MODE" == run || "$MODE" == quicklook ]]; then
+  # Debug builds are a separate app. Keep in step with AppIdentity.swift.
+  BUNDLE_ID="$BUNDLE_ID.dev"
+  APP_NAME="Letters Dev"
+  CONFIG="debug"
+  # It would replace the app with the published Letters.
+  UPDATE_KEY=""
+  # Never the app for a file, only when it is chosen.
+  HANDLER_RANK="None"
+  # With two extensions for a file type, Finder picks one of them, not always the installed one.
+  if [[ "$MODE" == run ]]; then HAS_EXTENSION=""; fi
+fi
+
+BUILD_DIR="$SCRIPT_DIR/.build/app"
+APP_DIR="$BUILD_DIR/$APP_NAME.app"
+EXTENSION="Contents/PlugIns/LettersPreview.appex"
+EXTENSION_DIR="$APP_DIR/$EXTENSION"
+SERVICE_DIR="$EXTENSION_DIR/Contents/XPCServices/LettersDiagrams.xpc"
+FRAMEWORKS_DIR="$APP_DIR/Contents/Frameworks"
+# Where Letters.dmg puts it too, so there is only ever one.
+INSTALL_DIR="/Applications"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
 SIGN_FLAGS=(--force --options runtime --sign "$IDENTITY")
@@ -44,13 +70,13 @@ CODE_EXTENSIONS=(
 SUBTITLE_EXTENSIONS=(srt)
 # What Quick Look asks Letters for.
 PREVIEW_TYPES=(
-  net.daringfireball.markdown "$BUNDLE_ID.markdown" "$BUNDLE_ID.source-code"
+  net.daringfireball.markdown "$TYPE_ID.markdown" "$TYPE_ID.source-code"
   public.swift-source public.c-source public.c-header public.c-plus-plus-source public.c-plus-plus-header
   public.objective-c-source public.objective-c-plus-plus-source com.sun.java-source com.netscape.javascript-source
   public.python-script public.ruby-script public.php-script public.perl-script public.shell-script public.bash-script public.zsh-script
   public.make-source public.assembly-source public.css public.json public.yaml public.xml public.patch-file
   com.microsoft.typescript com.microsoft.ini public.toml public.protobuf-source org.iso.sql
-  com.apple.log org.w3.webvtt "$BUNDLE_ID.subtitles"
+  com.apple.log org.w3.webvtt "$TYPE_ID.subtitles"
 )
 
 # Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
@@ -73,7 +99,7 @@ write_info_plist() {
 <dict>
   <key>CFBundleName</key><string>${APP_NAME}</string>
   <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>Letters</string>
+  <key>CFBundleExecutable</key><string>${APP_NAME}</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -91,7 +117,7 @@ write_info_plist() {
     <dict>
       <key>CFBundleTypeName</key><string>Text</string>
       <key>CFBundleTypeRole</key><string>Editor</string>
-      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSHandlerRank</key><string>${HANDLER_RANK}</string>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.plain-text</string>
@@ -102,7 +128,7 @@ write_info_plist() {
     <dict>
       <key>CFBundleTypeName</key><string>Image</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSHandlerRank</key><string>${HANDLER_RANK}</string>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.image</string>
@@ -111,7 +137,7 @@ write_info_plist() {
     <dict>
       <key>CFBundleTypeName</key><string>Folder</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSHandlerRank</key><string>${HANDLER_RANK}</string>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.folder</string>
@@ -121,7 +147,7 @@ write_info_plist() {
   <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>
-      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.markdown</string>
+      <key>UTTypeIdentifier</key><string>${TYPE_ID}.markdown</string>
       <key>UTTypeDescription</key><string>Markdown Document</string>
       <key>UTTypeConformsTo</key><array><string>net.daringfireball.markdown</string></array>
       <key>UTTypeTagSpecification</key>
@@ -133,7 +159,7 @@ $(printf '          <string>%s</string>\n' "${MARKDOWN_EXTENSIONS[@]}")
       </dict>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.source-code</string>
+      <key>UTTypeIdentifier</key><string>${TYPE_ID}.source-code</string>
       <key>UTTypeDescription</key><string>Source Code</string>
       <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
       <key>UTTypeTagSpecification</key>
@@ -145,7 +171,7 @@ $(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
       </dict>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.subtitles</string>
+      <key>UTTypeIdentifier</key><string>${TYPE_ID}.subtitles</string>
       <key>UTTypeDescription</key><string>Subtitles</string>
       <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
       <key>UTTypeTagSpecification</key>
@@ -237,7 +263,7 @@ PLIST
 # $1: folder of the built programs.
 build_extension() {
   mkdir -p "$EXTENSION_DIR/Contents/MacOS" "$EXTENSION_DIR/Contents/Resources" "$SERVICE_DIR/Contents/MacOS"
-  cp "$APP_DIR/Contents/MacOS/Letters" "$EXTENSION_DIR/Contents/MacOS/LettersPreview"
+  cp "$APP_DIR/Contents/MacOS/$APP_NAME" "$EXTENSION_DIR/Contents/MacOS/LettersPreview"
   cp "$1/LettersDiagrams" "$SERVICE_DIR/Contents/MacOS/LettersDiagrams"
   strip -u -r "$SERVICE_DIR/Contents/MacOS/LettersDiagrams"
   cp -R "$APP_DIR/Contents/Resources/SwaTex_SwaTexRender.bundle" "$EXTENSION_DIR/Contents/Resources/"
@@ -248,17 +274,17 @@ build_extension() {
 }
 
 build_app() {
-  echo "==> Building $APP_NAME.app (SwiftPM release, warnings-as-errors)..."
+  echo "==> Building $APP_NAME.app (SwiftPM $CONFIG, warnings-as-errors)..."
   local start bin_dir exe
   start=$(date +%s)
 
-  swift build -c release --product letters "${SWIFT_FLAGS[@]}"
-  swift build -c release --product LettersDiagrams "${SWIFT_FLAGS[@]}"
-  bin_dir="$(swift build --disable-keychain -c release --show-bin-path)"
+  swift build -c "$CONFIG" --product letters "${SWIFT_FLAGS[@]}"
+  swift build -c "$CONFIG" --product LettersDiagrams "${SWIFT_FLAGS[@]}"
+  bin_dir="$(swift build --disable-keychain -c "$CONFIG" --show-bin-path)"
 
   rm -rf "$APP_DIR"
   mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-  exe="$APP_DIR/Contents/MacOS/Letters"
+  exe="$APP_DIR/Contents/MacOS/$APP_NAME"
   cp "$bin_dir/letters" "$exe"
   strip -u -r "$exe"
   # The math fonts; SwaTex looks for them there.
@@ -268,7 +294,13 @@ build_app() {
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
   add_sparkle "$bin_dir"
-  build_extension "$bin_dir"
+  if [[ -n "$HAS_EXTENSION" ]]; then
+    build_extension "$bin_dir"
+  else
+    # Usually in the extension. The app also looks for it here.
+    cp "$bin_dir/LettersDiagrams" "$APP_DIR/Contents/MacOS/"
+    codesign "${SIGN_FLAGS[@]}" "$APP_DIR/Contents/MacOS/LettersDiagrams"
+  fi
   codesign "${APP_SIGN_FLAGS[@]}" "$APP_DIR"
   codesign --verify --deep --strict "$APP_DIR"
 
@@ -278,33 +310,68 @@ build_app() {
 }
 
 is_running() {
-  [[ "$(osascript -e "application id \"$BUNDLE_ID\" is running")" == "true" ]]
+  [[ "$(osascript -e "application id \"$BUNDLE_ID\" is running" 2>/dev/null)" == "true" ]]
 }
 
-# Copies the bundle to ~/Applications, asking a running copy to quit first.
-install_app() {
-  local target="$INSTALL_DIR/$APP_NAME.app"
-  if is_running; then
-    echo "==> Quitting the running $APP_NAME..."
-    osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null
-    for _ in {1..50}; do
-      is_running || break
-      sleep 0.1
-    done
-    if is_running; then
-      echo "$APP_NAME is still running; quit it and try again." >&2
-      exit 1
-    fi
+# Asks a running copy to quit, so that it saves its session.
+quit_app() {
+  is_running || return 0
+  echo "==> Quitting the running $APP_NAME..."
+  osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null
+  for _ in {1..50}; do
+    is_running || return 0
+    sleep 0.1
+  done
+  echo "$APP_NAME is still running; quit it and try again." >&2
+  exit 1
+}
+
+# $1: an app. Makes Finder use the Quick Look extension in it right away, not only once the app was opened.
+register_app() {
+  "$LSREGISTER" -f "$1"
+  if [[ -n "$HAS_EXTENSION" ]]; then pluginkit -a "$1/$EXTENSION"; fi
+}
+
+# $1: an app. Removes it with its Quick Look extension, which keeps running for a while.
+remove_app() {
+  [[ -d "$1" ]] || return 0
+  pluginkit -r "$1/$EXTENSION" 2>/dev/null || true
+  pkill -f "^$1/Contents/PlugIns/" || true
+  "$LSREGISTER" -u "$1" 2>/dev/null || true
+  rm -rf "$1"
+}
+
+run_dev() {
+  local installed="$INSTALL_DIR/Letters.app/$EXTENSION"
+  quit_app
+  remove_app "$APP_DIR"
+  build_app
+  register_app "$APP_DIR"
+  if [[ -n "$HAS_EXTENSION" ]]; then
+    # macOS adds it again by itself when the installed Letters is opened.
+    pluginkit -r "$installed" 2>/dev/null || true
+    echo "==> Finder now shows the previews of $APP_NAME. To go back to the installed Letters: ./build.sh run"
+  elif [[ -d "$installed" ]]; then
+    pluginkit -a "$installed"
   fi
+  open "$APP_DIR"
+}
+
+# Moves the bundle to the Applications folder, so that launchers and Quick Look only find the installed app.
+install_app() {
+  local target="$INSTALL_DIR/$APP_NAME.app" old="$HOME/Applications/$APP_NAME.app"
+  quit_app
   echo "==> Installing to $target..."
-  mkdir -p "$INSTALL_DIR"
-  # Quick Look keeps the extension running for a while.
-  pkill -f "^$target/Contents/PlugIns/" || true
-  rm -rf "$target"
-  ditto "$APP_DIR" "$target"
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target"
-  # Otherwise Finder may not find the extension until the app is opened.
-  pluginkit -a "$target/Contents/PlugIns/LettersPreview.appex"
+  # From ./build.sh quicklook.
+  pluginkit -r "$BUILD_DIR/Letters Dev.app/$EXTENSION" 2>/dev/null || true
+  remove_app "$target"
+  mv "$APP_DIR" "$target"
+  # Where this script installed Letters before.
+  if [[ -d "$old" ]]; then
+    echo "==> Removing the older copy, $old..."
+    remove_app "$old"
+  fi
+  register_app "$target"
 }
 
 run_tests() {
@@ -312,11 +379,11 @@ run_tests() {
   swift test "${SWIFT_FLAGS[@]}"
 }
 
-case "${1:-all}" in
+case "$MODE" in
   build|release) build_app ;;
   test) run_tests ;;
-  run) build_app; open "$APP_DIR" ;;
+  run|quicklook) run_dev ;;
   install) build_app; install_app ;;
   all) build_app; run_tests ;;
-  *) echo "Usage: $0 [build|test|run|install|all]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [build|test|run|quicklook|install|all]" >&2; exit 2 ;;
 esac
