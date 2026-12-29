@@ -21,8 +21,10 @@ HAS_EXTENSION=1
 TYPE_ID="$BUNDLE_ID"
 HANDLER_RANK="Alternate"
 UPDATE_FEED="https://github.com/jamdaniels/letters/releases/latest/download/appcast.xml"
-# The public half of the key that signs updates. Without it, the app has no updater.
+# The public half of the key that signs updates.
 UPDATE_KEY="9nDsbIGi/lgxjBO8SQOVNJPSVnQYPgjeTeJzyyVrDUI="
+# Only release.sh sets it. In other builds, the updater would replace what was built with the published Letters.
+ENABLE_UPDATER="${ENABLE_UPDATER:-}"
 
 MODE="${1:-all}"
 if [[ "$MODE" == run || "$MODE" == quicklook ]]; then
@@ -30,8 +32,7 @@ if [[ "$MODE" == run || "$MODE" == quicklook ]]; then
   BUNDLE_ID="$BUNDLE_ID.dev"
   APP_NAME="Letters Dev"
   CONFIG="debug"
-  # It would replace the app with the published Letters.
-  UPDATE_KEY=""
+  ENABLE_UPDATER=""
   # Never the app for a file, only when it is chosen.
   HANDLER_RANK="None"
   # With two extensions for a file type, Finder picks one of them, not always the installed one.
@@ -186,7 +187,7 @@ $(printf '          <string>%s</string>\n' "${SUBTITLE_EXTENSIONS[@]}")
 </dict>
 </plist>
 PLIST
-  if [[ -n "$UPDATE_KEY" ]]; then
+  if [[ "$ENABLE_UPDATER" == 1 ]]; then
     plutil -insert SUFeedURL -string "$UPDATE_FEED" "$APP_DIR/Contents/Info.plist"
     plutil -insert SUPublicEDKey -string "$UPDATE_KEY" "$APP_DIR/Contents/Info.plist"
   fi

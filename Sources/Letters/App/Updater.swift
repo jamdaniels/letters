@@ -1,8 +1,8 @@
 import Cocoa
 import Sparkle
 
-/// Updates through Sparkle, with its standard windows. The feed and the key that signs updates are in Info.plist; a build
-/// without the key has no updater.
+/// Updates through Sparkle, with its standard windows. The feed and the key that signs updates are in Info.plist, which
+/// only release.sh includes; other builds have no updater.
 @MainActor
 final class Updater {
     static let shared = Updater()

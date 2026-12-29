@@ -53,7 +53,9 @@ cd letters
 ./build.sh install
 ```
 
-This builds Letters and installs it in `/Applications`, in place of the copy there. For development, `./build.sh run` builds and opens Letters Dev, a separate app that shares no settings, sessions or notes with the installed one. It has no Quick Look extension, so previews stay with the installed Letters; `./build.sh quicklook` includes it until the next `./build.sh run`. `./build.sh test` runs the tests, and `./release.sh` makes a signed, notarized `Letters.dmg` and update feed without publishing. There is no Xcode project; open `Package.swift` in Xcode instead.
+This builds Letters and installs it in `/Applications`, in place of the copy there. A self-built Letters doesn't update itself.
+
+For development, `./build.sh run` builds and opens Letters Dev, a separate app that shares no settings, sessions or notes with the installed one. It has no Quick Look extension, so previews stay with the installed Letters; `./build.sh quicklook` includes it until the next `./build.sh run`. `./build.sh test` runs the tests, and `./release.sh` makes a signed, notarized `Letters.dmg` and update feed without publishing. There is no Xcode project; open `Package.swift` in Xcode instead.
 
 - `Sources/Letters`: the AppKit app and Quick Look extension
 - `Sources/LettersCore`: documents, sessions, search and Markdown parsing, without any UI

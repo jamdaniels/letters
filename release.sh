@@ -43,7 +43,7 @@ if [[ -z "$IDENTITY" ]]; then
   exit 1
 fi
 
-CODESIGN_IDENTITY="$IDENTITY" ./build.sh all
+ENABLE_UPDATER=1 CODESIGN_IDENTITY="$IDENTITY" ./build.sh all
 
 OUT=".build/release-files"
 DMG="$OUT/Letters.dmg"
