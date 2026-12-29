@@ -102,6 +102,13 @@ public enum SessionStore {
         sessionURLs(in: windowSessionsDirectory(in: directory))
     }
 
+    /// True when the session (or its backup) is a known closed folder, so launch doesn't touch or duplicate it.
+    public static func isClosedFolderSession(at url: URL) -> Bool {
+        let session = (try? decode(Data(contentsOf: url))) ?? (try? decode(Data(contentsOf: backupURL(for: url))))
+        guard let session, session.window.folder != nil else { return false }
+        return !session.window.isOpen
+    }
+
     /// Backups and damaged copies have a longer extension.
     private static func sessionURLs(in directory: URL) -> [URL] {
         let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)

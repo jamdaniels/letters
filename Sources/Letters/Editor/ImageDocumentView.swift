@@ -97,7 +97,16 @@ final class ImageDocumentView: NSScrollView, Zoomable {
 
     /// Adapts the default size to the image and the window. An image in its default size stays in it.
     private func fit() {
-        guard let size = imageView.image?.size, size.width > 0, size.height > 0, area.width > 0, area.height > 0 else { return }
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0, area.width > 0, area.height > 0 else {
+            if imageView.image == nil {
+                imageView.setFrameSize(.zero)
+                minMagnification = 1
+                maxMagnification = 1
+                if magnification != 1 { magnification = 1 }
+                onZoom?()
+            }
+            return
+        }
         if imageView.frame.size != size { imageView.setFrameSize(size) }
         let fitting = min(1, area.width / size.width, area.height / size.height)
         // Ten times as large, like an SVG, and huge images at least at twice their own size.

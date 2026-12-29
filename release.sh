@@ -21,7 +21,8 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo "There are uncommitted changes. Commit or remove them first." >&2
   exit 1
 fi
-if [[ -n "$(git ls-remote --tags origin "$TAG")" ]]; then
+REMOTE_TAGS="$(git ls-remote --tags origin "$TAG")"
+if [[ -n "$REMOTE_TAGS" ]]; then
   echo "$TAG is already published. Raise VERSION in build.sh." >&2
   exit 1
 fi

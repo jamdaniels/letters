@@ -163,19 +163,13 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     var firstVisibleLine: Int {
         guard surface != .reader else { return reader.firstVisibleLine }
         let editor = editor
-        let head = (editor.string as NSString).substring(to: editor.firstVisibleCharacter)
-        return head.utf8.count { $0 == 0x0A } + 1
+        return LineIndex.line(at: editor.firstVisibleCharacter, in: LineIndex.starts(in: editor.string)) + 1
     }
 
     func scroll(toLine line: Int) {
         guard surface != .reader else { return reader.scroll(toLine: line) }
-        let text = editor.string as NSString
-        var location = 0
-        for _ in 1..<max(1, line) {
-            let next = NSMaxRange(text.lineRange(for: NSRange(location: location, length: 0)))
-            guard next < text.length else { break }
-            location = next
-        }
+        let starts = LineIndex.starts(in: editor.string)
+        let location = starts[min(max(0, line - 1), starts.count - 1)]
         editor.setSelectedRange(NSRange(location: location, length: 0))
         editor.scrollToTop(character: location)
     }

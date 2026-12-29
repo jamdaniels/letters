@@ -1024,10 +1024,12 @@ final class MainWindowController: NSWindowController,
     private func currentSession() -> SessionData {
         if !isMain, let window { windowState.frame = window.frameDescriptor }
         // Of a closed folder only the drafts are kept.
-        let tabs = folderURL != nil && !windowState.isOpen ? notes : tabManager.tabs
+        let isClosedFolder = folderURL != nil && !windowState.isOpen
+        let tabs = isClosedFolder ? notes : tabManager.tabs
+        let activeIndex = isClosedFolder ? (tabs.firstIndex { $0.id == tabManager.activeTabID } ?? 0) : tabManager.activeIndex
         return SessionData.fromState(
             tabs: tabs,
-            activeIndex: tabManager.activeIndex,
+            activeIndex: activeIndex,
             settings: settings,
             recentlyClosed: documents.closedTabs,
             window: windowState
@@ -1038,7 +1040,10 @@ final class MainWindowController: NSWindowController,
         let (title, text): (String, String)
         switch loadResult.status {
         case .recovered(let skipped) where skipped > 0:
-            (title, text) = ("Some tabs couldn’t be restored", "A copy of the damaged session was kept.")
+            (title, text) = (
+                "Some tabs couldn’t be restored",
+                loadResult.damagedCopyURL == nil ? "The session file was missing and the backup was damaged." : "A copy of the damaged session was kept."
+            )
         case .recovered:
             (title, text) = ("Session restored from backup", loadResult.damagedCopyURL == nil ? "The session file was missing." : "The session file was damaged. A copy was kept.")
         case .failed where loadResult.isSafeToSave:

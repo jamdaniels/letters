@@ -79,8 +79,19 @@ private final class Connections: Sendable {
             self.count.withLock { $0 += 1 }
             connection.cancel()
         }
-        await withCheckedContinuation { continuation in
-            listener.stateUpdateHandler = { if case .ready = $0 { continuation.resume() } }
+        let resumed = Mutex(false)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume() }
+                case .failed(let error):
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(throwing: error) }
+                case .cancelled:
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(throwing: CancellationError()) }
+                default: break
+                }
+            }
             listener.start(queue: .global())
         }
         return listener

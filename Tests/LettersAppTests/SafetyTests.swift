@@ -6,9 +6,9 @@ import Testing
 /// Files from strangers must not fill the memory or freeze the app.
 @MainActor
 @Suite(.serialized)
-struct SafetyTests {
+final class SafetyTests {
     private final class Marker {}
-    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private nonisolated let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     private let view = MarkdownTextView()
 
     init() throws {
@@ -16,6 +16,10 @@ struct SafetyTests {
         DiagramStore.shared.executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "LettersDiagrams")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         view.setFrameSize(NSSize(width: 600, height: 400))
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
     }
 
     private func write(_ data: Data, _ name: String) throws { try data.write(to: folder.appending(path: name)) }
@@ -38,7 +42,6 @@ struct SafetyTests {
     }
 
     @Test func imageFilesThatFillTheMemoryStayLinks() async throws {
-        defer { try? FileManager.default.removeItem(at: folder) }
         try write(endlessSVG, "endless.svg")
         try write(png(width: 20_000, height: 6000), "huge.png")
         #expect(mkfifo(folder.appending(path: "pipe.png").path, 0o600) == 0)
@@ -84,7 +87,6 @@ struct SafetyTests {
     }
 
     @Test func slowCodeAndHugeTablesDoNotFreeze() async {
-        defer { try? FileManager.default.removeItem(at: folder) }
         let clock = ContinuousClock()
         // Both took minutes. The time allowed is for debug builds on a busy Mac.
         #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "a", count: 30_000), language: "c") } < .seconds(8))

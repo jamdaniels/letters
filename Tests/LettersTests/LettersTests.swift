@@ -176,17 +176,22 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 @Test func encodingsRoundTripInTheirOriginalEncoding() throws {
     try withTempDir { dir in
         let text = "café 👋🏽\nzweite Zeile"
-        for encoding in [TextEncoding.utf8, .utf8BOM, .utf16LE, .utf16BE] {
+        let cases: [(TextEncoding, Data)] = [
+            (.utf8, Data(text.utf8)),
+            (.utf8BOM, Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)),
+            (.utf16LE, Data([0xFF, 0xFE]) + (text.data(using: .utf16LittleEndian) ?? Data())),
+            (.utf16BE, Data([0xFE, 0xFF]) + (text.data(using: .utf16BigEndian) ?? Data())),
+        ]
+        for (encoding, expected) in cases {
             let url = dir.appending(path: "\(encoding.rawValue).txt")
-            let bytes = DiskFileIO.encode(text, as: encoding)
-            try bytes.write(to: url)
+            try expected.write(to: url)
             let document = try DiskFileIO.readDocument(at: url)
             #expect(document.text == text)
             #expect(document.encoding == encoding)
             #expect(document.version == DiskFileIO.currentVersion(of: url))
 
             try DiskFileIO.writeDocument(document.text, encoding: document.encoding, to: url)
-            #expect(try Data(contentsOf: url) == bytes, "\(encoding) must be written back unchanged")
+            #expect(try Data(contentsOf: url) == expected, "\(encoding) must be written back unchanged")
         }
     }
 }
@@ -375,7 +380,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
 // MARK: - Closing tabs
 
-@Test func closedTabHistoryIsBoundedAndReopens() throws {
+@Test func closedDraftsAreNeverEvictedAndReopen() throws {
     var history = ClosedTabHistory()
     history.push(TabRecord(), index: 0)
     #expect(history.isEmpty, "empty scratchpads are not remembered")

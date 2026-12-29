@@ -19,6 +19,9 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     private let files: PageFiles
     /// The last search, if the page doesn't have it.
     private(set) var missingQuery: String?
+    /// Limits automatic reloads if WebKit keeps crashing on the same page.
+    private var crashReloads = 0
+    private var lastCrashTime: ContinuousClock.Instant?
 
     /// `openFolder`: the one in the sidebar, if any.
     init(openFolder: URL?) {
@@ -43,6 +46,8 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         files.text = text
         files.page = file
         missingQuery = nil
+        crashReloads = 0
+        lastCrashTime = nil
         // The end of a page scrolls clear of the button. An SVG is centered in the whole window instead.
         obscuredContentInsets.bottom = files.isSVG ? 0 : GlassButton.clearance
         Task {
@@ -163,7 +168,9 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     override func mouseUp(with event: NSEvent) {
         guard dragPoint != nil else { return super.mouseUp(with: event) }
         dragPoint = nil
-        NSCursor.openHand.set()
+        let point = convert(event.locationInWindow, from: nil)
+        let overSelf = bounds.contains(point) && point.y >= topInset && window?.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: self) == true
+        (overSelf && canMove ? NSCursor.openHand : .arrow).set()
     }
 
     override func magnify(with event: NSEvent) {
@@ -205,6 +212,11 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let now = ContinuousClock.now
+        if let last = lastCrashTime, now - last > .seconds(10) { crashReloads = 0 }
+        guard crashReloads < 2 else { return }
+        crashReloads += 1
+        lastCrashTime = now
         reload()
     }
 

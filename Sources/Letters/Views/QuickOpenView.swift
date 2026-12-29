@@ -40,7 +40,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
     private let line = NSBox(fill: .separatorColor)
     private let emptyLabel = NSTextField(labelWithString: "No Matching Files")
     private let tableView = NSTableView()
-    private let scrollView = NSScrollView()
+    private let scrollView = OverlayScrollView()
     private lazy var top = glass.topAnchor.constraint(equalTo: topAnchor)
     private lazy var listHeight = scrollView.heightAnchor.constraint(equalToConstant: 0)
 
@@ -96,7 +96,6 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
         scrollView.automaticallyAdjustsContentInsets = false
 
         let content = NSView()
@@ -195,7 +194,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
             guard !Task.isCancelled, let self else { return }
             self.files = files
             scanTask = nil
-            if !field.stringValue.isEmpty { search(keepsSelection: true) }
+            if field.stringValue.contains(where: { !$0.isWhitespace }) { search(keepsSelection: true) }
         }
     }
 
@@ -240,7 +239,7 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         tableView.reloadData()
         let isEmpty = matches.isEmpty
         // More may come while the folder is still being read.
-        emptyLabel.isHidden = !isEmpty || field.stringValue.isEmpty || scanTask != nil
+        emptyLabel.isHidden = !isEmpty || !field.stringValue.contains(where: { !$0.isWhitespace }) || scanTask != nil
         scrollView.isHidden = isEmpty
         line.isHidden = isEmpty && emptyLabel.isHidden
         layOutList()
@@ -359,6 +358,14 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
 
     /// A page below would show its own cursor. WebKit leaves it alone in cursor rects.
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+}
+
+/// Overlay scrollers even when a mouse is connected, so rows never narrow.
+private final class OverlayScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
 }
 
 /// Vibrant text on glass is darker while the glass fades in, and changes its color at the end.

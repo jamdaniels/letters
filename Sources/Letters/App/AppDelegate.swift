@@ -39,13 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// The window commands apply to: the frontmost one, or the main window if none is visible.
     private var activeController: MainWindowController? {
-        let front = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.isVisible && $0.windowController is MainWindowController }
-        return front?.windowController as? MainWindowController ?? mainWindowController
+        (NSApp.mainWindow?.windowController as? MainWindowController)
+            ?? NSApp.orderedWindows.compactMap { $0.isVisible ? $0.windowController as? MainWindowController : nil }.first
+            ?? mainWindowController
     }
 
     /// Folder windows that were open when the app quit.
     private func restoreFolderWindows() -> [MainWindowController] {
         SessionStore.folderSessionURLs().compactMap { url in
+            guard !SessionStore.isClosedFolderSession(at: url) else { return nil }
             var session = SessionStore.load(from: url)
             guard let path = session.session.window.folder else {
                 // Unreadable, and without its folder there is nothing to show. A copy was kept.
@@ -193,9 +195,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// The window of the open folder that a file is in.
     private func owner(of url: URL) -> MainWindowController? {
         guard !url.hasDirectoryPath else { return nil }
-        let path = FileIdentity.key(for: url)
         return otherControllers.first { controller in
-            controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true
+            controller.folderURL.map { FileIdentity.contains($0, url) } == true
         }
     }
 

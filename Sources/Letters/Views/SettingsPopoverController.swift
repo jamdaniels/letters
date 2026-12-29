@@ -336,7 +336,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private func change(_ edit: (inout Settings) -> Void) {
         var next = settings
         edit(&next)
-        guard next != settings else { return }
         settings = next
         delegate?.settingsDidChange(next)
     }
@@ -364,6 +363,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func clearCustomFont() {
         customFontCommit?.cancel()
         customFontField.stringValue = ""
+        clearCustomButton.isHidden = true
         change { $0.customFont = "" }
     }
 
