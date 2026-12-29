@@ -396,7 +396,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     // MARK: - Links
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return true }
+        guard let url = link as? URL else { return true }
         switch url.scheme?.lowercased() {
         case nil where url.host() != nil:
             var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)

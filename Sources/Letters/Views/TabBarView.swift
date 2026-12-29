@@ -294,9 +294,7 @@ final class TabBarView: NSView {
     /// Equals the tabs' vertical gap ((height - tab height) / 2), so their corners stay concentric with the track.
     private static let inset: CGFloat = 3
 
-    weak var delegate: TabBarViewDelegate? {
-        didSet { tabViews.values.forEach { $0.delegate = delegate } }
-    }
+    weak var delegate: TabBarViewDelegate?
 
     private let glass = NSGlassEffectView()
     private let scrollView = TabScrollView()

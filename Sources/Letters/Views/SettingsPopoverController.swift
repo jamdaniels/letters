@@ -277,9 +277,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func syncControls() {
-        if let themeIdx = ThemePref.allCases.firstIndex(of: settings.theme) {
-            themeSegment.selectedSegment = themeIdx
-        }
+        themeSegment.selectedSegment = ThemePref.allCases.firstIndex(of: settings.theme)!
         sizeResetButton.title = "\(settings.fontSize) pt"
         sizeResetButton.setAccessibilityLabel("Font Size, \(sizeResetButton.title)")
         minusButton.isEnabled = settings.fontSize > LettersDefaults.minFontSize
@@ -290,9 +288,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         narrowerButton.isEnabled = settings.contentWidth != LettersDefaults.minContentWidth
         widerButton.isEnabled = settings.contentWidth != nil
 
-        if let fontIdx = FontPreset.allCases.firstIndex(of: settings.fontPreset) {
-            fontSegment.selectedSegment = fontIdx
-        }
+        fontSegment.selectedSegment = FontPreset.allCases.firstIndex(of: settings.fontPreset)!
         if !customFontField.isBeingEdited {
             customFontField.stringValue = settings.customFont
         }
@@ -329,11 +325,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         delegate?.settingsDidChange(next)
     }
 
-    @objc private func themeChanged() {
-        let idx = themeSegment.selectedSegment
-        guard idx >= 0, idx < ThemePref.allCases.count else { return }
-        change { $0.theme = ThemePref.allCases[idx] }
-    }
+    @objc private func themeChanged() { change { $0.theme = ThemePref.allCases[themeSegment.selectedSegment] } }
 
     @objc private func decreaseFontSize() { change { $0.fontSize -= 1 } }
     @objc private func increaseFontSize() { change { $0.fontSize += 1 } }
@@ -343,11 +335,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func increaseContentWidth() { change { $0.contentWidth = $0.steppedContentWidth(wider: true) } }
     @objc private func resetContentWidth() { change { $0.contentWidth = LettersDefaults.contentWidth } }
 
-    @objc private func fontPresetChanged() {
-        let idx = fontSegment.selectedSegment
-        guard idx >= 0, idx < FontPreset.allCases.count else { return }
-        change { $0.fontPreset = FontPreset.allCases[idx] }
-    }
+    @objc private func fontPresetChanged() { change { $0.fontPreset = FontPreset.allCases[fontSegment.selectedSegment] } }
 
     @objc private func clearCustomFont() {
         customFontCommit?.cancel()

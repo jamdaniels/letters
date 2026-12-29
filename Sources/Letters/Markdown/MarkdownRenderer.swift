@@ -625,7 +625,7 @@ private final class ImageCell: NSTextAttachmentCell {
         switch (width, height) {
         case (.points(let width), .points(let height)): size = NSSize(width: width, height: height)
         case (.points(let width), _): size = NSSize(width: width, height: size.height * width / size.width)
-        case (.fraction(let share), _): fraction = min(1, share)
+        case (.fraction(let share), _): fraction = share
         case (nil, .points(let height)): size = NSSize(width: size.width * height / size.height, height: height)
         default: break
         }

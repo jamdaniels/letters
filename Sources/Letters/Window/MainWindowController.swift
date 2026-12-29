@@ -837,7 +837,7 @@ final class MainWindowController: NSWindowController,
         findBarView.isHidden = false
         layOutContentTop()  // before scrolling to a match
         slideContent([findBarView, editorScrollView], from: FindBarView.height)
-        rerunFind(preserveActiveIndex: false, selectAndScroll: !findBarView.query.isEmpty)
+        rerunFind(preserveActiveIndex: false, selectAndScroll: true)
         findBarView.focusField()
     }
 
@@ -864,7 +864,6 @@ final class MainWindowController: NSWindowController,
     private func stepFind(forward: Bool) {
         guard isFindVisible else { return showFindBar() }
         if let page = activeEditorPane?.page { return find(in: page, forward: forward) }
-        guard !currentFindResult.matches.isEmpty else { return }
         currentFindResult = FindEngine.step(result: currentFindResult, forward: forward)
         findBarView.update(result: currentFindResult)
         activeTextView?.applyFindHighlights(currentFindResult, selectAndScroll: true)
@@ -926,7 +925,6 @@ final class MainWindowController: NSWindowController,
     }
 
     private func closeQuickOpen() {
-        guard !quickOpenView.isHidden else { return }
         quickOpenView.hide()
         window?.makeFirstResponder(activeView)
     }
@@ -979,7 +977,6 @@ final class MainWindowController: NSWindowController,
     }
 
     func settingsDidChange(_ newSettings: Settings) {
-        guard newSettings != settings else { return }
         adopt(newSettings)
         host?.settingsDidChange(newSettings, in: self)
     }
@@ -1126,7 +1123,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - FindBarViewDelegate
 
     func findBarDidChangeQuery(_ query: String) {
-        rerunFind(preserveActiveIndex: false, selectAndScroll: !query.isEmpty)
+        rerunFind(preserveActiveIndex: false, selectAndScroll: true)
     }
 
     func findBarDidRequestNext() { stepFind(forward: true) }

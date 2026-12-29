@@ -26,10 +26,6 @@ if [[ -n "$REMOTE_TAGS" ]]; then
   echo "$TAG is already published. Raise VERSION in build.sh." >&2
   exit 1
 fi
-if [[ -z "$UPDATE_KEY" ]]; then
-  echo "UPDATE_KEY in build.sh is empty, so the app could never update itself." >&2
-  exit 1
-fi
 swift package --disable-keychain resolve
 if [[ "$UPDATE_KEY" != "$("$SPARKLE_BIN/generate_keys" --account "$KEY_ACCOUNT" -p)" ]]; then
   echo "UPDATE_KEY in build.sh doesn't match the update key in the keychain." >&2

@@ -12,7 +12,7 @@ enum FontResolver {
         let size = CGFloat(settings.fontSize)
         let candidates = settings.customFont
             .split(separator: ",")
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
+            .map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'"))) }
             .filter { !$0.isEmpty }
         for candidate in candidates {
             if let font = resolveInstalledFont(named: candidate, size: size)
@@ -50,7 +50,6 @@ enum FontResolver {
         case .serif:
             return NSFont(name: "Georgia", size: size)
                 ?? systemFont(design: .serif, size: size)
-                ?? NSFont(name: "Times New Roman", size: size)
                 ?? .systemFont(ofSize: size)
         }
     }
@@ -60,17 +59,14 @@ enum FontResolver {
     }
 
     private static func resolveInstalledFont(named name: String, size: CGFloat) -> NSFont? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let exact = NSFont(name: trimmed, size: size) {
+        if let exact = NSFont(name: name, size: size) {
             return exact
         }
 
-        let lowered = trimmed.lowercased()
+        let lowered = name.lowercased()
         let fontManager = NSFontManager.shared
         if let family = fontManager.availableFontFamilies.first(where: { $0.lowercased() == lowered }),
-           let font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: size)
-               ?? fontManager.font(withFamily: family, traits: [], weight: 5, size: size) {
+           let font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: size) {
             return font
         }
         if let fontName = fontManager.availableFonts.first(where: { $0.lowercased() == lowered }),

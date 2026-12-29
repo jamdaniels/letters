@@ -32,7 +32,6 @@ if [[ "$MODE" == run || "$MODE" == quicklook ]]; then
   BUNDLE_ID="$BUNDLE_ID.dev"
   APP_NAME="Letters Dev"
   CONFIG="debug"
-  ENABLE_UPDATER=""
   # Never the app for a file, only when it is chosen.
   HANDLER_RANK="None"
   # With two extensions for a file type, Finder picks one of them, not always the installed one.
@@ -339,18 +338,13 @@ run_dev() {
 
 # Moves the bundle to the Applications folder, so that launchers and Quick Look only find the installed app.
 install_app() {
-  local target="$INSTALL_DIR/$APP_NAME.app" old="$HOME/Applications/$APP_NAME.app"
+  local target="$INSTALL_DIR/$APP_NAME.app"
   quit_app
   echo "==> Installing to $target..."
   # From ./build.sh quicklook.
   pluginkit -r "$BUILD_DIR/Letters Dev.app/$EXTENSION" 2>/dev/null || true
   remove_app "$target"
   mv "$APP_DIR" "$target"
-  # Where this script installed Letters before.
-  if [[ -d "$old" ]]; then
-    echo "==> Removing the older copy, $old..."
-    remove_app "$old"
-  fi
   register_app "$target"
 }
 

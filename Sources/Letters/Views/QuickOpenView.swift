@@ -243,7 +243,6 @@ final class QuickOpenView: NSView, NSTextFieldDelegate, NSTableViewDataSource, N
         scrollView.isHidden = isEmpty
         line.isHidden = isEmpty && emptyLabel.isHidden
         layOutList()
-        guard !isEmpty else { return }
         select(matches.firstIndex { $0.file.url == url } ?? 0)
     }
 

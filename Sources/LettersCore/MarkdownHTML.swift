@@ -56,7 +56,6 @@ struct MarkdownHTMLReader {
         enter(block.containers)
         // A paragraph ends where the next block starts.
         close("p")
-        inlineTags = []
         guard table?.isInCell != true else { return addToCell(block) }
         var block = block
         block.containers = containers
@@ -129,7 +128,6 @@ struct MarkdownHTMLReader {
     }
 
     mutating func finish() -> [MarkdownBlock] {
-        flush()
         closeTable()
         return blocks
     }

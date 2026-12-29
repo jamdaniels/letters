@@ -100,7 +100,6 @@ public enum FileSearch {
         }
         for (index, file) in files.enumerated() {
             if index.isMultiple(of: 1000), Task.isCancelled { return [] }
-            guard contains(query, file.keys) else { continue }
             let path = file.url.path
             guard !recentPaths.contains(path), let score = match(query, file)?.score else { continue }
             found.append((file, path, score, recent.count + file.depth))

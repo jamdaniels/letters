@@ -90,7 +90,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
     private var area: NSRect {
         var area = bounds
         area.size.height = max(0, area.height - topInset)
-        if isFlipped { area.origin.y += topInset }
+        area.origin.y += topInset
         return area.insetBy(dx: min(Self.margin, area.width / 2), dy: min(Self.margin, area.height / 2))
     }
 

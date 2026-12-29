@@ -87,17 +87,14 @@ public final class TabManager {
 
     /// Cmd+1…9 semantics: Cmd+9 jumps to the last tab.
     public func selectTabShortcut(number: Int) -> Bool {
-        guard (1...9).contains(number) else { return false }
-        return selectTab(at: number == 9 ? tabs.count - 1 : number - 1)
+        selectTab(at: number == 9 ? tabs.count - 1 : number - 1)
     }
 
     public func selectNextTab() {
-        guard tabs.count > 1 else { return }
         activeIndex = (activeIndex + 1) % tabs.count
     }
 
     public func selectPreviousTab() {
-        guard tabs.count > 1 else { return }
         activeIndex = (activeIndex - 1 + tabs.count) % tabs.count
     }
 

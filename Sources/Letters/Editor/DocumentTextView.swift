@@ -43,7 +43,6 @@ final class DocumentLayoutManager: NSLayoutManager {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, lineGlyphs, _ in
                 let part = NSIntersectionRange(glyphs, lineGlyphs)
-                guard part.length > 0 else { return }
                 let bounds = self.boundingRect(forGlyphRange: part, in: container)
                 let baseline = line.minY + self.location(forGlyphAt: part.location).y
                 // The last glyph includes the space after the code.

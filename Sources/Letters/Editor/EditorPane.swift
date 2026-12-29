@@ -132,7 +132,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     func update(tab: TabRecord, style: EditorStyle) {
         self.style = style
         file = tab.fileURL
-        if !canRead { isReading = false }
         refresh()
     }
 
@@ -170,7 +169,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
 
     func toggleReading() {
-        guard canRead else { return }
         textView?.clearFindHighlights()
         isReading.toggle()
         refresh(reloadPage: true)

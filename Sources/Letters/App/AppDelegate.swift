@@ -257,19 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func showMainWindow() { mainWindowController?.showWindow(nil) }
 
     private func commandLineURLs() -> [URL] {
-        var urls: [URL] = []
-        var skipNext = false
-        for arg in CommandLine.arguments.dropFirst() {
-            if skipNext {
-                skipNext = false
-            } else if arg.hasPrefix("-") {
-                skipNext = arg == "-NSDocumentRevisionsDebugMode" || arg == "-AppleLanguages"
-            } else {
-                let url = URL(fileURLWithPath: arg).standardizedFileURL
-                if FileManager.default.fileExists(atPath: url.path) { urls.append(url) }
-            }
+        CommandLine.arguments.dropFirst().compactMap { arg in
+            guard !arg.hasPrefix("-") else { return nil }
+            let url = URL(fileURLWithPath: arg).standardizedFileURL
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
-        return urls
     }
 
     // MARK: - Menu actions that also reopen a closed window
