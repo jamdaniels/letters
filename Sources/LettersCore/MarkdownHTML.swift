@@ -41,6 +41,8 @@ struct MarkdownHTMLReader {
     private var spans: [MarkdownSpan] = []
     private var base: [MarkdownBlock.Container] = []
     private var line = 1
+    /// Line where the current unflushed HTML block started.
+    private var blockLine = 1
     /// Own IDs count down, those of the Markdown parser count up.
     private var lastID = 0
     // A pattern written where it is used would be compiled every time.
@@ -117,6 +119,9 @@ struct MarkdownHTMLReader {
                 } else {
                     read(tag)
                 }
+                self.line += tag.newlines
+            case .skipped(let newlines):
+                self.line += newlines
             }
         }
         flush()
@@ -131,14 +136,17 @@ struct MarkdownHTMLReader {
 
     private mutating func add(_ text: String) {
         if isPreformatted {
+            if spans.isEmpty { blockLine = line }
             spans.append(MarkdownSpan(text: MarkdownHTMLScanner.unescape(text)))
             return
         }
+        let leadingNewlines = text.prefix(while: \.isWhitespace).utf8.count { $0 == 0x0A }
         var text = MarkdownHTMLScanner.unescape(text.replacing(whitespace, with: " "))
         if text.hasPrefix(" "), spans.last.map({ $0.image == nil && ($0.text.hasSuffix(" ") || $0.text.hasSuffix("\u{2028}")) }) ?? true {
             text.removeFirst()
         }
         guard !text.isEmpty else { return }
+        if spans.isEmpty { blockLine = line + leadingNewlines }
         spans.append(styled(MarkdownSpan(text: text)))
     }
 
@@ -149,7 +157,7 @@ struct MarkdownHTMLReader {
         case "br": return MarkdownSpan(text: "\u{2028}")
         case "img":
             guard let url = tag["src"].flatMap(Self.url) else { return nil }
-            var span = styled(MarkdownSpan(text: tag["alt"] ?? "", image: url))
+            var span = styled(MarkdownSpan(text: tag["alt"].map(MarkdownHTMLScanner.unescape) ?? "", image: url))
             span.imageWidth = tag["width"].flatMap(MarkdownSpan.Length.init)
             span.imageHeight = tag["height"].flatMap(MarkdownSpan.Length.init)
             return span
@@ -216,7 +224,10 @@ struct MarkdownHTMLReader {
             closeCell()
             if !tag.isClosing { openCell(tag) }
         default:
-            if let span = inline(tag) { spans.append(span) }
+            if let span = inline(tag) {
+                if spans.isEmpty { blockLine = line }
+                spans.append(span)
+            }
         }
     }
 
@@ -276,7 +287,7 @@ struct MarkdownHTMLReader {
             table!.rows[row][column] += spans
             return
         }
-        var block = MarkdownBlock(kind: .paragraph, containers: containers, spans: spans, line: line, alignment: alignment)
+        var block = MarkdownBlock(kind: .paragraph, containers: containers, spans: spans, line: blockLine, alignment: alignment)
         if isPreformatted {
             block.kind = .code(language: nil)
             block.spans = [MarkdownSpan(text: spans.map(\.text).joined().trimmingCharacters(in: .newlines))]
@@ -325,6 +336,7 @@ enum MarkdownHTMLScanner {
         var name: String
         var isClosing: Bool
         var attributes: [String: String]
+        var newlines = 0
 
         subscript(name: String) -> String? { attributes[name] }
 
@@ -342,6 +354,7 @@ enum MarkdownHTMLScanner {
     enum Token {
         case text(String)
         case tag(Tag)
+        case skipped(newlines: Int)
     }
 
     // Compiled once, as that takes longer than reading a tag. A regex without captured state is safe to share.
@@ -369,12 +382,19 @@ enum MarkdownHTMLScanner {
             text += rest[..<start]
             rest = rest[start...]
             if rest.hasPrefix("<!--") {
-                rest = rest.firstRange(of: "-->").map { rest[$0.upperBound...] } ?? ""
+                endText()
+                let next = rest.firstRange(of: "-->")?.upperBound ?? rest.endIndex
+                body(.skipped(newlines: rest[..<next].utf8.count { $0 == 0x0A }))
+                rest = rest[next...]
             } else if rest.hasPrefix("<!") || rest.hasPrefix("<?") {
-                rest = rest.firstIndex(of: ">").map { rest[rest.index(after: $0)...] } ?? ""
+                endText()
+                let next = rest.firstIndex(of: ">").map { rest.index(after: $0) } ?? rest.endIndex
+                body(.skipped(newlines: rest[..<next].utf8.count { $0 == 0x0A }))
+                rest = rest[next...]
             } else if let match = rest.prefixMatch(of: tagPattern) {
                 endText()
-                body(.tag(Tag(name: match.2.lowercased(), isClosing: !match.1.isEmpty, attributes: attributes(match.3))))
+                let newlines = rest[match.range].utf8.count { $0 == 0x0A }
+                body(.tag(Tag(name: match.2.lowercased(), isClosing: !match.1.isEmpty, attributes: attributes(match.3), newlines: newlines)))
                 rest = rest[match.range.upperBound...]
             } else {
                 text.append("<")

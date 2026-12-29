@@ -88,7 +88,7 @@ public enum MarkdownDocument {
     public static func parse(_ source: String) -> [MarkdownBlock] {
         let source = source.utf8.contains(0x0D) ? source.replacing("\r\n", with: "\n") : source
         let (metadata, markdown, skippedLines) = splitFrontMatter(source)
-        let math = MarkdownMathReader(markdown)
+        let math = MarkdownMathReader(markdown, startingLine: skippedLines + 1)
         return math.restore(blocks(of: math.text, metadata: metadata, skippedLines: skippedLines))
     }
 

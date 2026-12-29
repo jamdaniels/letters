@@ -73,10 +73,14 @@ struct SafetyTests {
 
     @Test func manyImagesFitInMemoryTogether() {
         #expect(Pictures.maxPixels(count: 1) == 3000 && Pictures.maxPixels(count: 27) == 3000)
-        for count in [28, 60, 100, 250] {
+        for count in [28, 60, 100, 250, 500, 1000] {
             let pixels = Pictures.maxPixels(count: count)
             #expect(pixels * pixels * 4 * count <= Pictures.maxMemory)
         }
+        #expect(MarkdownLink.file(URL(string: "//example.com/a.md")!, relativeTo: folder) == nil)
+        #expect(DocumentKind(fileName: "app.ex").codeLanguage != nil)
+        #expect(DocumentKind(fileName: "mix.exs").codeLanguage != nil)
+        #expect(DocumentKind(fileName: "main.zig").codeLanguage != nil)
     }
 
     @Test func slowCodeAndHugeTablesDoNotFreeze() async {

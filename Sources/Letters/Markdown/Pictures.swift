@@ -16,7 +16,8 @@ enum Pictures {
 
     /// The longest side for each image when a text has this many: all of them fit in `maxMemory` together.
     static func maxPixels(count: Int) -> Int {
-        [3000, 2000, 1500].first { $0 * $0 * 4 * count <= maxMemory } ?? 1000
+        [3000, 2000, 1500, 1000].first { $0 * $0 * 4 * count <= maxMemory }
+            ?? max(1, Int((Double(maxMemory) / Double(4 * max(1, count))).squareRoot()))
     }
 
     /// In the helper, a few at a time. `anyFormat`: also formats that are rare on the web.

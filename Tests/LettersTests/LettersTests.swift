@@ -592,6 +592,19 @@ func brokenTagsAreReadQuickly(html: String) {
         #expect(MarkdownDocument.parse(text).flatMap(\.spans).allSatisfy { !$0.text.contains("\u{10F8A0}") }, "\(text)")
     }
     #expect(MarkdownDocument.parse("Text\n\n    $x$ code").last?.spans.first?.text == "$x$ code")
+    #expect(MarkdownDocument.parse("Text\n\n    $`x`$\n    $$\n    a\n    $$").last?.spans.first?.text == "$`x`$\n$$\na\n$$")
+
+    // Multiline formulas stay in one paragraph and preserve emphasis and line numbers.
+    let multiline = MarkdownDocument.parse("**bold $a\nb\nc$ more**\n\nNext")
+    #expect(multiline.count == 2)
+    #expect(multiline[0].spans.allSatisfy { $0.style.contains(.bold) })
+    #expect(multiline[1].line == 5)
+
+    // Front matter offsets display math line numbers, and HTML blocks report their start line and unescaped alt text.
+    let withMeta = MarkdownDocument.parse("---\ntitle: t\n---\n\n$$\nx\n$$\n\n<p>\nfirst\nsecond\n</p>\n<img src=\"a.png\" alt=\"A &amp; B\">")
+    #expect(withMeta.first { $0.kind == .math }?.line == 5)
+    #expect(withMeta.first { $0.spans.first?.text == "first second" }?.line == 10)
+    #expect(withMeta.last?.spans.first?.text == "A & B")
 }
 
 // MARK: - Renaming files
