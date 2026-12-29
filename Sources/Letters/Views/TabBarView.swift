@@ -367,15 +367,10 @@ final class TabBarView: NSView {
             heightAnchor.constraint(equalToConstant: TabBarView.height),
             widthConstraint,
 
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             stackView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
-        ])
+        ] + glass.pinEdges(to: self))
     }
 
     // MARK: Edge fade (hints that the strip scrolls)

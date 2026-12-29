@@ -14,12 +14,7 @@ final class TitleBarBackground: NSVisualEffectView {
             box.translatesAutoresizingMaskIntoConstraints = false
             addSubview(box)
         }
-        NSLayoutConstraint.activate([
-            tint.topAnchor.constraint(equalTo: topAnchor),
-            tint.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tint.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tint.bottomAnchor.constraint(equalTo: bottomAnchor),
-
+        NSLayoutConstraint.activate(tint.pinEdges(to: self) + [
             line.heightAnchor.constraint(equalToConstant: 1),
             line.leadingAnchor.constraint(equalTo: leadingAnchor),
             line.trailingAnchor.constraint(equalTo: trailingAnchor),

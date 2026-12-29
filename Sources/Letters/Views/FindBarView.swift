@@ -23,7 +23,7 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         height: 24,
         tooltip: "Close Find (Esc)",
         target: self,
-        action: #selector(closeClicked)
+        action: #selector(cancelOperation(_:))
     )
 
     var query: String {
@@ -118,8 +118,6 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
             delegate?.findBarDidRequestNext()
         }
     }
-
-    @objc private func closeClicked() { delegate?.findBarDidRequestClose() }
 
     // MARK: NSSearchFieldDelegate
 

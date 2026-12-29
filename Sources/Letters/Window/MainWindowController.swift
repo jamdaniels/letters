@@ -345,12 +345,7 @@ final class MainWindowController: NSWindowController,
             zoomControl.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
             noticeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             noticeBottom,
-
-            quickOpenView.topAnchor.constraint(equalTo: rootView.topAnchor),
-            quickOpenView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            quickOpenView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            quickOpenView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-        ])
+        ] + quickOpenView.pinEdges(to: rootView))
         rootView.layoutSubtreeIfNeeded()
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
         splitView.autosaveName = "LettersSidebar"

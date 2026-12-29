@@ -78,9 +78,7 @@ func bitmapPicture(_ data: Data, maxPixels: Int, anyFormat: Bool) -> DiagramHelp
     // `vectorPicture` draws these.
     guard type != "com.adobe.pdf" else { return nil }
     // A tiny file can have more pixels than there is memory.
-    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
-          width * height <= 100_000_000 else { exit(1) }
+    guard let pixels = DiskFileIO.pixelCount(of: source), pixels <= 100_000_000 else { exit(1) }
     let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixels,

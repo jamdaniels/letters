@@ -95,12 +95,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scrollView.contentInsets.bottom = GlassButton.clearance
         scrollView.documentView = outlineView
         view.addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        NSLayoutConstraint.activate(scrollView.pinEdges(to: view))
         outlineView.reloadData()
     }
 

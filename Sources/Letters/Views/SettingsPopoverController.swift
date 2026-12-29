@@ -155,13 +155,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         content.alignment = .leading
         content.spacing = 12
         view.addSubview(content)
-
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
-            content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
-        ])
+        NSLayoutConstraint.activate(content.pinEdges(to: view, inset: 14))
 
         addSegmentGroup("Theme", themeSegment, action: #selector(themeChanged), to: content)
 
