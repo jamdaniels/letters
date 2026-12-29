@@ -68,6 +68,22 @@ struct SafetyTests {
         #expect(imageSizes() == [NSSize(width: 30, height: 20)])
     }
 
+    /// Only these are decoded outside the helper.
+    @Test func cameraFormatsAreRecognizedByMoreThanTheirFirstBytes() throws {
+        let bitmap = try #require(NSBitmapImageRep(data: png(width: 64, height: 64)))
+        let heic = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(heic, "public.heic" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(bitmap.cgImage), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        #expect(Pictures.isCameraFormat(heic as Data))
+
+        // A segment that is as long as "ft" says, and starts with the rest of the type.
+        let jpeg = try #require(bitmap.representation(using: .jpeg, properties: [:]))
+        let disguised = Data([0xFF, 0xD8, 0xFF, 0xE1]) + Data("ftypheic".utf8) + Data(count: 0x6674 - 8) + jpeg.dropFirst(2)
+        #expect(NSBitmapImageRep(data: disguised)?.pixelsWide == 64)
+        #expect(!Pictures.isCameraFormat(disguised))
+    }
+
     @Test func theHelperEndsWhenItUsesTooMuchMemory() async {
         let start = ContinuousClock.now
         #expect(await DiagramHelper.drawPicture(endlessSVG, anyFormat: true, with: DiagramStore.shared.executable) == nil)

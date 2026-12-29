@@ -141,6 +141,17 @@ public struct WindowState: Codable, Equatable, Sendable {
         case isSidebarVisible = "sidebar_visible"
         case frame
     }
+
+    /// Tolerates missing or invalid fields, so that another version's session keeps its folder.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            folder: try? c.decodeIfPresent(String.self, forKey: .folder),
+            isOpen: (try? c.decodeIfPresent(Bool.self, forKey: .isOpen)) ?? true,
+            isSidebarVisible: (try? c.decodeIfPresent(Bool.self, forKey: .isSidebarVisible)) ?? false,
+            frame: try? c.decodeIfPresent(String.self, forKey: .frame)
+        )
+    }
 }
 
 public struct SessionData: Equatable, Sendable {
@@ -208,7 +219,13 @@ extension SessionData: Codable {
         let lossyTabs = try c.decode(LossyArray<PersistedTab>.self, forKey: .tabs)
         var tabs = lossyTabs.elements
         guard !tabs.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .tabs, in: c, debugDescription: "No valid tabs") }
-        let history = try c.decodeIfPresent(LossyArray<ClosedTabHistory.Entry>.self, forKey: .recently_closed)
+        let history: LossyArray<ClosedTabHistory.Entry>?
+        var skippedHistories = 0
+        do {
+            history = try c.decodeIfPresent(LossyArray<ClosedTabHistory.Entry>.self, forKey: .recently_closed)
+        } catch {
+            (history, skippedHistories) = (nil, 1)
+        }
         var seenIDs = Set<UUID>()
         for i in tabs.indices where !seenIDs.insert(tabs[i].id).inserted {
             tabs[i].id = UUID()
@@ -221,7 +238,7 @@ extension SessionData: Codable {
             recentlyClosed: ClosedTabHistory(entries: history?.elements ?? []),
             window: (try? c.decodeIfPresent(WindowState.self, forKey: .window)) ?? WindowState()
         )
-        skippedEntries = lossyTabs.skipped + (history?.skipped ?? 0)
+        skippedEntries = lossyTabs.skipped + (history?.skipped ?? skippedHistories)
     }
 
     public func encode(to encoder: any Encoder) throws {

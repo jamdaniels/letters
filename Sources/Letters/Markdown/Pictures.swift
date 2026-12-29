@@ -78,10 +78,13 @@ enum Pictures {
     }
 
     /// macOS decodes HEIC and AVIF with a service that the helper's sandbox shuts out.
-    private nonisolated static func isCameraFormat(_ data: Data) -> Bool {
+    nonisolated static func isCameraFormat(_ data: Data) -> Bool {
         // The type is in the first bytes: "ftyp", then the brand.
         guard data.count > 12, data.dropFirst(4).starts(with: Data("ftyp".utf8)) else { return false }
-        return ["heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis"].contains(String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self))
+        guard ["heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis"].contains(String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self)) else { return false }
+        // Another format can have these bytes too, and belongs in the helper.
+        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) as String?
+        return ["public.heic", "public.heics", "public.heif", "public.avif", "public.avis"].contains(type)
     }
 
     private struct Decoded: @unchecked Sendable { let image: NSImage }

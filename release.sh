@@ -16,6 +16,11 @@ VERSION="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' build.sh)"
 UPDATE_KEY="$(sed -n 's/^UPDATE_KEY="\(.*\)"$/\1/p' build.sh)"
 TAG="v$VERSION"
 SPARKLE_BIN=".build/artifacts/sparkle/Sparkle/bin"
+# The tag names a commit, so the app must be built from exactly that.
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "There are uncommitted changes. Commit or remove them first." >&2
+  exit 1
+fi
 if [[ -n "$(git ls-remote --tags origin "$TAG")" ]]; then
   echo "$TAG is already published. Raise VERSION in build.sh." >&2
   exit 1

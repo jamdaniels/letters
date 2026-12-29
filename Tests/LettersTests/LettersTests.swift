@@ -193,6 +193,19 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
+@Test func damagedWindowAndHistoryKeepFolderAndTabs() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "swift-session.json")
+        try Data(#"{"tabs":[{"content":"a"}],"recently_closed":"none","window":{"folder":"/tmp/notes","is_open":"yes"}}"#.utf8).write(to: url)
+
+        let result = SessionStore.load(from: url)
+        guard case .recovered(1) = result.status else { Issue.record("unexpected status \(result.status)"); return }
+        #expect(result.session.tabs.map(\.content) == ["a"])
+        #expect(result.session.window == WindowState(folder: "/tmp/notes"))
+        #expect(result.damagedCopyURL != nil)
+    }
+}
+
 @Test func sessionWithoutTabsFallsBackToBackup() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
@@ -308,6 +321,26 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
         #expect(try String(contentsOf: target, encoding: .utf8) == "edited")
         #expect(DiskFileIO.currentVersion(of: link) == version, "the next save sees no conflict")
+    }
+}
+
+@Test func savingThroughALinkToAMissingFileKeepsTheLink() throws {
+    try withTempDir { dir in
+        let links = ["a.txt": "b.txt", "b.txt": "files/note.txt", "circle.txt": "circle.txt"]
+        for (name, destination) in links {
+            try FileManager.default.createSymbolicLink(atPath: dir.appending(path: name).path, withDestinationPath: destination)
+        }
+        let link = dir.appending(path: "a.txt")
+        #expect(throws: DocumentError.folderMissing) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: link) }
+        #expect(throws: POSIXError.self) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: dir.appending(path: "circle.txt")) }
+
+        try FileManager.default.createDirectory(at: dir.appending(path: "files"), withIntermediateDirectories: true)
+        let version = try DiskFileIO.writeDocument("x", encoding: .utf8, to: link)
+        #expect(try String(contentsOf: dir.appending(path: "files/note.txt"), encoding: .utf8) == "x")
+        #expect(DiskFileIO.currentVersion(of: link) == version)
+        for (name, destination) in links {
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: dir.appending(path: name).path) == destination)
+        }
     }
 }
 

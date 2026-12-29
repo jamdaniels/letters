@@ -9,7 +9,7 @@ Letters contains the software below. `build.sh` copies this file into the app.
 - [MermaidKit](https://github.com/2389-research/MermaidKit): Copyright (c) 2026 Clint Ecker
 - [RaTeX](https://github.com/erweixin/RaTeX), which SwaTex is ported from: Copyright (c) erweixin
 - [KaTeX](https://katex.org), which RaTeX and SwaTex derive from: Copyright (c) 2013-2020 Khan Academy and other contributors
-- mhchem for KaTeX, which SwaTex's chemistry support derives from. It is part of KaTeX and adapted from MathJax's mhchem, see below.
+- mhchem for KaTeX, which SwaTex's chemistry support derives from: Copyright (c) Martin Hensel. It is part of KaTeX and adapted from MathJax's mhchem, see below.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

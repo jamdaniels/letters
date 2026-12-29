@@ -171,9 +171,11 @@ struct WebImageTests {
     @Test func rareFormatsStayLinks() async throws {
         let tiff = try #require(NSBitmapImageRep(data: png(width: 30, height: 20))?.tiffRepresentation)
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 30, height: 20))
-        FakeWeb.answers = ["tiff": tiff, "pdf": view.dataWithPDF(inside: view.bounds)]
+        let pdf = view.dataWithPDF(inside: view.bounds)
+        FakeWeb.answers = ["tiff": tiff, "pdf": pdf, "disguised": pdf + Data("\n%<svg".utf8)]
         #expect(await load("tiff") == nil)
         #expect(await load("pdf") == nil)
+        #expect(await load("disguised") == nil)
     }
 
     @Test func onlySomeImagesLoadAtATime() async {

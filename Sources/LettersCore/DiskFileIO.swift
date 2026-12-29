@@ -132,11 +132,22 @@ public enum DiskFileIO {
     /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.
     @discardableResult
     public static func writeDocument(_ text: String, encoding: TextEncoding, to url: URL) throws -> FileVersion {
-        let target = url.resolvingSymlinksInPath()
+        let target = try writeTarget(of: url)
         guard FileManager.default.fileExists(atPath: target.deletingLastPathComponent().path) else { throw DocumentError.folderMissing }
         try replaceContents(of: target, with: encode(text, as: encoding))
         guard let version = currentVersion(of: url) else { throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
         return version
+    }
+
+    /// The file a link leads to, also if it is missing: `resolvingSymlinksInPath` stops at the link then.
+    private static func writeTarget(of url: URL) throws -> URL {
+        var target = url.resolvingSymlinksInPath()
+        // More are a circle; the system has the same limit.
+        for _ in 0..<32 {
+            guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: target.path) else { return target }
+            target = URL(filePath: destination, relativeTo: target.deletingLastPathComponent()).absoluteURL.resolvingSymlinksInPath()
+        }
+        throw POSIXError(.ELOOP)
     }
 
     /// Atomic like `Data.write(options: .atomic)`, but an existing file keeps its creation date, Finder tags and
