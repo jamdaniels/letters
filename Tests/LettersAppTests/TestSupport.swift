@@ -19,6 +19,14 @@ func views<V: NSView>(_ type: V.Type, in view: NSView?) -> [V] {
     return (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
 }
 
+@MainActor
+func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, in window: NSWindow, clicks: Int = 1) throws -> NSEvent {
+    try #require(NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
+    ))
+}
+
 /// An empty image.
 func png(width: Int, height: Int) throws -> Data {
     let bitmap = try #require(NSBitmapImageRep(

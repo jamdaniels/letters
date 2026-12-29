@@ -90,6 +90,24 @@ compile_icon() {
     --output-partial-info-plist "$BUILD_DIR/icon-partial.plist" >/dev/null
 }
 
+# $1: end of the identifier, $2: description, $3: the type it belongs to; then the filename extensions.
+type_declaration() {
+  cat <<PLIST
+    <dict>
+      <key>UTTypeIdentifier</key><string>${TYPE_ID}.$1</string>
+      <key>UTTypeDescription</key><string>$2</string>
+      <key>UTTypeConformsTo</key><array><string>$3</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+$(printf '          <string>%s</string>\n' "${@:4}")
+        </array>
+      </dict>
+    </dict>
+PLIST
+}
+
 # public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
 # their default app; apps that name them go before one that only names the general type.
 write_info_plist() {
@@ -147,42 +165,9 @@ write_info_plist() {
   </array>
   <key>UTImportedTypeDeclarations</key>
   <array>
-    <dict>
-      <key>UTTypeIdentifier</key><string>${TYPE_ID}.markdown</string>
-      <key>UTTypeDescription</key><string>Markdown Document</string>
-      <key>UTTypeConformsTo</key><array><string>net.daringfireball.markdown</string></array>
-      <key>UTTypeTagSpecification</key>
-      <dict>
-        <key>public.filename-extension</key>
-        <array>
-$(printf '          <string>%s</string>\n' "${MARKDOWN_EXTENSIONS[@]}")
-        </array>
-      </dict>
-    </dict>
-    <dict>
-      <key>UTTypeIdentifier</key><string>${TYPE_ID}.source-code</string>
-      <key>UTTypeDescription</key><string>Source Code</string>
-      <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
-      <key>UTTypeTagSpecification</key>
-      <dict>
-        <key>public.filename-extension</key>
-        <array>
-$(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
-        </array>
-      </dict>
-    </dict>
-    <dict>
-      <key>UTTypeIdentifier</key><string>${TYPE_ID}.subtitles</string>
-      <key>UTTypeDescription</key><string>Subtitles</string>
-      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
-      <key>UTTypeTagSpecification</key>
-      <dict>
-        <key>public.filename-extension</key>
-        <array>
-$(printf '          <string>%s</string>\n' "${SUBTITLE_EXTENSIONS[@]}")
-        </array>
-      </dict>
-    </dict>
+$(type_declaration markdown "Markdown Document" net.daringfireball.markdown "${MARKDOWN_EXTENSIONS[@]}")
+$(type_declaration source-code "Source Code" public.source-code "${CODE_EXTENSIONS[@]}")
+$(type_declaration subtitles "Subtitles" public.plain-text "${SUBTITLE_EXTENSIONS[@]}")
   </array>
 </dict>
 </plist>

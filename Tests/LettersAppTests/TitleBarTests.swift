@@ -25,10 +25,7 @@ struct TitleBarTests {
         let point = NSPoint(x: window.frame.width - 60, y: window.frame.height - 26)
         let hit = try #require(frameView.hitTest(frameView.convert(point, from: nil)) as? TitleBarMouseArea)
         let size = window.frame.size
-        hit.mouseDown(with: try #require(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 0, clickCount: 2, pressure: 1
-        )))
+        hit.mouseDown(with: try mouse(.leftMouseDown, point.x, point.y, in: window, clicks: 2))
         #expect(await eventually { window.frame.width > size.width && window.frame.height > size.height })
     }
 }

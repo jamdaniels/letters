@@ -132,7 +132,7 @@ public enum DiskFileIO {
     /// Writes through symlinks so the link itself stays in place. Never recreates a missing folder.
     @discardableResult
     public static func writeDocument(_ text: String, encoding: TextEncoding, to url: URL) throws -> FileVersion {
-        let target = try writeTarget(of: url)
+        let target = try linkTarget(of: url)
         guard FileManager.default.fileExists(atPath: target.deletingLastPathComponent().path) else { throw DocumentError.folderMissing }
         try replaceContents(of: target, with: encode(text, as: encoding))
         guard let version = currentVersion(of: url) else { throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
@@ -140,7 +140,7 @@ public enum DiskFileIO {
     }
 
     /// The file a link leads to, also if it is missing: `resolvingSymlinksInPath` stops at the link then.
-    private static func writeTarget(of url: URL) throws -> URL {
+    private static func linkTarget(of url: URL) throws -> URL {
         var target = url.resolvingSymlinksInPath()
         // More are a circle; the system has the same limit.
         for _ in 0..<32 {
@@ -178,8 +178,8 @@ public enum DiskFileIO {
 
     /// Version of the file `url` points to (symlinks followed). Nil if it is missing, also when a link to it is still there.
     public static func currentVersion(of url: URL) -> FileVersion? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
-              attributes[.type] as? FileAttributeType != .typeSymbolicLink,
+        guard let target = try? linkTarget(of: url),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: target.path),
               let date = attributes[.modificationDate] as? Date,
               let size = attributes[.size] as? NSNumber
         else { return nil }

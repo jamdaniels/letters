@@ -333,6 +333,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let link = dir.appending(path: "a.txt")
         // Otherwise saving would report a conflict.
         #expect(DiskFileIO.currentVersion(of: link) == nil)
+        #expect(DiskFileIO.currentVersion(of: dir.appending(path: "circle.txt")) == nil)
         #expect(throws: DocumentError.folderMissing) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: link) }
         #expect(throws: POSIXError.self) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: dir.appending(path: "circle.txt")) }
 

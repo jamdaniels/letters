@@ -218,14 +218,6 @@ func scrollingWithCommandZooms(isSVG: Bool) throws {
 }
 
 @MainActor
-private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, in window: NSWindow) throws -> NSEvent {
-    try #require(NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-    ))
-}
-
-@MainActor
 @Test func zoomedImagesFollowTheMouse() throws {
     let view = try makeView(width: 1504, height: 1004)
     let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)

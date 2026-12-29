@@ -72,9 +72,11 @@ func drawPicture() -> Never {
 }
 
 func bitmapPicture(_ data: Data, maxPixels: Int, anyFormat: Bool) -> DiagramHelper.Picture? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?, !(anyFormat && type == "com.adobe.pdf") else { return nil }
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String? else { return nil }
     // The usual formats of the web. AVIF and HEIC need a system service outside the sandbox; the rest are rare, and more to attack.
     guard anyFormat || ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "com.microsoft.bmp", "com.microsoft.ico"].contains(type) else { exit(1) }
+    // `vectorPicture` draws these.
+    guard type != "com.adobe.pdf" else { return nil }
     // A tiny file can have more pixels than there is memory.
     guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,

@@ -219,13 +219,7 @@ extension SessionData: Codable {
         let lossyTabs = try c.decode(LossyArray<PersistedTab>.self, forKey: .tabs)
         var tabs = lossyTabs.elements
         guard !tabs.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .tabs, in: c, debugDescription: "No valid tabs") }
-        let history: LossyArray<ClosedTabHistory.Entry>?
-        var skippedHistories = 0
-        do {
-            history = try c.decodeIfPresent(LossyArray<ClosedTabHistory.Entry>.self, forKey: .recently_closed)
-        } catch {
-            (history, skippedHistories) = (nil, 1)
-        }
+        let history = try c.decodeIfPresent(LossyArray<ClosedTabHistory.Entry>.self, forKey: .recently_closed)
         var seenIDs = Set<UUID>()
         for i in tabs.indices where !seenIDs.insert(tabs[i].id).inserted {
             tabs[i].id = UUID()
@@ -238,7 +232,7 @@ extension SessionData: Codable {
             recentlyClosed: ClosedTabHistory(entries: history?.elements ?? []),
             window: (try? c.decodeIfPresent(WindowState.self, forKey: .window)) ?? WindowState()
         )
-        skippedEntries = lossyTabs.skipped + (history?.skipped ?? skippedHistories)
+        skippedEntries = lossyTabs.skipped + (history?.skipped ?? 0)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -253,7 +247,7 @@ extension SessionData: Codable {
     }
 }
 
-/// Decodes an array element by element; malformed elements are dropped and counted.
+/// Decodes an array element by element; malformed elements are dropped and counted. Anything but an array counts as one.
 struct LossyArray<Element: Decodable>: Decodable {
     private struct Item: Decodable {
         let value: Element?
@@ -267,7 +261,10 @@ struct LossyArray<Element: Decodable>: Decodable {
     let skipped: Int
 
     init(from decoder: any Decoder) throws {
-        let items = try [Item](from: decoder)
+        guard let items = try? [Item](from: decoder) else {
+            (elements, skipped) = ([], 1)
+            return
+        }
         elements = items.compactMap(\.value)
         skipped = items.count - elements.count
     }
