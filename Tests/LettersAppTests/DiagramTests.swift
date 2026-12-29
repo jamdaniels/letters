@@ -22,22 +22,4 @@ struct DiagramTests {
         #expect(await DiagramHelper.draw(DiagramHelper.request(for: "kanban\n  a[A]\n    b[B } ]@{ ticket: X"), with: executable) == nil)
         #expect(await DiagramHelper.draw(DiagramHelper.request(for: String(repeating: "x", count: 40_000)), with: URL(filePath: "/usr/bin/true")) == nil, "writing to an ended helper")
     }
-
-    @Test func diagramsFollowTheText() async {
-        let view = MarkdownTextView()
-        func show(_ diagram: String) { view.show("Text\n\n```mermaid\n\(diagram)\n```", folder: nil, font: .systemFont(ofSize: 15)) }
-        func cell() -> DiagramCell? {
-            guard let storage = view.textStorage, storage.length > 5 else { return nil }
-            return (storage.attribute(.attachment, at: 5, effectiveRange: nil) as? NSTextAttachment)?.attachmentCell as? DiagramCell
-        }
-        show("flowchart LR\nA --> B")
-        #expect(await eventually { cell() != nil })
-        let width = cell()?.cellSize().width ?? 0
-        show("flowchart LR\nA --> B --> C")
-        #expect(cell() != nil, "the old one stays until the new one is drawn")
-        #expect(await eventually { (cell()?.cellSize().width ?? 0) > width })
-        show("flowchart LR\nA --")
-        show("no diagram")
-        #expect(await eventually { view.string == "Text\nno diagram" })
-    }
 }

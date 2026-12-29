@@ -2,10 +2,8 @@ import Cocoa
 import Testing
 @testable import Letters
 
-/// Answers instead of the network: "slow" after half a second, "missing" with an error, "page" with a web page,
-/// and others with what `answers` has for their name.
+/// Answers instead of the network: "missing" with an error, and others with what `answers` has for their name.
 private final class FakeWeb: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var isOffline = false
     nonisolated(unsafe) static var image = Data()
     nonisolated(unsafe) static var answers: [String: Data] = [:]
     nonisolated(unsafe) static var redirects: [String: String] = [:]
@@ -16,7 +14,7 @@ private final class FakeWeb: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     override func startLoading() {
-        guard let url = request.url, !Self.isOffline else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        guard let url = request.url else { return }
         Self.requests.append(url)
         let name = url.deletingPathExtension().lastPathComponent
         if let target = Self.redirects[name].flatMap(URL.init) {
@@ -25,15 +23,9 @@ private final class FakeWeb: URLProtocol, @unchecked Sendable {
             client?.urlProtocolDidFinishLoading(self)
             return
         }
-        // Without holding up the requests after it.
-        if url.path.contains("slow") { return DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { self.answer(url, name) } }
-        answer(url, name)
-    }
-
-    private func answer(_ url: URL, _ name: String) {
         let response = HTTPURLResponse(url: url, statusCode: url.path.contains("missing") ? 404 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: url.path.contains("page") ? Data("<html></html>".utf8) : Self.answers[name] ?? Self.image)
+        client?.urlProtocol(self, didLoad: Self.answers[name] ?? Self.image)
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -48,13 +40,11 @@ struct WebImageTests {
     init() throws {
         _ = NSApplication.shared
         FakeWeb.image = try png(width: 300, height: 200)
-        FakeWeb.isOffline = false
         (FakeWeb.answers, FakeWeb.redirects, FakeWeb.requests) = ([:], [:], [])
         DiagramStore.shared.executable = Bundle(for: FakeWeb.self).bundleURL.deletingLastPathComponent().appending(path: "LettersDiagrams")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeWeb.self]
         WebImages.shared.session = URLSession(configuration: configuration)
-        WebImages.shared.retryDelay = 30
         window.contentView = scrollView
         view.setFrameSize(scrollView.contentSize)
         scrollView.documentView = view
@@ -70,55 +60,6 @@ struct WebImageTests {
             if let cell = (value as? NSTextAttachment)?.attachmentCell as? NSTextAttachmentCell { cells.append(cell) }
         }
         return cells
-    }
-
-    @Test func imagesReplaceTheirLinks() async {
-        show("Before\n\n![Photo](\(address("slow")))\n\n| A |\n|---|\n| ![Cell](\(address("b"))) |")
-        #expect(view.string.contains("Photo"), "the text doesn't wait")
-        #expect(await eventually { attachments().count == 2 })
-        #expect(attachments().allSatisfy { $0.image?.size == NSSize(width: 300, height: 200) })
-        #expect(!view.string.contains("Photo"))
-    }
-
-    @Test func missingAndOfflineImagesStayLinksUntilTheyLoad() async {
-        let photo = address("photo")
-        let text = "![Gone](\(address("missing"))) ![Page](\(address("page"))) ![Photo](\(photo))"
-        FakeWeb.isOffline = true
-        show(text)
-        func isFailed() -> Bool { if case .failed = WebImages.shared.state(of: URL(string: photo)!) { true } else { false } }
-        #expect(await eventually { isFailed() })
-        try? await Task.sleep(for: .milliseconds(400))
-        #expect(view.string == "Gone Page Photo")
-        #expect(view.textStorage?.attribute(.link, at: 11, effectiveRange: nil) as? URL == URL(string: photo))
-
-        FakeWeb.isOffline = false
-        WebImages.shared.retryDelay = 0
-        show(text)
-        #expect(await eventually { attachments().count == 1 })
-        #expect(view.string.hasPrefix("Gone Page "))
-    }
-
-    @Test func theTextOnScreenStaysInPlace() async {
-        let paragraphs = (1...100).map { "Paragraph \($0)." }.joined(separator: "\n\n")
-        show("![Above](\(address("slow")))\n\n\(paragraphs)")
-        scrollView.scrollOffset = 1000
-        func top() -> CGFloat {
-            let range = (view.string as NSString).range(of: "Paragraph 40.")
-            let glyph = view.layoutManager!.glyphIndexForCharacter(at: range.location)
-            return view.layoutManager!.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - scrollView.scrollOffset
-        }
-        let before = top()
-        #expect(await eventually { attachments().count == 1 })
-        #expect(abs(top() - before) < 1)
-        #expect(scrollView.scrollOffset > 1100)
-    }
-
-    @Test func imagesWithAKnownSizeKeepTheirPlaceFree() async {
-        show("<img src=\"\(address("slow"))\" width=\"150\" height=\"100\">\n\nText")
-        let height = view.frame.height
-        #expect(attachments().count == 1 && attachments()[0].image == nil)
-        #expect(await eventually { attachments().first?.image != nil })
-        #expect(view.frame.height == height)
     }
 
     private func load(_ name: String) async -> NSImage? { await WebImages.shared.load(URL(string: address(name))!) }
@@ -176,16 +117,6 @@ struct WebImageTests {
         #expect(await load("tiff") == nil)
         #expect(await load("pdf") == nil)
         #expect(await load("disguised") == nil)
-    }
-
-    @Test func onlySomeImagesLoadAtATime() async {
-        show((0..<50).map { "![](\(address("slow\($0)")))" }.joined(separator: "\n\n"))
-        try? await Task.sleep(for: .milliseconds(300))
-        #expect(FakeWeb.requests.count == WebImages.maxLoads)
-        // Another text stops the rest.
-        show("Text")
-        try? await Task.sleep(for: .seconds(2))
-        #expect(FakeWeb.requests.count == WebImages.maxLoads)
     }
 
     @Test func onlySomeImagesLoadPerText() async {

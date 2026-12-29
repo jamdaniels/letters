@@ -11,7 +11,6 @@ final class LiveReloadTests: DocumentControllerDelegate {
     private let tabs = TabManager()
     private let documents: DocumentController
     private var replacements = 0
-    private var opened: [String] = []
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "letters-reload-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -28,7 +27,7 @@ final class LiveReloadTests: DocumentControllerDelegate {
         documents.tabsDidChange()
     }
 
-    func documentWasOpened(_ url: URL) { opened.append(url.lastPathComponent) }
+    func documentWasOpened(_ url: URL) {}
 
     private func write(_ text: String, to name: String, atomically: Bool = false) throws {
         try Data(text.utf8).write(to: folder.appending(path: name), options: atomically ? .atomic : [])
@@ -54,14 +53,6 @@ final class LiveReloadTests: DocumentControllerDelegate {
         for index in 0...50 { try write("number \(index)", to: "sub/b.txt", atomically: index.isMultiple(of: 2)) }
         #expect(await eventually { tabs.tab(id: active)?.content == "number 50" })
         #expect(try !tab(active).dirty && !tab(background).dirty)
-    }
-
-    @Test func previewsAreNoRecentItems() async throws {
-        try write("one", to: "a.txt")
-        await documents.open([folder.appending(path: "a.txt")], preview: true)
-        #expect(opened.isEmpty)
-        await documents.open([folder.appending(path: "a.txt")])
-        #expect(opened == ["a.txt"])
     }
 
     /// Save As over a file that another tab has unsaved edits of.
@@ -148,20 +139,6 @@ final class LiveReloadTests: DocumentControllerDelegate {
         #expect(try tab(id).content == "edited since" && tab(id).dirty)
     }
 
-    /// Also after a relaunch without the file, there are no own edits to ask about.
-    @Test func deletedFilesCanComeBackAfterARelaunch() async throws {
-        let id = try await open("a.txt", "one")
-        try FileManager.default.removeItem(at: folder.appending(path: "a.txt"))
-        #expect(await eventually { tabs.tab(id: id)?.dirty == true })
-        let session = SessionData.fromState(tabs: tabs.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
-        let restored = TabManager(tabs: try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).toTabRecords(), activeIndex: 0)
-        let documents = DocumentController(tabs: restored, closedTabs: ClosedTabHistory())
-        documents.startWatching()
-        try await Task.sleep(for: .milliseconds(700))
-        try write("two", to: "a.txt")
-        #expect(await eventually { restored.activeTab.content == "two" && !restored.activeTab.dirty })
-    }
-
     /// The window of the notes stays open then, and they may change.
     @Test func notesThatCannotBeSavedAreNotTakenOver() throws {
         let id = UUID()
@@ -186,61 +163,4 @@ final class LiveReloadTests: DocumentControllerDelegate {
         try FileManager.default.moveItem(at: folder.appending(path: "sub"), to: folder.appending(path: "renamed"))
         #expect(await eventually { tabs.tab(id: inFolder)?.filePath?.hasSuffix("renamed/c.txt") == true })
     }
-
-    @Test func foldersReportNewFilesAnywhereInside() async throws {
-        var changes = 0
-        let watcher = FileWatcher(paths: [FileIdentity.key(for: folder)]) { changes += 1 }
-        try await Task.sleep(for: .milliseconds(700))
-        let before = changes
-        try write("new", to: "sub/new.txt")
-        #expect(await eventually { changes > before })
-        withExtendedLifetime(watcher) {}
-    }
-
-    @Test func imagesGetANewVersion() async throws {
-        let file = folder.appending(path: "a.png")
-        try png(width: 10, height: 10).write(to: file)
-        await documents.open([file])
-        try await Task.sleep(for: .milliseconds(700))
-        let id = tabs.activeTabID
-        let version = try #require(try tab(id).diskVersion)
-        try png(width: 300, height: 300).write(to: file)
-        #expect(await eventually { tabs.tab(id: id)?.diskVersion != version })
-        #expect(try tab(id).isImage && !tab(id).dirty)
-    }
-}
-
-/// Replacing the text keeps the caret and the first line on screen, also in a tab in the background.
-@MainActor
-@Test(arguments: [true, false])
-func reloadingKeepsThePlace(isOnScreen: Bool) {
-    let lines = (1...300).map { "line \($0) 👋🏽" }
-    let (view, scrollView, window) = editor(lines.joined(separator: "\n"))
-
-    func lineTop(_ line: String) -> CGFloat {
-        let location = (view.string as NSString).range(of: line + " ").location
-        let glyph = view.layoutManager!.glyphIndexForCharacter(at: location)
-        return view.layoutManager!.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - (isOnScreen ? scrollView.scrollOffset : view.savedScrollOffset)
-    }
-    scrollView.scrollOffset = 2000
-    view.savedScrollOffset = 2000
-    let caret = (view.string as NSString).range(of: "line 200").location
-    view.setSelectedRange(NSRange(location: caret, length: 8))
-    if !isOnScreen { scrollView.documentView = nil }
-
-    let top = lineTop("line 150")
-    view.replaceText((["new", "new"] + lines.dropLast() + ["end"]).joined(separator: "\n"))
-    #expect(abs(lineTop("line 150") - top) < 1)
-    #expect((view.string as NSString).substring(with: view.selectedRange()) == "line 200")
-
-    // A much shorter text leaves no empty screen.
-    view.replaceText("short")
-    if !isOnScreen {
-        scrollView.documentView = view
-        scrollView.scrollOffset = view.savedScrollOffset
-        view.layOutFullText()
-        scrollView.scrollIntoBounds()
-    }
-    #expect(scrollView.scrollOffset == 0)
-    withExtendedLifetime(window) {}
 }

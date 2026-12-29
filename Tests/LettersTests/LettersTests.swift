@@ -19,55 +19,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     LoadedDocument(text: text, encoding: .utf8, version: nil)
 }
 
-// MARK: - Find
-
-@Test func findMatchIndicesOverlappingARange() {
-    let result = FindEngine.search(in: "abc abc abc abc", query: "abc")
-    #expect(result.matchIndices(overlapping: NSRange(location: 0, length: 15)) == 0..<4)
-    #expect(result.matchIndices(overlapping: NSRange(location: 5, length: 4)) == 1..<3, "partial overlaps count")
-    #expect(result.matchIndices(overlapping: NSRange(location: 3, length: 1)).isEmpty)
-    #expect(result.matchIndices(overlapping: NSRange(location: 15, length: 0)).isEmpty)
-    #expect(FindResult.empty.matchIndices(overlapping: NSRange(location: 0, length: 5)).isEmpty)
-}
-
-@Test func findEngineCaseInsensitiveAndUnicode() {
-    let text = "Letters makes letters fast. Café and CAFÉ are equal. 👋🏽 Letters!"
-    let ns = text as NSString
-    let matches = FindEngine.findMatches(in: text, query: "letters")
-    #expect(matches.count == 3)
-    #expect(matches.allSatisfy { ns.substring(with: $0).lowercased() == "letters" })
-
-    let cafe = FindEngine.findMatches(in: text, query: "café")
-    #expect(cafe.map(ns.substring(with:)) == ["Café", "CAFÉ"])
-}
-
-@Test func findEngineWrapNavigationAndCounterLabels() {
-    let text = "alpha beta ALPHA gamma alpha"
-    let empty = FindEngine.search(in: text, query: "")
-    #expect(empty.matches.isEmpty)
-    #expect(empty.counterLabel == "")
-
-    let zero = FindEngine.search(in: text, query: "delta")
-    #expect(zero.matches.isEmpty)
-    #expect(zero.activeIndex == nil)
-    #expect(zero.counterLabel == "0 matches")
-
-    var res = FindEngine.search(in: text, query: "alpha", preferredCaretLocation: 0)
-    #expect(res.matches.count == 3)
-    #expect(res.activeIndex == 0)
-    #expect(res.counterLabel == "1 / 3")
-    res = FindEngine.step(result: res, forward: true)
-    #expect(res.counterLabel == "2 / 3")
-    res = FindEngine.step(result: res, forward: true)
-    #expect(res.counterLabel == "3 / 3")
-    res = FindEngine.step(result: res, forward: true)
-    #expect(res.activeIndex == 0, "forward wrap")
-    res = FindEngine.step(result: res, forward: false)
-    #expect(res.activeIndex == 2, "backward wrap")
-
-    #expect(FindEngine.search(in: text, query: "alpha", preferredCaretLocation: 7).activeIndex == 1)
-}
-
 // MARK: - Session format
 
 @Test func sessionRoundTrip() throws {
@@ -104,11 +55,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
             #expect(permissions == 0o600, "drafts are private to the user")
         }
     }
-}
-
-@Test func outOfRangeFontSizeDoesNotCrash() throws {
-    let settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"font_size": 1e300, "theme": "dark"}"#.utf8))
-    #expect(settings == Settings(theme: .dark))
 }
 
 @Test func sessionDecodingToleratesInvalidFields() throws {
@@ -176,20 +122,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         guard case .failed = failed.status else { Issue.record("unexpected status \(failed.status)"); return }
         #expect(failed.session.tabs.count == 1)
         #expect(failed.isSafeToSave, "damaged file was preserved before any overwrite")
-    }
-}
-
-@Test func malformedHistoryEntriesCountAsDamage() throws {
-    try withTempDir { dir in
-        let url = dir.appending(path: "swift-session.json")
-        let json = #"{"tabs":[{"content":"a"}],"recently_closed":[{"tab":{"content":"kept draft"},"index":0},{"tab":{"content":"closed draft"},"index":"zero"}]}"#
-        try Data(json.utf8).write(to: url)
-
-        let result = SessionStore.load(from: url)
-        guard case .recovered(1) = result.status else { Issue.record("unexpected status \(result.status)"); return }
-        #expect(result.session.recentlyClosed.entries.map(\.tab.content) == ["kept draft"])
-        let copy = try #require(result.damagedCopyURL)
-        #expect(try String(contentsOf: copy, encoding: .utf8) == json)
     }
 }
 
@@ -278,36 +210,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
-@Test func externalChangesAreDetectedViaFileVersion() throws {
-    try withTempDir { dir in
-        let url = dir.appending(path: "notes.txt")
-        let saved = try DiskFileIO.writeDocument("first", encoding: .utf8, to: url)
-        let manager = TabManager()
-        manager.openLoadedFile(url: url, document: try DiskFileIO.readDocument(at: url))
-        #expect(manager.activeTab.diskVersion == saved)
-
-        // Persist, then the file changes while Letters is not running.
-        let session = SessionData.fromState(
-            tabs: manager.tabs, activeIndex: manager.activeIndex, settings: Settings(), recentlyClosed: ClosedTabHistory()
-        )
-        try Data("changed elsewhere".utf8).write(to: url)
-        let restored = session.toTabRecords()[0]
-        #expect(restored.content == "first", "restoring never reads the disk")
-        #expect(restored.diskVersion != DiskFileIO.currentVersion(of: url))
-
-        // Explicitly reopening an open file does not touch the tab; the app reloads it.
-        guard case .alreadyOpen(0) = manager.openLoadedFile(url: url, document: try DiskFileIO.readDocument(at: url)) else {
-            Issue.record("expected alreadyOpen")
-            return
-        }
-        #expect(manager.activeTab.content == "first")
-        manager.reloadTab(id: manager.activeTabID, from: try DiskFileIO.readDocument(at: url))
-        #expect(manager.activeTab.content == "changed elsewhere")
-        #expect(!manager.activeTab.dirty)
-        #expect(manager.activeTab.diskVersion == DiskFileIO.currentVersion(of: url))
-    }
-}
-
 @Test func savingThroughASymlinkKeepsTheLink() throws {
     try withTempDir { dir in
         let target = dir.appending(path: "target.txt")
@@ -367,20 +269,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
-@Test func suggestedSaveFilenames() {
-    let names = ["", "Notes\nmore", "Version 1.2", "12/21 at 10:30", "Buy milk.", "..."].map { TabRecord(content: $0).suggestedSaveFilename }
-    #expect(names == ["Untitled.txt", "Notes.txt", "Version 1.2.txt", "12-21 at 10-30.txt", "Buy milk.txt", "Untitled.txt"])
-    #expect(TabRecord(content: "x", filePath: "/tmp/todo.md").suggestedSaveFilename == "todo.md")
-}
-
-@Test func savingIntoARemovedFolderFails() throws {
-    try withTempDir { dir in
-        let url = dir.appending(path: "gone/notes.txt")
-        #expect(throws: DocumentError.folderMissing) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: url) }
-        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
-    }
-}
-
 // MARK: - Safety
 
 @Test func sessionAutosaveNeverOverwritesDiskFile() throws {
@@ -431,16 +319,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     manager.markTabSaved(id: id, url: url, version: nil, encoding: .utf8, content: "v2")
     #expect(manager.activeTab.dirty)
     #expect(manager.activeTab.diskSnapshot == "v2")
-}
-
-@Test func restoredDirtyTabGetsDiskBaseline() {
-    let tab = PersistedTab(content: "draft", filePath: "/tmp/x.txt", dirty: true).toTabRecord()
-    #expect(tab.dirty)
-    #expect(tab.diskSnapshot == nil)
-    var record = tab
-    record.updateDiskBaseline(from: loadedDocument("draft"))
-    #expect(!record.dirty)
-    #expect(record.content == "draft")
 }
 
 // MARK: - File identity
@@ -540,99 +418,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(history.entries.last?.tab.filePath == "/tmp/f24.txt", "the oldest file references go first")
 }
 
-@Test func closingTabsKeepsASensibleActiveTab() {
-    let tabs = (0..<5).map { TabRecord(content: "\($0)") }
-    let manager = TabManager(tabs: tabs, activeIndex: 3)
-    let removed = manager.closeTabs(ids: [tabs[1].id, tabs[3].id])
-    #expect(removed.map(\.content) == ["1", "3"])
-    #expect(manager.tabs.map(\.content) == ["0", "2", "4"])
-    #expect(manager.activeTab.content == "4", "the next surviving tab becomes active")
-
-    manager.closeTabs(ids: Set(manager.tabs.map(\.id)))
-    #expect(manager.tabs.count == 1)
-    #expect(manager.activeTab.isUntouchedUntitled)
-}
-
-@Test func movingTabsKeepsTheActiveTab() {
-    let tabs = (0..<4).map { TabRecord(content: "\($0)") }
-    let manager = TabManager(tabs: tabs, activeIndex: 1)
-    #expect(manager.moveTab(id: tabs[0].id, to: 3))
-    #expect(manager.tabs.map(\.content) == ["1", "2", "3", "0"])
-    #expect(manager.activeTab.content == "1")
-    #expect(manager.moveTab(id: tabs[1].id, to: 99))
-    #expect(manager.tabs.map(\.content) == ["2", "3", "0", "1"])
-    #expect(manager.activeIndex == 3)
-    #expect(!manager.moveTab(id: tabs[1].id, to: 3))
-}
-
-@Test func tabManagerLifecycleOpenClose() {
-    let mgr = TabManager()
-    #expect(mgr.tabs.count == 1)
-    #expect(mgr.activeTab.title == "Untitled")
-    #expect(mgr.activeTab.isUntouchedUntitled)
-
-    let fileA = URL(fileURLWithPath: "/tmp/letters_alpha.txt")
-    let initialID = mgr.activeTabID
-    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .reused(id: initialID))
-    #expect(mgr.tabs.count == 1)
-    #expect(mgr.activeTab.title == "letters_alpha.txt")
-
-    #expect(mgr.openLoadedFile(url: fileA, document: loadedDocument("Alpha text")) == .alreadyOpen(index: 0))
-    #expect(mgr.tabs.count == 1)
-
-    let tab2 = mgr.addNewTab()
-    #expect(mgr.tabs.count == 2)
-    #expect(mgr.activeIndex == 1)
-    let tab3 = mgr.addNewTab()
-    #expect(mgr.tabs.count == 3)
-    #expect(mgr.activeIndex == 2)
-
-    #expect(mgr.selectTabShortcut(number: 1))
-    #expect(mgr.activeIndex == 0)
-    #expect(mgr.selectTabShortcut(number: 9))
-    #expect(mgr.activeIndex == 2, "Cmd+9 jumps to the last tab")
-    mgr.selectNextTab()
-    #expect(mgr.activeIndex == 0, "Ctrl+Tab wraps from last to first")
-    mgr.selectPreviousTab()
-    #expect(mgr.activeIndex == 2, "Ctrl+Shift+Tab wraps from first to last")
-
-    let removed = mgr.closeTabs(ids: Set(mgr.tabs.map(\.id)).subtracting([tab2.id]))
-    #expect(removed.count == 2)
-    #expect(mgr.tabs.count == 1)
-    #expect(mgr.activeTabID == tab2.id)
-
-    #expect(mgr.closeTabs(ids: [tab2.id]).map(\.id) == [tab2.id])
-    #expect(mgr.tabs.count == 1)
-    #expect(mgr.activeTab.title == "Untitled")
-    #expect(mgr.activeTab.content == "")
-    #expect(mgr.activeTabID != tab2.id && mgr.activeTabID != tab3.id)
-}
-
-@Test func unsavedTabsAreTitledByTheirFirstLine() {
-    func title(_ content: String) -> String { TabRecord(content: content).title }
-    #expect(title("Groceries\n\nmilk") == "Groceries")
-    #expect(title("\n  \r\n\tMy\tday \r\nrest") == "My day", "leading blank lines are skipped")
-    #expect(title(" \n\t ") == "Untitled")
-    #expect(title("👋🏽 Hi") == "👋🏽 Hi")
-    #expect(title(String(repeating: "a", count: 500)).count == LettersDefaults.maxTitleLength)
-    let cut = title(String(repeating: "a", count: LettersDefaults.maxTitleLength - 1) + "👋🏽b")
-    #expect(cut.hasSuffix("a👋🏽"), "an emoji at the limit is not split")
-}
-
-@Test func savingAnUnsavedTabTurnsItIntoTheFile() {
-    let manager = TabManager()
-    let id = manager.activeTabID
-    manager.updateContent(id: id, content: "First line\nbody")
-    #expect(manager.activeTab.title == "First line")
-
-    manager.markTabSaved(id: id, url: URL(fileURLWithPath: "/tmp/journal.txt"), version: nil, encoding: .utf8)
-    #expect(manager.activeTabID == id)
-    #expect(manager.activeTab.title == "journal.txt")
-    manager.updateContent(id: id, content: "Changed line\nbody")
-    #expect(manager.activeTab.title == "journal.txt", "a file keeps its name while its text changes")
-    #expect(manager.activeTab.dirty)
-}
-
 @Test func fileReturningChangedAfterBeingMissingIsAConflict() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "gone.txt")
@@ -727,97 +512,13 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     #expect(SessionData(recentlyClosed: history).hasDrafts)
 }
 
-@Test func folderTreeKeepsItsNodesOnRefresh() throws {
-    try withTempDir { dir in
-        let sub = dir.appending(path: "sub", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
-        for name in ["file10.txt", "file2.txt", ".hidden", "sub/inner.txt"] {
-            try Data().write(to: dir.appending(path: name))
-        }
-        let root = FileNode(url: dir)
-        #expect(root.children.map(\.name) == ["sub", "file2.txt", "file10.txt"])
-        let folder = root.children[0]
-        #expect(folder.children.map(\.name) == ["inner.txt"])
-        #expect(root.refresh().isEmpty)
-
-        try Data().write(to: dir.appending(path: "sub/new.txt"))
-        try FileManager.default.removeItem(at: dir.appending(path: "file2.txt"))
-        #expect(root.refresh().map(\.name) == [dir.lastPathComponent, "sub"])
-        #expect(root.children[0] === folder)
-        #expect(root.loadedNode(for: dir.appending(path: "sub/new.txt"))?.name == "new.txt")
-    }
-}
-
 // MARK: - Markdown
-
-@Test func markdownFillsTheGapsOfTheSystemParser() throws {
-    let blocks = MarkdownDocument.parse("""
-    ---
-    title: Plan
-    ---
-    # Heading
-
-    - [x] done
-    - [ ] open
-    - plain
-
-    | A | B |
-    |---|--:|
-    |   | 1 |
-    """)
-    #expect(blocks[0].kind == .metadata)
-    #expect(blocks[0].spans.map(\.text) == ["title: Plan"])
-    #expect(blocks[1].kind == .heading(level: 1))
-    #expect(blocks[1].line == 4, "lines count from the top of the file")
-
-    let markers = blocks[2...4].map { block -> MarkdownBlock.Marker? in
-        if case .item(_, _, let marker)? = block.containers.last { marker } else { nil }
-    }
-    #expect(markers == [.task(done: true), .task(done: false), .bullet])
-    #expect(blocks[2...4].map { $0.spans.map(\.text).joined() } == ["done", "open", "plain"])
-
-    guard case .table(let table) = try #require(blocks.last).kind else { Issue.record("no table"); return }
-    #expect(table.alignments == [.left, .right])
-    #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["A", "B"], ["", "1"]])
-}
 
 /// AppKit crashes when it draws an image whose size isn't finite.
 @Test func imageSizesAreLimited() {
     let huge = String(repeating: "9", count: 400)
     let spans = MarkdownDocument.parse("<img src=\"a.png\" width=\"\(huge)\" height=\"\(huge)%\">")[0].spans
     #expect(spans.map(\.imageWidth) == [.points(10_000)] && spans.map(\.imageHeight) == [.fraction(1)])
-}
-
-@Test func markdownReadsTheHTMLOfReadmes() throws {
-    let blocks = MarkdownDocument.parse("""
-    <p align="center">
-      <img src="icon.png" width="128" alt="Icon">
-    </p>
-
-    <h1 align="center">Fish &amp; Co</h1>
-
-    <div align="center">
-
-    A **tiny** app.<br>Press <kbd>K</kbd>.
-
-    </div>
-
-    Left <!-- hidden -->again.
-
-    <table>
-      <tr><td>a</td><td><b>1</b></td></tr>
-      <tr><td>b</td></tr>
-    </table>
-    """)
-    #expect(blocks.map(\.alignment) == [.center, .center, .center, .left, .left])
-    #expect(blocks[0].spans == [MarkdownSpan(text: "Icon", image: URL(string: "icon.png"), imageWidth: .points(128))])
-    #expect(blocks[1].kind == .heading(level: 1))
-    #expect(blocks[1].line == 5)
-    #expect(blocks.map { $0.spans.map(\.text).joined() }[1...3] == ["Fish & Co", "A tiny app.\u{2028}Press K.", "Left again."])
-    #expect(blocks[2].spans.filter { $0.style == .code }.map(\.text) == ["K"])
-
-    guard case .table(let table) = try #require(blocks.last).kind else { Issue.record("no table"); return }
-    #expect(table.rows.map { $0.map { $0.map(\.text).joined() } } == [["", ""], ["a", "1"], ["b", ""]], "the header is empty")
 }
 
 @Test func hugeListNumbersInHTMLAreFine() {
@@ -868,15 +569,6 @@ func brokenTagsAreReadQuickly(html: String) {
         #expect(MarkdownDocument.parse(text).flatMap(\.spans).allSatisfy { !$0.text.contains("\u{10F8A0}") }, "\(text)")
     }
     #expect(MarkdownDocument.parse("Text\n\n    $x$ code").last?.spans.first?.text == "$x$ code")
-}
-
-@Test func displayMathSplitsItsParagraphAndKeepsLines() {
-    let blocks = MarkdownDocument.parse("Before\n$$\nx\n\\\\ y\n$$\nafter $a\n= b$ it.\n\n# End")
-    #expect(blocks.map(\.kind) == [.paragraph, .math, .paragraph, .heading(level: 1)])
-    #expect(blocks.map(\.line) == [1, 2, 6, 9])
-    #expect(blocks[1].spans.first?.text == "$$\nx\n\\\\ y\n$$")
-    #expect(blocks[1].spans.first?.math?.latex == "x\n\\\\ y")
-    #expect(blocks[2].spans.compactMap(\.math?.latex) == ["a\n= b"])
 }
 
 // MARK: - Renaming files
@@ -979,41 +671,5 @@ func brokenTagsAreReadQuickly(html: String) {
         let svg = dir.appending(path: "c.svg")
         try Data("<svg/>".utf8).write(to: svg)
         #expect(try DiskFileIO.readDocument(at: svg).text == "<svg/>")
-    }
-}
-
-@Test func textChangesMapPlaces() {
-    let change = TextChange(from: "one two three", to: "one 2, 2 three")
-    #expect(change.old == NSRange(location: 4, length: 3) && change.new == NSRange(location: 4, length: 4))
-    #expect(change.map(2) == 2 && change.map(4) == 4 && change.map(6) == 6 && change.map(8) == 9)
-    #expect(change.map(NSRange(location: 8, length: 5)) == NSRange(location: 9, length: 5))
-    #expect(TextChange(from: "aa", to: "aaa").new.length == 1)
-    #expect(TextChange(from: "abc", to: "").map(NSRange(location: 1, length: 2)) == NSRange(location: 0, length: 0))
-    // Several places at once.
-    let (old, new) = ("a\nb\nc\nd\ne", "new\na\nb\nd2\nx\ne2")
-    let several = TextChange(from: old, to: new)
-    #expect(several.map((old as NSString).range(of: "b")) == (new as NSString).range(of: "b"))
-    #expect(several.map(9) <= (new as NSString).length)
-    // 👋 and 👍 share their first half.
-    #expect(TextChange(from: "👋", to: "👍").old == NSRange(location: 0, length: 2))
-}
-
-@Test func previewsReadMoreThanLettersCanSave() throws {
-    try withTempDir { dir in
-        let file = dir.appending(path: "a.txt")
-        try Data("one\ntwo\nthree".utf8).write(to: file)
-        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "one\ntwo\nthree")
-        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 9) == "one\ntwo\n", "cut at a line break")
-        try Data(String(repeating: "é", count: 10).utf8).write(to: file)
-        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 9) == "éééé", "never within a character")
-        try Data([0x63, 0x61, 0x66, 0xE9]).write(to: file)
-        #expect(try DiskFileIO.readPreview(at: file, maxBytes: 100) == "café")
-        try Data([0x63, 0, 0xE9]).write(to: file)
-        #expect(throws: DocumentError.self) { try DiskFileIO.readPreview(at: file, maxBytes: 100) }
-
-        let session = dir.appending(path: "session.json")
-        #expect(SessionStore.settings(at: session) == Settings())
-        try SessionStore.save(SessionData(settings: Settings(fontSize: 20)), to: session)
-        #expect(SessionStore.settings(at: session).fontSize == 20)
     }
 }

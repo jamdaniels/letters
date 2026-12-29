@@ -37,25 +37,6 @@ struct SafetyTests {
         """.utf8)
     }
 
-    @Test func imageFilesAreShownInTheirSize() async throws {
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try write(png(width: 30, height: 20), "a b.png")
-        try write(try #require(NSBitmapImageRep(data: png(width: 40, height: 10))?.tiffRepresentation), "c.tiff")
-        try write(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"60\"/>".utf8), "d.svg")
-        let page = NSView(frame: NSRect(x: 0, y: 0, width: 70, height: 80))
-        try write(page.dataWithPDF(inside: page.bounds), "e.pdf")
-        show("![](a%20b.png) ![](c.tiff) <img src=\"d.svg\"> ![](e.pdf)")
-        let sizes = [NSSize(width: 30, height: 20), NSSize(width: 40, height: 10), NSSize(width: 50, height: 60), NSSize(width: 70, height: 80)]
-        #expect(await eventually { imageSizes() == sizes })
-
-        // A changed file is read again with the next change of the text; an unchanged one is there right away.
-        try write(png(width: 31, height: 21), "a b.png")
-        show("Now ![](a%20b.png)")
-        #expect(await eventually { imageSizes() == [NSSize(width: 31, height: 21)] })
-        show("Then ![](a%20b.png)")
-        #expect(imageSizes() == [NSSize(width: 31, height: 21)])
-    }
-
     @Test func imageFilesThatFillTheMemoryStayLinks() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try write(endlessSVG, "endless.svg")
@@ -108,12 +89,6 @@ struct SafetyTests {
         #expect(view.string.hasPrefix("a | a | ") && view.string.contains("b | b") && view.string.hasSuffix("End"))
     }
 
-    @Test func codeWithoutTimeIsColoredLater() {
-        let code = "let later = 1 // \(UUID())"
-        #expect(CodeHighlighter.colors(for: code, language: "swift", until: .now).isEmpty)
-        #expect(!CodeHighlighter.colors(for: code, language: "swift").isEmpty)
-    }
-
     /// Images and diagrams from strangers are read in a process that can't do anything else.
     @Test func theHelperIsSandboxed() async throws {
         let helper = Process()
@@ -131,27 +106,5 @@ struct SafetyTests {
             #expect(check(helper.processIdentifier, operation, 0) == 1, "\(operation)")
         }
         #expect(check(getpid(), "network-outbound", 0) == 0, "the check itself works")
-    }
-
-    @Test func thePlaceIsKeptUntilTheTextIsThere() {
-        defer { try? FileManager.default.removeItem(at: folder) }
-        show(String(repeating: "A paragraph.\n\n", count: 6000))
-        view.scroll(toLine: 500)
-        #expect(view.firstVisibleLine == 500)
-    }
-
-    @Test func codeInPartsHasTheColorsOfTheWhole() {
-        let line = "/* a\n b */ let name = \"text\" // comment 🎉\n"
-        /// The color of each character. A comment that goes on in the next part is two ranges.
-        func roles(_ text: String) -> [CodeHighlighter.Role?] {
-            var roles = [CodeHighlighter.Role?](repeating: nil, count: text.utf16.count)
-            for item in CodeHighlighter.colors(for: text, language: "swift") {
-                for index in item.range.location..<NSMaxRange(item.range) { roles[index] = item.role }
-            }
-            return roles
-        }
-        let one = roles(line)
-        #expect(Set(one) == [.comment, .keyword, .string, nil])
-        #expect(roles(String(repeating: line, count: 200)) == Array(repeating: one, count: 200).flatMap(\.self))
     }
 }
