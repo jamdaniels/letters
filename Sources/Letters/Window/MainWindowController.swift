@@ -120,7 +120,6 @@ final class MainWindowController: NSWindowController,
         self.isMain = isMain
         self.settings = settings
         self.windowState = loaded.session.window
-        self.windowState.folder = folder?.path
         if let folder, self.windowState.folderBookmark == nil {
             self.windowState.folderBookmark = try? folder.bookmarkData()
         }
@@ -618,18 +617,13 @@ final class MainWindowController: NSWindowController,
     /// Switches a file between View and Edit, staying at the same place in the text.
     @objc func toggleReading(_ sender: Any?) {
         guard let pane = activeEditorPane, pane.canRead else { return }
-        guard pane.isMarkdown else {
-            // A page and its source each keep their own place.
-            pane.textView?.savedScrollOffset = editorScrollView.scrollOffset
-            pane.toggleReading()
-            syncModeButton(isAnimated: true)
-            return syncAllUI(focusEditor: true)
-        }
-        let line = pane.firstVisibleLine
+        let line = pane.isMarkdown ? pane.firstVisibleLine : nil
+        // A page and its source each keep their own place.
+        if line == nil { pane.textView?.savedScrollOffset = editorScrollView.scrollOffset }
         pane.toggleReading()
         syncModeButton(isAnimated: true)
         syncAllUI(focusEditor: true)
-        pane.scroll(toLine: line)
+        if let line { pane.scroll(toLine: line) }
     }
 
     // MARK: - SidebarDelegate

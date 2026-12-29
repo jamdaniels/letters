@@ -476,9 +476,8 @@ private final class FittingTable: NSTextTable {
 
     private lazy var longestWords: [CGFloat] = {
         var widest = Array(repeating: em, count: numberOfColumns)
-        return self.widest(zip(rows, sizes).map { row, sizes in
-            row.enumerated().map { column, text in
-                guard sizes[column] > widest[column] else { return 0 }
+        for (row, rowSizes) in zip(rows, sizes) {
+            for (column, text) in row.enumerated() where rowSizes[column] > widest[column] {
                 var longest: CGFloat = 0
                 text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
                     let word = text.attributedSubstring(from: NSRange(range, in: text.string))
@@ -489,9 +488,10 @@ private final class FittingTable: NSTextTable {
                     longest = max(longest, cell.cellSize().width + 2)
                 }
                 widest[column] = max(widest[column], longest)
-                return longest
             }
-        })
+        }
+        for column in 0..<max(0, numberOfColumns - 1) { widest[column] += gap }
+        return widest
     }()
 
     /// The widest cell of each column, with the space after it.

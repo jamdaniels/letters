@@ -219,7 +219,6 @@ final class DocumentController {
             tabs.updateDiskBaseline(id: id, from: latest)
             notify()
         }
-        askingTabIDs.remove(id)
         await refresh(id)
     }
 

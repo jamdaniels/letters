@@ -80,7 +80,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         editor.delegate = self
         editor.onFileURLsDropped = { [weak self] urls in self?.onFileURLsDropped?(urls) }
         applyStyle(to: editor)
-        editor.setPlainText(source, font: editorFont)
+        editor.replaceText(source)
         return editor
     }
 

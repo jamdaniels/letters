@@ -75,7 +75,6 @@ private final class TabItemView: NSView {
         self.isActive = isActive
         super.init(frame: .zero)
         setupViews()
-        configure(tab: tab, isActive: isActive)
     }
 
     @available(*, unavailable)
@@ -274,16 +273,11 @@ private final class TabItemView: NSView {
 
 private final class TabScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
-        guard let docView = documentView else { return super.scrollWheel(with: event) }
-        let maxX = max(0, docView.frame.width - contentView.bounds.width)
-        guard maxX > 0 else { return }
+        guard documentView != nil else { return super.scrollWheel(with: event) }
         var delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
         // Mouse wheels report lines, not points (trackpads are precise); scale like NSScrollView does.
         if !event.hasPreciseScrollingDeltas { delta *= horizontalLineScroll }
-        var origin = contentView.bounds.origin
-        origin.x = min(max(0, origin.x - delta), maxX)
-        contentView.scroll(to: origin)
-        reflectScrolledClipView(contentView)
+        scroll(toConstrained: contentView.bounds.offsetBy(dx: -delta, dy: 0))
     }
 }
 

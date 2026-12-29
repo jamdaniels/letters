@@ -107,25 +107,35 @@ $(printf '          <string>%s</string>\n' "${@:4}")
 PLIST
 }
 
-# public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
-# their default app; apps that name them go before one that only names the general type.
-write_info_plist() {
-  cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+# $1: output path, $2: bundle name, $3: executable, $4: bundle ID, $5: package type; extra keys come from stdin.
+write_plist() {
+  {
+    cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>${APP_NAME}</string>
-  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>${APP_NAME}</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleName</key><string>$2</string>
+  <key>CFBundleExecutable</key><string>$3</string>
+  <key>CFBundleIdentifier</key><string>$4</string>
+  <key>CFBundlePackageType</key><string>$5</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+PLIST
+    cat
+    printf '</dict>\n</plist>\n'
+  } > "$1"
+}
+
+# public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
+# their default app; apps that name them go before one that only names the general type.
+write_info_plist() {
+  write_plist "$APP_DIR/Contents/Info.plist" "$APP_NAME" "$APP_NAME" "$BUNDLE_ID" APPL <<PLIST
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -167,8 +177,6 @@ $(type_declaration markdown "Markdown Document" net.daringfireball.markdown "${M
 $(type_declaration source-code "Source Code" public.source-code "${CODE_EXTENSIONS[@]}")
 $(type_declaration subtitles "Subtitles" public.plain-text "${SUBTITLE_EXTENSIONS[@]}")
   </array>
-</dict>
-</plist>
 PLIST
   if [[ "$ENABLE_UPDATER" == 1 ]]; then
     plutil -insert SUFeedURL -string "$UPDATE_FEED" "$APP_DIR/Contents/Info.plist"
@@ -192,20 +200,8 @@ add_sparkle() {
 # and opens links. Quick Look only asks for exactly the types that are listed. For HTML, SVG, images, plain text and
 # property lists, the previews of macOS stay.
 write_extension_info_plists() {
-  cat > "$EXTENSION_DIR/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>${APP_NAME} Preview</string>
+  write_plist "$EXTENSION_DIR/Contents/Info.plist" "${APP_NAME} Preview" LettersPreview "${BUNDLE_ID}.preview" XPC! <<PLIST
   <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>LettersPreview</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview</string>
-  <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
@@ -219,25 +215,8 @@ $(printf '        <string>%s</string>\n' "${PREVIEW_TYPES[@]}")
       </array>
     </dict>
   </dict>
-</dict>
-</plist>
 PLIST
-  cat > "$SERVICE_DIR/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>${APP_NAME} Diagrams</string>
-  <key>CFBundleExecutable</key><string>LettersDiagrams</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview.service</string>
-  <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
-</dict>
-</plist>
-PLIST
+  write_plist "$SERVICE_DIR/Contents/Info.plist" "${APP_NAME} Diagrams" LettersDiagrams "${BUNDLE_ID}.preview.service" XPC! </dev/null
 }
 
 # $1: folder of the built programs.

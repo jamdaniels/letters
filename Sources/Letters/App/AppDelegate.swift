@@ -63,10 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                FileManager.default.fileExists(atPath: moved.path),
                !moved.pathComponents.contains(".Trash") {
                 folder = moved
+                session.session.window.folder = moved.path
+                session.session.window.folderBookmark = (try? moved.bookmarkData()) ?? bookmark
                 let target = SessionStore.sessionURL(forFolder: moved)
                 if target != url, !FileManager.default.fileExists(atPath: target.path), case .loaded = session.status {
-                    session.session.window.folder = moved.path
-                    session.session.window.folderBookmark = (try? moved.bookmarkData()) ?? bookmark
                     if (try? SessionStore.save(session.session, to: target)) != nil {
                         SessionStore.remove(at: url)
                         sessionURL = target

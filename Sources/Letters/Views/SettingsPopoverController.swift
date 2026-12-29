@@ -120,32 +120,26 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         return btn
     }
 
-    private func makeStepperRow(_ title: String, minus: NSButton, value: NSButton, plus: NSButton, valueWidth: CGFloat) -> NSView {
-        let row = NSView()
+    private func makeRow(_ title: String, height: CGFloat, trailing: [NSView]) -> NSStackView {
+        let row = NSStackView()
         row.translatesAutoresizingMaskIntoConstraints = false
-        let label = makeSectionLabel(title)
-        [label, minus, value, plus].forEach(row.addSubview)
+        row.spacing = 2
+        row.addView(makeSectionLabel(title), in: .leading)
+        trailing.forEach { row.addView($0, in: .trailing) }
+        row.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return row
+    }
+
+    private func makeStepperRow(_ title: String, minus: NSButton, value: NSButton, plus: NSButton, valueWidth: CGFloat) -> NSView {
         NSLayoutConstraint.activate([
-            row.heightAnchor.constraint(equalToConstant: 26),
-            label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-
-            plus.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            plus.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            plus.widthAnchor.constraint(equalToConstant: 26),
-            plus.heightAnchor.constraint(equalToConstant: 24),
-
-            value.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -2),
-            value.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            value.widthAnchor.constraint(equalToConstant: valueWidth),
-            value.heightAnchor.constraint(equalToConstant: 24),
-
-            minus.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -2),
-            minus.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             minus.widthAnchor.constraint(equalToConstant: 26),
             minus.heightAnchor.constraint(equalToConstant: 24),
+            value.widthAnchor.constraint(equalToConstant: valueWidth),
+            value.heightAnchor.constraint(equalToConstant: 24),
+            plus.widthAnchor.constraint(equalToConstant: 26),
+            plus.heightAnchor.constraint(equalToConstant: 24),
         ])
-        return row
+        return makeRow(title, height: 26, trailing: [minus, value, plus])
     }
 
     private func buildUI() {
@@ -233,25 +227,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func makeSwitchRow(_ title: String, _ control: NSSwitch, action: Selector) -> NSView {
-        let row = NSView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let label = makeSectionLabel(title)
         control.translatesAutoresizingMaskIntoConstraints = false
         control.controlSize = .small
         control.target = self
         control.action = action
         control.setAccessibilityLabel(title)
-
-        row.addSubview(label)
-        row.addSubview(control)
-        NSLayoutConstraint.activate([
-            row.heightAnchor.constraint(equalToConstant: 24),
-            label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-        ])
-        return row
+        return makeRow(title, height: 24, trailing: [control])
     }
 
     private func addSegmentGroup(_ title: String, _ control: NSSegmentedControl, action: Selector, to content: NSStackView) {

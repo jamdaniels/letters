@@ -47,11 +47,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         ])
     }
 
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        outlineView.sizeLastColumnToFit()
-    }
-
     private func setupEmptyState() {
         let button = FlatButton(title: "Open Folder…", height: 28, tooltip: "Open a Folder in a New Window", target: self, action: #selector(openFolder))
         view.addSubview(button)
@@ -221,9 +216,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     /// The first row is the folder itself, as a title: its contents follow on the same level.
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let root else { return 0 }
-        guard let node = item as? FileNode else { return root.children.count + 1 }
-        return node === root ? 0 : node.children.count
+        (item as? FileNode)?.children.count ?? root!.children.count + 1
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
