@@ -31,8 +31,8 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         set { searchField.stringValue = newValue }
     }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: NSRect(x: 0, y: 0, width: max(frameRect.width, 480), height: FindBarView.height))
+    init() {
+        super.init(frame: .zero)
         setupViews()
     }
 
@@ -42,14 +42,11 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
     private func setupViews() {
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.placeholderString = "Find"
-        searchField.sendsSearchStringImmediately = true
-        searchField.sendsWholeSearchString = false
         searchField.delegate = self
         addSubview(searchField)
 
         counterLabel.translatesAutoresizingMaskIntoConstraints = false
         counterLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        counterLabel.textColor = .secondaryLabelColor
         counterLabel.alignment = .right
         counterLabel.setContentHuggingPriority(.required, for: .horizontal)
         counterLabel.setContentCompressionResistancePriority(.required, for: .horizontal)

@@ -366,7 +366,7 @@ run_tests() {
 }
 
 case "$MODE" in
-  build|release) build_app ;;
+  build) build_app ;;
   test) run_tests ;;
   run|quicklook) run_dev ;;
   install) build_app; install_app ;;

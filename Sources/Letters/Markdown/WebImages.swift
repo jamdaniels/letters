@@ -20,7 +20,7 @@ final class WebImages {
     static let maxLoads = 8
     static let maxCount = 300
     /// How long a failed image isn't tried again.
-    var retryDelay: TimeInterval = 30
+    private static let retryDelay: TimeInterval = 30
 
     var session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -63,9 +63,9 @@ final class WebImages {
     }
 
     /// Without loading it.
-    func state(of url: URL, maxPixels: Int = DiagramHelper.maxPixels) -> State {
+    func state(of url: URL, maxPixels: Int) -> State {
         if let image = images.object(forKey: "\(maxPixels) \(url.absoluteString)" as NSString) { return .loaded(image) }
-        if let failure = failures[url], -failure.timeIntervalSinceNow < retryDelay { return .failed }
+        if let failure = failures[url], -failure.timeIntervalSinceNow < Self.retryDelay { return .failed }
         return .loading
     }
 

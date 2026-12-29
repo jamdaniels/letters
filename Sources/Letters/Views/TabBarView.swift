@@ -67,8 +67,8 @@ private final class TabItemView: NSView {
         return label.intrinsicContentSize.width
     }()
     private static let closeButtonSize: CGFloat = 18
-    private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize, label: "Close Tab")
-    private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize, label: "Unsaved Changes")
+    private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize)
+    private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize)
 
     init(tab: TabPresentation, isActive: Bool) {
         self.tab = tab
@@ -105,7 +105,6 @@ private final class TabItemView: NSView {
         ])
 
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = TabItemView.titleFont
         titleField.lineBreakMode = .byTruncatingTail
         titleField.usesSingleLineMode = true
         titleField.cell?.isScrollable = false

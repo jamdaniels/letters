@@ -44,7 +44,7 @@ extension NSScrollView {
 
 extension NSAlert {
     /// The buttons' order decides the response, starting with `.alertFirstButtonReturn`.
-    convenience init(_ title: String, _ text: String = "", buttons: [String] = []) {
+    convenience init(_ title: String, _ text: String, buttons: [String] = []) {
         self.init()
         messageText = title
         informativeText = text

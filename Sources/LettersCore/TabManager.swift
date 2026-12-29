@@ -63,7 +63,6 @@ public final class TabManager {
     }
 
     /// Moves the tab with `id` to `index` (clamped). The same tab stays active.
-    @discardableResult
     public func moveTab(id: UUID, to index: Int) -> Bool {
         guard let from = self.index(of: id) else { return false }
         let target = min(max(0, index), tabs.count - 1)
@@ -81,14 +80,12 @@ public final class TabManager {
         return true
     }
 
-    @discardableResult
     public func selectTab(id: UUID) -> Bool {
         guard let idx = index(of: id) else { return false }
         return selectTab(at: idx)
     }
 
     /// Cmd+1…9 semantics: Cmd+9 jumps to the last tab.
-    @discardableResult
     public func selectTabShortcut(number: Int) -> Bool {
         guard (1...9).contains(number) else { return false }
         return selectTab(at: number == 9 ? tabs.count - 1 : number - 1)
@@ -124,7 +121,6 @@ public final class TabManager {
     }
 
     /// Turns a preview into a regular tab. Returns false if it already was one.
-    @discardableResult
     public func keepTab(id: UUID) -> Bool {
         guard tab(id: id)?.isPreview == true else { return false }
         mutateTab(id: id) { $0.keep() }
@@ -178,7 +174,7 @@ public final class TabManager {
         mutateTab(id: id) { $0.markDiskFileMissing() }
     }
 
-    public func markTabSaved(id: UUID, url: URL, version: FileVersion?, encoding: TextEncoding, content: String? = nil) {
+    public func markTabSaved(id: UUID, url: URL, version: FileVersion?, encoding: TextEncoding, content: String) {
         mutateTab(id: id) { $0.markSaved(to: url, version: version, encoding: encoding, content: content) }
     }
 }

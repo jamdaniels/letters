@@ -166,17 +166,13 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
         ])
 
-        // 1. Theme
         addSegmentGroup("Theme", themeSegment, action: #selector(themeChanged), to: content)
 
-        // 2. Font Size
         let sizeRow = makeStepperRow("Font Size", minus: minusButton, value: sizeResetButton, plus: plusButton, valueWidth: 52)
         addRow(sizeRow, to: content)
 
-        // 3. Font Family presets
         addSegmentGroup("Font Family", fontSegment, action: #selector(fontPresetChanged), to: content)
 
-        // 4. Custom Font Family native input + clear button
         let customRow = NSView()
         customRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -209,20 +205,16 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
 
         customFontHint.translatesAutoresizingMaskIntoConstraints = false
         customFontHint.font = NSFont.systemFont(ofSize: 10.5)
-        customFontHint.textColor = .tertiaryLabelColor
         customFontHint.lineBreakMode = .byTruncatingTail
 
         let customGroup = addGroup("Custom Font", customRow, to: content)
         customGroup.addArrangedSubview(customFontHint)
 
-        // 5. Line length
         let widthRow = makeStepperRow("Max Line Width", minus: narrowerButton, value: widthResetButton, plus: widerButton, valueWidth: 76)
         addRow(widthRow, to: content)
 
-        // 6. Mode of newly opened files
         addSegmentGroup("Open Files In", openModeSegment, action: #selector(openModeChanged), to: content)
 
-        // 7. Switches
         addRow(makeSwitchRow("Glass Sidebar", glassSwitch, action: #selector(glassSidebarToggled)), to: content)
         addRow(makeSwitchRow("Spellcheck", spellcheckSwitch, action: #selector(spellcheckToggled)), to: content)
         if Updater.shared.isAvailable {
@@ -391,7 +383,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
 
     private func commitCustomFont() {
         customFontCommit?.cancel()
-        customFontCommit = nil
         change { $0.customFont = customFontField.stringValue }  // gets trimmed
     }
 

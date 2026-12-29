@@ -72,9 +72,9 @@ enum CodeHighlighter {
 
     /// Common names and extensions HighlightKit doesn't know as aliases.
     private static let aliases = [
-        "h": "c", "m": "objectivec", "svelte": "xml", "vue": "xml", "html": "xml", "htm": "xml", "svg": "xml", "plist": "xml", "xaml": "xml",
-        "csproj": "xml", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript", "js": "javascript", "rb": "ruby",
-        "elixir": "ruby", "ex": "ruby", "exs": "ruby", "zig": "rust", "json5": "json", "jsonl": "json", "shell": "bash", "console": "bash", "fish": "bash", "conf": "ini", "cfg": "ini",
+        "m": "objectivec", "svelte": "xml", "vue": "xml", "htm": "xml", "xaml": "xml", "csproj": "xml",
+        "elixir": "ruby", "ex": "ruby", "exs": "ruby", "zig": "rust", "json5": "json", "jsonl": "json",
+        "shell": "bash", "console": "bash", "fish": "bash", "conf": "ini", "cfg": "ini",
         "env": "ini", "lock": "ini", "tf": "ini", "hcl": "ini", "gradle": "groovy", "sass": "scss", "mod": "go",
     ]
     private static let plain: Set<String> = ["text", "txt", "plaintext", "plain", "md", "markdown", "log"]

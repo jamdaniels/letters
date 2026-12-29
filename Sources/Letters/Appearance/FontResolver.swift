@@ -8,32 +8,19 @@ struct ResolvedFont {
 
 @MainActor
 enum FontResolver {
-    /// Memo of the last resolution: the settings UI and the editor resolve the same font back to back,
-    /// and scanning installed font families is the expensive part.
-    private static var lastResolved: (key: (size: Int, preset: FontPreset, custom: String), value: ResolvedFont)?
-
     static func resolve(settings: Settings) -> ResolvedFont {
-        let key = (size: settings.fontSize, preset: settings.fontPreset, custom: settings.customFont)
-        if let lastResolved, lastResolved.key == key {
-            return lastResolved.value
-        }
-        let value = resolveUncached(size: CGFloat(key.size), preset: key.preset, custom: key.custom)
-        lastResolved = (key, value)
-        return value
-    }
-
-    private static func resolveUncached(size: CGFloat, preset: FontPreset, custom: String) -> ResolvedFont {
-        let candidates = custom
+        let size = CGFloat(settings.fontSize)
+        let candidates = settings.customFont
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
             .filter { !$0.isEmpty }
         for candidate in candidates {
             if let font = resolveInstalledFont(named: candidate, size: size)
-                ?? resolveSuperfamily(named: candidate, preset: preset, size: size) {
+                ?? resolveSuperfamily(named: candidate, preset: settings.fontPreset, size: size) {
                 return ResolvedFont(font: font, matchedCustomFamily: true)
             }
         }
-        return ResolvedFont(font: presetFont(preset, size: size), matchedCustomFamily: false)
+        return ResolvedFont(font: presetFont(settings.fontPreset, size: size), matchedCustomFamily: false)
     }
 
     /// A name like "Katagami" that is not itself a font, but prefixes installed families ("Katagami Sans",

@@ -71,8 +71,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public private(set) var diskSnapshot: String?
     public private(set) var diskVersion: FileVersion?
     public private(set) var encoding: TextEncoding
-    /// When the content last changed (an edit in the app, or the file's modification date when loaded from disk).
-    public private(set) var editedAt: Date?
     /// Opened by a single click in the sidebar: the next file previewed replaces it. Editing or saving keeps it.
     public private(set) var isPreview: Bool
     /// The file is an image: the tab has no text and is never saved. Kept with the tab, not derived from the name,
@@ -89,7 +87,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         diskSnapshot: String? = nil,
         diskVersion: FileVersion? = nil,
         encoding: TextEncoding = .utf8,
-        editedAt: Date? = nil,
         isPreview: Bool = false,
         isImage: Bool = false,
         isMissingUnedited: Bool = false
@@ -102,7 +99,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         self.diskSnapshot = diskSnapshot
         self.diskVersion = diskVersion
         self.encoding = encoding
-        self.editedAt = editedAt
         self.isPreview = self.filePath != nil && !self.dirty && isPreview
         self.isMissingUnedited = self.dirty && isMissingUnedited
     }
@@ -116,7 +112,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             diskSnapshot: document.text,
             diskVersion: document.version,
             encoding: document.encoding,
-            editedAt: document.version?.modificationDate,
             isPreview: isPreview,
             isImage: document.isImage
         )
@@ -172,16 +167,15 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         content = newContent
         isPreview = false
         isMissingUnedited = false
-        editedAt = Date()
         recomputeDirty()
     }
 
-    /// Records a successful write of `savedContent` (default: the current content). Later edits stay dirty.
-    public mutating func markSaved(to url: URL, version: FileVersion?, encoding: TextEncoding, content savedContent: String? = nil) {
+    /// Records a successful write of `savedContent`. Later edits stay dirty.
+    public mutating func markSaved(to url: URL, version: FileVersion?, encoding: TextEncoding, content savedContent: String) {
         filePath = url.standardizedFileURL.path
         isPreview = false
         isMissingUnedited = false
-        diskSnapshot = savedContent ?? content
+        diskSnapshot = savedContent
         diskVersion = version
         self.encoding = encoding
         recomputeDirty()
@@ -202,7 +196,6 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// Replaces the content with the disk contents; the tab becomes clean.
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
-        editedAt = document.version?.modificationDate ?? editedAt
         isImage = filePath != nil && document.isImage
         updateDiskBaseline(from: document)
     }

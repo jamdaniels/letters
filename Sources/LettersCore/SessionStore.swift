@@ -39,13 +39,9 @@ public enum SessionStore {
 
     /// The settings as last saved. For the Quick Look extension, whose own Application Support folder is in its sandbox.
     public static func userSettings() -> Settings {
-        guard let userHome else { return Settings() }
-        return settings(at: userHome.appending(path: "Library/Application Support/\(AppIdentity.name)/swift-session.json"))
-    }
-
-    /// The settings in a session file, or the defaults.
-    static func settings(at url: URL) -> Settings {
         struct Saved: Decodable { var settings: Settings }
+        guard let userHome else { return Settings() }
+        let url = userHome.appending(path: "Library/Application Support/\(AppIdentity.name)/swift-session.json")
         return (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: url)))?.settings ?? Settings()
     }
 

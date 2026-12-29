@@ -71,7 +71,7 @@ public enum DiagramHelper {
     public static let maxPixels = 3000
 
     /// Nil if the file isn't an image, or can't be drawn in time.
-    public static func drawPicture(_ file: Data, maxPixels: Int = maxPixels, anyFormat: Bool = false, with executable: URL) async -> Picture? {
+    public static func drawPicture(_ file: Data, maxPixels: Int = maxPixels, anyFormat: Bool, with executable: URL) async -> Picture? {
         let output = await run(executable, arguments: pictureArguments(maxPixels: maxPixels, anyFormat: anyFormat), input: file)
         return output.flatMap { try? PropertyListDecoder().decode(Picture.self, from: $0) }
     }

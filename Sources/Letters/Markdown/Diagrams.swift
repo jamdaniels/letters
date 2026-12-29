@@ -99,8 +99,6 @@ final class DiagramCell: NSTextAttachmentCell {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError() }
 
-    override nonisolated func cellSize() -> NSSize { size }
-
     override nonisolated func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect, glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
         let scale = min(1, max(1, lineFrag.width - position.x) / size.width)
         return NSRect(x: 0, y: 0, width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded())

@@ -59,7 +59,7 @@ public enum FindEngine {
     }
 
     /// Searches `text` and activates the first match at or after `preferredCaretLocation` (wrapping to the first).
-    public static func search(in text: String, query: String, preferredCaretLocation: Int = 0) -> FindResult {
+    public static func search(in text: String, query: String, preferredCaretLocation: Int) -> FindResult {
         guard !query.isEmpty else { return .empty }
         let matches = findMatches(in: text, query: query)
         guard !matches.isEmpty else { return FindResult(query: query, matches: [], activeIndex: nil) }

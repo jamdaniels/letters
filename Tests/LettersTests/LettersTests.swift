@@ -29,7 +29,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         history.push(TabRecord(content: "closed draft"), index: 1)
         let original = SessionData(
             tabs: [
-                PersistedTab(content: "Quick thought", dirty: true, editedAt: Date(timeIntervalSinceReferenceDate: 812_000_000.5)),
+                PersistedTab(content: "Quick thought", dirty: true),
                 PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
@@ -293,8 +293,8 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         manager.updateContent(id: id, content: unsaved)
         #expect(manager.activeTab.dirty)
 
-        let snapshot = SessionData.fromState(
-            tabs: manager.tabs, activeIndex: manager.activeIndex, settings: Settings(), recentlyClosed: ClosedTabHistory()
+        let snapshot = SessionData(
+            tabs: manager.tabs.map(PersistedTab.init), activeTab: manager.activeIndex
         )
         try SessionStore.save(snapshot, to: sessionURL)
         #expect(try DiskFileIO.readDocument(at: diskURL).text == original, "session autosave must never touch the disk file")
@@ -308,7 +308,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
         manager.updateContent(id: id, content: unsaved)
         let version = try DiskFileIO.writeDocument(manager.activeTab.content, encoding: manager.activeTab.encoding, to: diskURL)
-        manager.markTabSaved(id: id, url: diskURL, version: version, encoding: .utf8)
+        manager.markTabSaved(id: id, url: diskURL, version: version, encoding: .utf8, content: unsaved)
         #expect(!manager.activeTab.dirty)
         #expect(try DiskFileIO.readDocument(at: diskURL).text == unsaved)
     }
@@ -346,7 +346,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         #expect(manager.indexOfTab(linkedTo: spaced) == 0)
         #expect(manager.indexOfTab(linkedTo: plain) == 1)
 
-        let session = SessionData.fromState(tabs: manager.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
+        let session = SessionData(tabs: manager.tabs.map(PersistedTab.init))
         let url = dir.appending(path: "swift-session.json")
         try SessionStore.save(session, to: url)
         #expect(SessionStore.load(from: url).session.tabs[0].filePath == spaced.path)
@@ -431,8 +431,8 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         try FileManager.default.removeItem(at: url)
         tab.markDiskFileMissing()
 
-        let session = SessionData.fromState(tabs: [tab], activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
-        let restored = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).toTabRecords()[0]
+        let session = SessionData(tabs: [PersistedTab(tab)])
+        let restored = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).tabs[0].toTabRecord()
         try Data("written elsewhere".utf8).write(to: url)
         #expect(restored.dirty && restored.content == "original")
         #expect(restored.diskVersion == version, "the last known version survives, so the new file is not adopted")

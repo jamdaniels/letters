@@ -9,8 +9,6 @@ struct EditorStyle: Equatable {
     var spellcheck: Bool
 }
 
-// MARK: - Per-Tab Editor Pane (text views + own undo stack + scroll position)
-
 /// The window has a single editor scroll view; each tab's text view is swapped in as its document view.
 /// Files are viewed or edited: Markdown has a text view for each, created when first shown, HTML and SVG are viewed as a
 /// page, which scrolls by itself, and other text is viewed in its editor, made read-only. Notes are always edited.
@@ -27,7 +25,6 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     private var kind: DocumentKind
     private var file: URL?
-    private var folder: URL? { file?.deletingLastPathComponent() }
     private var style: EditorStyle
     /// The text until the editor exists, which then owns it.
     private var source: String
@@ -125,7 +122,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     private func applyStyle(to reader: MarkdownTextView) {
         reader.maxColumnWidth = columnWidth
-        reader.show(text, folder: folder, font: style.font)
+        reader.show(text, folder: file?.deletingLastPathComponent(), font: style.font)
     }
 
     private var columnWidth: CGFloat? {

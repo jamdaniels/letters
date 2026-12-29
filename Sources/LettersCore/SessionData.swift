@@ -8,7 +8,6 @@ public struct PersistedTab: Equatable, Sendable {
     public var dirty: Bool
     public var encoding: TextEncoding
     public var diskVersion: FileVersion?
-    public var editedAt: Date?
     public var isPreview: Bool
     public var isImage: Bool
     public var isMissingUnedited: Bool
@@ -20,7 +19,6 @@ public struct PersistedTab: Equatable, Sendable {
         dirty: Bool = false,
         encoding: TextEncoding = .utf8,
         diskVersion: FileVersion? = nil,
-        editedAt: Date? = nil,
         isPreview: Bool = false,
         isImage: Bool = false,
         isMissingUnedited: Bool = false
@@ -31,7 +29,6 @@ public struct PersistedTab: Equatable, Sendable {
         self.dirty = self.filePath != nil && dirty
         self.encoding = encoding
         self.diskVersion = diskVersion
-        self.editedAt = editedAt
         self.isPreview = isPreview
         self.isImage = isImage
         self.isMissingUnedited = isMissingUnedited
@@ -45,7 +42,6 @@ public struct PersistedTab: Equatable, Sendable {
             dirty: tab.dirty,
             encoding: tab.encoding,
             diskVersion: tab.diskVersion,
-            editedAt: tab.editedAt,
             isPreview: tab.isPreview,
             isImage: tab.isImage,
             isMissingUnedited: tab.isMissingUnedited
@@ -63,8 +59,6 @@ public struct PersistedTab: Equatable, Sendable {
             diskSnapshot: filePath != nil && !dirty ? content : nil,
             diskVersion: diskVersion,
             encoding: encoding,
-            // Sessions from before edit times were stored: fall back to the file's modification date.
-            editedAt: editedAt ?? diskVersion?.modificationDate,
             isPreview: isPreview,
             isImage: isImage,
             isMissingUnedited: isMissingUnedited
@@ -80,7 +74,6 @@ extension PersistedTab: Codable {
         case dirty
         case encoding
         case disk_version
-        case edited_at
         case preview
         case image
         case missing_unedited
@@ -96,7 +89,6 @@ extension PersistedTab: Codable {
             dirty: (try? c.decodeIfPresent(Bool.self, forKey: .dirty)) ?? false,
             encoding: (try? c.decodeIfPresent(TextEncoding.self, forKey: .encoding)) ?? .utf8,
             diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
-            editedAt: try? c.decodeIfPresent(Date.self, forKey: .edited_at),
             isPreview: (try? c.decodeIfPresent(Bool.self, forKey: .preview)) ?? false,
             isImage: (try? c.decodeIfPresent(Bool.self, forKey: .image)) ?? false,
             isMissingUnedited: (try? c.decodeIfPresent(Bool.self, forKey: .missing_unedited)) ?? false
@@ -111,7 +103,6 @@ extension PersistedTab: Codable {
         try c.encode(dirty, forKey: .dirty)
         try c.encode(encoding, forKey: .encoding)
         try c.encodeIfPresent(diskVersion, forKey: .disk_version)
-        try c.encodeIfPresent(editedAt, forKey: .edited_at)
         if isPreview { try c.encode(true, forKey: .preview) }
         if isImage { try c.encode(true, forKey: .image) }
         if isMissingUnedited { try c.encode(true, forKey: .missing_unedited) }
@@ -190,20 +181,6 @@ public struct SessionData: Equatable, Sendable {
     public var hasDrafts: Bool {
         tabs.contains { $0.dirty || ($0.filePath == nil && !$0.content.isEmpty) }
             || recentlyClosed.entries.contains { !$0.isFileReference }
-    }
-
-    public static func fromState(
-        tabs: [TabRecord],
-        activeIndex: Int,
-        settings: Settings,
-        recentlyClosed: ClosedTabHistory,
-        window: WindowState = WindowState()
-    ) -> SessionData {
-        SessionData(tabs: tabs.map(PersistedTab.init), activeTab: activeIndex, settings: settings, recentlyClosed: recentlyClosed, window: window)
-    }
-
-    public func toTabRecords() -> [TabRecord] {
-        tabs.map { $0.toTabRecord() }
     }
 }
 

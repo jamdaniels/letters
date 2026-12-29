@@ -147,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         DispatchQueue.main.async { self.otherControllers.removeAll { $0 === controller } }
     }
 
-    func noteRecent(_ url: URL) { RecentsMenu.note(url) }
+    func noteRecent(_ url: URL) { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
 
     // MARK: - Renaming and trashing files
 

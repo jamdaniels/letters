@@ -118,8 +118,8 @@ extension NSImage {
     /// A symmetric symbol whose visible shape is exactly centered in a square of `side` points. A symbol's own canvas
     /// is rounded up to whole points and its drawing snaps to pixels, which leaves small shapes visibly off-center in
     /// a tight button. So it is rendered once at high resolution, measured, and drawn from that.
-    static func centeredSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, side: CGFloat, label: String) -> NSImage? {
-        let symbol = symbol(name, pointSize: pointSize, weight: weight, label: label)
+    static func centeredSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, side: CGFloat) -> NSImage? {
+        let symbol = symbol(name, pointSize: pointSize, weight: weight)
         guard let symbol, let (bitmap, center) = symbol.renderedWithVisibleCenter() else { return symbol }
         let rect = NSRect(origin: NSPoint(x: side / 2 - center.x, y: side / 2 - center.y), size: symbol.size)
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
@@ -129,7 +129,6 @@ extension NSImage {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = label
         return image
     }
 

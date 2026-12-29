@@ -18,13 +18,10 @@ final class PreviewController: NSViewController, QLPreviewingController {
 
     func preparePreviewOfFile(at url: URL) async throws {
         let text = try await Task.detached { try DiskFileIO.readPreview(at: url, maxBytes: Self.maxBytes) }.value
-        show(text, of: url, settings: SessionStore.userSettings())
-    }
-
-    func show(_ text: String, of url: URL, settings: Settings) {
         view.subviews = []
         pane = nil
         guard !text.isEmpty else { return }
+        let settings = SessionStore.userSettings()
         let style = EditorStyle(font: FontResolver.resolve(settings: settings).font, contentWidth: settings.contentWidth, spellcheck: false)
         let pane = EditorPane(tab: TabRecord(content: text, filePath: url.path), style: style, openFolder: nil, mode: .view)
         guard let textView = pane.textView else { return }

@@ -128,7 +128,7 @@ final class MainWindowController: NSWindowController,
         self.sidebar = SidebarViewController(folder: folder)
         self.quickOpenView = QuickOpenView(folder: folder)
         self.sidebarItem = NSSplitViewItem(viewController: sidebar)
-        self.tabManager = TabManager(tabs: loaded.session.toTabRecords(), activeIndex: loaded.session.activeTab)
+        self.tabManager = TabManager(tabs: loaded.session.tabs.map { $0.toTabRecord() }, activeIndex: loaded.session.activeTab)
         self.documents = DocumentController(tabs: tabManager, closedTabs: loaded.session.recentlyClosed)
         self.settingsPopover = SettingsPopoverController(settings: settings)
 
@@ -408,7 +408,6 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - Editor Panes
 
-    @discardableResult
     private func ensureEditorPane(for tab: TabRecord) -> EditorPane {
         if let existing = editorPanes[tab.id] { return existing }
         let pane = EditorPane(tab: tab, style: editorStyle, openFolder: folderURL, mode: settings.openMode)
@@ -979,15 +978,12 @@ final class MainWindowController: NSWindowController,
         settingsDidChange(next)
     }
 
-    /// Updates only what changed; other editors pick up typography when they are shown. The settings popover
-    /// always gets the result, whichever side made the change.
     func settingsDidChange(_ newSettings: Settings) {
         guard newSettings != settings else { return }
         adopt(newSettings)
         host?.settingsDidChange(newSettings, in: self)
     }
 
-    /// Applies settings changed here or in another window.
     func adopt(_ newSettings: Settings) {
         guard newSettings != settings else { return }
         let old = settings
@@ -1027,9 +1023,9 @@ final class MainWindowController: NSWindowController,
         let isClosedFolder = folderURL != nil && !windowState.isOpen
         let tabs = isClosedFolder ? notes : tabManager.tabs
         let activeIndex = isClosedFolder ? (tabs.firstIndex { $0.id == tabManager.activeTabID } ?? 0) : tabManager.activeIndex
-        return SessionData.fromState(
-            tabs: tabs,
-            activeIndex: activeIndex,
+        return SessionData(
+            tabs: tabs.map(PersistedTab.init),
+            activeTab: activeIndex,
             settings: settings,
             recentlyClosed: documents.closedTabs,
             window: windowState
