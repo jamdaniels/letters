@@ -21,7 +21,7 @@
 - **Markdown** with tables, task lists, images, LaTeX math and Mermaid diagrams.
 - **Code** with syntax colors, plus line numbers while you edit.
 - **HTML, SVG and images**, rendered.
-- **Quick Look**: press Space on a Markdown or code file in Finder.
+- **Quick Look**: press Space on a Markdown, code, log or subtitle file in Finder.
 
 <p align="center">
   <img src="assets/screenshot-side-by-side.jpg" width="820" alt="Two Letters windows side by side: a Swift file with syntax colors and a Markdown file with a task list, code and a table">

@@ -37,9 +37,11 @@ SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
 # Markdown and code that macOS doesn't know. An app that declares a type for one of these files takes precedence.
 MARKDOWN_EXTENSIONS=(mdown mkd mdx)
 CODE_EXTENSIONS=(
-  asm bat cfg cjs clj cmake conf cs csproj cts dart elm env erl ex exs fish go gradle graphql groovy hcl hs ini jl json5 jsonl jsx
+  asm bat cfg cjs clj cmake conf cs csproj cts dart elm env erl ex exs fish go gradle graphql groovy hcl hs ini jl json5 jsonc jsonl jsx
   kt kts less lisp lock lua ml nim nix properties proto ps1 rs sass scala scss sql svelte tex tf toml tsx vb vim vue zig
 )
+# Subtitles that macOS doesn't know.
+SUBTITLE_EXTENSIONS=(srt)
 # What Quick Look asks Letters for.
 PREVIEW_TYPES=(
   net.daringfireball.markdown "$BUNDLE_ID.markdown" "$BUNDLE_ID.source-code"
@@ -48,6 +50,7 @@ PREVIEW_TYPES=(
   public.python-script public.ruby-script public.php-script public.perl-script public.shell-script public.bash-script public.zsh-script
   public.make-source public.assembly-source public.css public.json public.yaml public.xml public.patch-file
   com.microsoft.typescript com.microsoft.ini public.toml public.protobuf-source org.iso.sql
+  com.apple.log org.w3.webvtt "$BUNDLE_ID.subtitles"
 )
 
 # Compiles the Icon Composer icon (Resources/AppIcon.icon) into Assets.car + AppIcon.icns.
@@ -138,6 +141,18 @@ $(printf '          <string>%s</string>\n' "${MARKDOWN_EXTENSIONS[@]}")
         <key>public.filename-extension</key>
         <array>
 $(printf '          <string>%s</string>\n' "${CODE_EXTENSIONS[@]}")
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>${BUNDLE_ID}.subtitles</string>
+      <key>UTTypeDescription</key><string>Subtitles</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+$(printf '          <string>%s</string>\n' "${SUBTITLE_EXTENSIONS[@]}")
         </array>
       </dict>
     </dict>
