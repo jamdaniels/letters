@@ -46,14 +46,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Folder windows that were open when the app quit.
     private func restoreFolderWindows() -> [MainWindowController] {
         SessionStore.folderSessionURLs().compactMap { url in
-            let session = SessionStore.load(from: url)
+            var session = SessionStore.load(from: url)
             guard let path = session.session.window.folder else {
                 // Unreadable, and without its folder there is nothing to show. A copy was kept.
                 if session.damagedCopyURL != nil { SessionStore.remove(at: url) }
                 return nil
             }
             guard session.session.window.isOpen else { return nil }
-            return makeController(session: session, sessionURL: url, folder: URL(fileURLWithPath: path))
+            var folder = URL(fileURLWithPath: path)
+            var sessionURL = url
+            if !FileManager.default.fileExists(atPath: path),
+               let bookmark = session.session.window.folderBookmark,
+               let moved = SessionStore.resolveFolderBookmark(bookmark),
+               FileManager.default.fileExists(atPath: moved.path),
+               !moved.pathComponents.contains(".Trash") {
+                folder = moved
+                let target = SessionStore.sessionURL(forFolder: moved)
+                if target != url, !FileManager.default.fileExists(atPath: target.path), case .loaded = session.status {
+                    session.session.window.folder = moved.path
+                    session.session.window.folderBookmark = (try? moved.bookmarkData()) ?? bookmark
+                    if (try? SessionStore.save(session.session, to: target)) != nil {
+                        SessionStore.remove(at: url)
+                        sessionURL = target
+                    }
+                }
+            }
+            return makeController(session: session, sessionURL: sessionURL, folder: folder)
         }
     }
 
@@ -79,9 +97,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             open.showWindow(nil)
             return
         }
-        let sessionURL = SessionStore.sessionURL(forFolder: folder)
+        let sessionURL = SessionStore.locateFolderSession(for: folder)
         var session = SessionStore.load(from: sessionURL)
-        session.session.window = WindowState(folder: folder.path, isSidebarVisible: true, frame: session.session.window.frame)
+        session.session.window = WindowState(
+            folder: folder.path,
+            folderBookmark: (try? folder.bookmarkData()) ?? session.session.window.folderBookmark,
+            isSidebarVisible: true,
+            frame: session.session.window.frame
+        )
         openController(session: session, sessionURL: sessionURL, folder: folder)
     }
 

@@ -538,6 +538,29 @@ func brokenTagsAreReadQuickly(html: String) {
     #expect(ContinuousClock.now - start < .seconds(5))
 }
 
+@Test func brokenMathIsReadQuickly() {
+    let inputs = [
+        "$" + String(repeating: "<!--", count: 12_500),
+        "$" + String(repeating: "<a ", count: 12_500),
+        "$" + String(repeating: "](", count: 12_500),
+        "$" + String(repeating: "`", count: 12_500),
+        String(repeating: "$`", count: 12_500),
+        String(repeating: "${", count: 10_000),
+    ]
+    for input in inputs {
+        let start = ContinuousClock.now
+        _ = MarkdownDocument.parse(input)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+}
+
+@Test func indentingSkipsBlankLines() {
+    let indent = CodeIndentation(of: "  a", fallback: "    ")
+    #expect(indent.indented("a\n\nb") == "  a\n\n  b")
+    #expect(indent.indented("a\r\n\r\nb") == "  a\r\n\r\n  b")
+    #expect(indent.indented("a\r\rb") == "  a\r\r  b")
+}
+
 @Test func unclosedHTMLDoesNotSwallowTheText() {
     let blocks = MarkdownDocument.parse("<p align=\"center\">\n<b>Logo\n\nText\n\n<table><tr><td>\n\ncell <\n")
     #expect(blocks.first?.spans.map(\.text) == ["Logo"])
@@ -645,6 +668,31 @@ func brokenTagsAreReadQuickly(html: String) {
     }
 }
 
+@Test func draftsOfAClosedFolderFollowItsMove() throws {
+    try withTempDir { dir in
+        let folder = dir.appending(path: "origin/notes", directoryHint: .isDirectory)
+        let destinationParent = dir.appending(path: "elsewhere", directoryHint: .isDirectory)
+        let moved = destinationParent.appending(path: "renamed", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destinationParent, withIntermediateDirectories: true)
+        let sessions = dir.appending(path: "sessions", directoryHint: .isDirectory)
+        let bookmark = try folder.bookmarkData()
+        let old = SessionStore.sessionURL(forFolder: folder, in: sessions)
+        try SessionStore.save(
+            SessionData(tabs: [PersistedTab(content: "draft")], window: WindowState(folder: folder.path, folderBookmark: bookmark, isOpen: false)),
+            to: old
+        )
+
+        try FileManager.default.moveItem(at: folder, to: moved)
+        let found = SessionStore.locateFolderSession(for: moved, in: sessions)
+        #expect(found == SessionStore.sessionURL(forFolder: moved, in: sessions))
+        let loaded = SessionStore.load(from: found).session
+        #expect(loaded.tabs.map(\.content) == ["draft"])
+        #expect(loaded.window.folder == moved.path)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+    }
+}
+
 // MARK: - Images
 
 @Test func imageTabsAreNeverDirtyOrMistakenForText() throws {
@@ -671,5 +719,13 @@ func brokenTagsAreReadQuickly(html: String) {
         let svg = dir.appending(path: "c.svg")
         try Data("<svg/>".utf8).write(to: svg)
         #expect(try DiskFileIO.readDocument(at: svg).text == "<svg/>")
+
+        // Keeping edits when a text file is replaced by an image preserves the edits and dirty state.
+        var textTab = TabRecord(url: png, document: loadedDocument("original"))
+        textTab.updateContent("edited text")
+        textTab.updateDiskBaseline(from: document)
+        #expect(!textTab.isImage)
+        #expect(textTab.dirty)
+        #expect(textTab.content == "edited text")
     }
 }

@@ -203,16 +203,16 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     public mutating func reload(from document: LoadedDocument) {
         content = document.text
         editedAt = document.version?.modificationDate ?? editedAt
+        isImage = filePath != nil && document.isImage
         updateDiskBaseline(from: document)
     }
 
     /// Updates what is known about the disk file without touching the content (e.g. a restored unsaved draft).
     public mutating func updateDiskBaseline(from document: LoadedDocument) {
         isMissingUnedited = false
-        diskSnapshot = document.text
+        diskSnapshot = document.isImage == isImage ? document.text : nil
         diskVersion = document.version
         encoding = document.encoding
-        isImage = document.isImage
         recomputeDirty()
     }
 

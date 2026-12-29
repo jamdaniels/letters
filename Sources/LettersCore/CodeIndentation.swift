@@ -32,7 +32,7 @@ public struct CodeIndentation: Equatable, Sendable {
     }
 
     public func indented(_ lines: String) -> String {
-        lines.replacing(/(?m)^(?=[^\r\n])/, with: unit)
+        lines.replacing(/(?m)^(?!$)/, with: unit)
     }
 
     public func outdented(_ lines: String) -> String {

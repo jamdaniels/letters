@@ -87,6 +87,17 @@ struct SafetyTests {
         #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "\n", count: 60_000), language: "javascript") } < .seconds(8))
         show("|" + String(repeating: "a|", count: 200) + "\n|" + String(repeating: "-|", count: 200) + "\n|" + String(repeating: "b|", count: 200) + "\n\nEnd")
         #expect(view.string.hasPrefix("a | a | ") && view.string.contains("b | b") && view.string.hasSuffix("End"))
+
+        let repeatedHeadings = MarkdownDocument.parse(String(repeating: "# a\n\n", count: 5_000))
+        #expect(clock.measure { _ = MarkdownRenderer(font: .systemFont(ofSize: 15), folder: nil).render(repeatedHeadings) } < .seconds(2))
+
+        let renderer = MarkdownRenderer(font: .systemFont(ofSize: 15), folder: nil)
+        let listRendered = renderer.render(MarkdownDocument.parse("- # Heading\n\n1. ```\n   code\n   ```\n\n- | a |\n  |---|\n  | 1 |\n\n- > quote\n\n- - nested")).text.string
+        #expect(listRendered.contains("•\tHeading"))
+        #expect(listRendered.contains("1.\t\ncode"))
+        #expect(listRendered.contains("•\t\na\n1"))
+        #expect(listRendered.contains("•\t\nquote"))
+        #expect(listRendered.contains("•\t\n•\tnested"))
     }
 
     /// Images and diagrams from strangers are read in a process that can't do anything else.

@@ -121,6 +121,9 @@ final class MainWindowController: NSWindowController,
         self.settings = settings
         self.windowState = loaded.session.window
         self.windowState.folder = folder?.path
+        if let folder, self.windowState.folderBookmark == nil {
+            self.windowState.folderBookmark = try? folder.bookmarkData()
+        }
         self.editorFont = FontResolver.resolve(settings: settings).font
         self.sidebar = SidebarViewController(folder: folder)
         self.quickOpenView = QuickOpenView(folder: folder)

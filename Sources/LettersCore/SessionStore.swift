@@ -56,6 +56,37 @@ public enum SessionStore {
         return folderSessionsDirectory(in: directory).appending(path: "\(name).json", directoryHint: .notDirectory)
     }
 
+    /// Finds the session of `folder`, also if it was moved in Finder while its window was closed.
+    public static func locateFolderSession(for folder: URL, in directory: URL = defaultDirectory()) -> URL {
+        let target = sessionURL(forFolder: folder, in: directory)
+        if FileManager.default.fileExists(atPath: target.path) || FileManager.default.fileExists(atPath: backupURL(for: target).path) {
+            return target
+        }
+        for url in folderSessionURLs(in: directory) where url != target {
+            guard var session = try? decode(Data(contentsOf: url)),
+                  session.skippedEntries == 0,
+                  let bookmark = session.window.folderBookmark,
+                  let resolved = resolveFolderBookmark(bookmark),
+                  FileIdentity.isSame(resolved, folder)
+            else { continue }
+            session.window.folder = folder.path
+            session.window.folderBookmark = (try? folder.bookmarkData()) ?? bookmark
+            guard (try? save(session, to: target)) != nil else { continue }
+            remove(at: url)
+            return target
+        }
+        return target
+    }
+
+    /// Resolves a saved folder bookmark without mounting volumes or showing UI.
+    public static func resolveFolderBookmark(_ data: Data) -> URL? {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) else {
+            return nil
+        }
+        return url.standardizedFileURL
+    }
+
     /// A session for another window without a folder.
     public static func newWindowSessionURL(in directory: URL = defaultDirectory()) -> URL {
         windowSessionsDirectory(in: directory).appending(path: "\(UUID().uuidString).json", directoryHint: .notDirectory)
@@ -97,6 +128,7 @@ public enum SessionStore {
             let target = sessionURL(forFolder: renamed, in: directory)
             guard target != url, !FileManager.default.fileExists(atPath: target.path) else { continue }
             session.window.folder = renamed.path
+            session.window.folderBookmark = (try? renamed.bookmarkData()) ?? session.window.folderBookmark
             session.recentlyClosed.followRename(of: item, to: name)
             // A damaged session stays as it is, for `load` to report.
             guard session.skippedEntries == 0, (try? save(session, to: target)) != nil else { continue }

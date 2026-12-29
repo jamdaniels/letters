@@ -122,14 +122,17 @@ extension PersistedTab: Codable {
 public struct WindowState: Codable, Equatable, Sendable {
     /// Exact path of the folder shown in the sidebar.
     public var folder: String?
+    /// Bookmark of the folder, so its drafts stay with it if it is moved in Finder.
+    public var folderBookmark: Data?
     /// False once the window was closed; a folder's session is then only kept for its drafts.
     public var isOpen: Bool
     public var isSidebarVisible: Bool
     /// `NSWindow.frameDescriptor`; AppKit keeps the main window's.
     public var frame: String?
 
-    public init(folder: String? = nil, isOpen: Bool = true, isSidebarVisible: Bool = false, frame: String? = nil) {
+    public init(folder: String? = nil, folderBookmark: Data? = nil, isOpen: Bool = true, isSidebarVisible: Bool = false, frame: String? = nil) {
         self.folder = folder
+        self.folderBookmark = folderBookmark
         self.isOpen = isOpen
         self.isSidebarVisible = isSidebarVisible
         self.frame = frame
@@ -137,6 +140,7 @@ public struct WindowState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case folder
+        case folderBookmark = "folder_bookmark"
         case isOpen = "is_open"
         case isSidebarVisible = "sidebar_visible"
         case frame
@@ -147,6 +151,7 @@ public struct WindowState: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             folder: try? c.decodeIfPresent(String.self, forKey: .folder),
+            folderBookmark: try? c.decodeIfPresent(Data.self, forKey: .folderBookmark),
             isOpen: (try? c.decodeIfPresent(Bool.self, forKey: .isOpen)) ?? true,
             isSidebarVisible: (try? c.decodeIfPresent(Bool.self, forKey: .isSidebarVisible)) ?? false,
             frame: try? c.decodeIfPresent(String.self, forKey: .frame)

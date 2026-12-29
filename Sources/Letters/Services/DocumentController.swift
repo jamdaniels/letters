@@ -96,7 +96,7 @@ final class DocumentController {
 
     /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
     private func apply(_ document: LoadedDocument, to id: UUID) {
-        if tabs.tab(id: id)?.content.utf8.elementsEqual(document.text.utf8) == true {
+        if let tab = tabs.tab(id: id), !tab.isImage, !document.isImage, tab.content.utf8.elementsEqual(document.text.utf8) {
             tabs.updateDiskBaseline(id: id, from: document)
             notify()
         } else {
@@ -158,7 +158,7 @@ final class DocumentController {
         case .unchanged:
             conflicts.remove(id)
         case .changed(let document):
-            if !tab.dirty || tab.isMissingUnedited || tab.content.utf8.elementsEqual(document.text.utf8) {
+            if !tab.dirty || tab.isMissingUnedited || (!tab.isImage && !document.isImage && tab.content.utf8.elementsEqual(document.text.utf8)) {
                 conflicts.remove(id)
                 apply(document, to: id)
             } else if tab.diskVersion == nil || tab.diskVersion == document.version {
