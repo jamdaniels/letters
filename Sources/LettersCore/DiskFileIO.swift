@@ -176,9 +176,10 @@ public enum DiskFileIO {
         }
     }
 
-    /// Version of the file `url` points to (symlinks followed).
+    /// Version of the file `url` points to (symlinks followed). Nil if it is missing, also when a link to it is still there.
     public static func currentVersion(of url: URL) -> FileVersion? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+              attributes[.type] as? FileAttributeType != .typeSymbolicLink,
               let date = attributes[.modificationDate] as? Date,
               let size = attributes[.size] as? NSNumber
         else { return nil }

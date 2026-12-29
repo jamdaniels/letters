@@ -331,6 +331,8 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
             try FileManager.default.createSymbolicLink(atPath: dir.appending(path: name).path, withDestinationPath: destination)
         }
         let link = dir.appending(path: "a.txt")
+        // Otherwise saving would report a conflict.
+        #expect(DiskFileIO.currentVersion(of: link) == nil)
         #expect(throws: DocumentError.folderMissing) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: link) }
         #expect(throws: POSIXError.self) { try DiskFileIO.writeDocument("x", encoding: .utf8, to: dir.appending(path: "circle.txt")) }
 
