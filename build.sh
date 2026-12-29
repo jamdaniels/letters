@@ -216,7 +216,12 @@ $(printf '        <string>%s</string>\n' "${PREVIEW_TYPES[@]}")
     </dict>
   </dict>
 PLIST
-  write_plist "$SERVICE_DIR/Contents/Info.plist" "${APP_NAME} Diagrams" LettersDiagrams "${BUNDLE_ID}.preview.service" XPC! </dev/null
+  write_plist "$SERVICE_DIR/Contents/Info.plist" "${APP_NAME} Diagrams" LettersDiagrams "${BUNDLE_ID}.preview.service" XPC! <<PLIST
+  <key>XPCService</key>
+  <dict>
+    <key>ServiceType</key><string>Application</string>
+  </dict>
+PLIST
 }
 
 # $1: folder of the built programs.

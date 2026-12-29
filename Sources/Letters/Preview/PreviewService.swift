@@ -32,9 +32,15 @@ enum PreviewService {
         guard let connection else { return nil }
         // Either the reply or the error handler is called, once.
         return await withCheckedContinuation { continuation in
-            let service = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) } as? any PreviewServing
-            guard let service else { return continuation.resume(returning: nil) }
+            guard let service = remoteProxy(on: connection, onError: { continuation.resume(returning: nil) }) else {
+                return continuation.resume(returning: nil)
+            }
             question(service) { continuation.resume(returning: $0) }
         }
+    }
+
+    // Outside @MainActor: NSXPCConnection calls the error handler on its own queue.
+    private nonisolated static func remoteProxy(on connection: NSXPCConnection, onError: @escaping @Sendable () -> Void) -> (any PreviewServing)? {
+        connection.remoteObjectProxyWithErrorHandler { _ in onError() } as? any PreviewServing
     }
 }
