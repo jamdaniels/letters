@@ -20,7 +20,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private let outlineView = FileOutlineView()
     private let scrollView = EditorScrollView()
     /// Floats over the end of the tree.
-    private(set) lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
+    private lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
     /// File of the active tab, selected while it is visible in the tree.
     private var activeFile: URL?
 

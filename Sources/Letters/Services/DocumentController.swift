@@ -94,6 +94,19 @@ final class DocumentController {
         }
     }
 
+    static var documentationURL: URL? { Bundle.main.url(forResource: "Documentation", withExtension: "md") }
+
+    /// Opens the documentation inside the app, right away so that a first launch doesn't show an empty tab before.
+    func openDocumentation(at url: URL? = documentationURL) {
+        guard let url, let document = try? DiskFileIO.readDocument(at: url) else { return }
+        if case .reused(let id) = tabs.openLoadedFile(url: url, document: document, isReadOnly: true) {
+            forgetFile(of: id)
+            notify(removed: [id])
+        } else {
+            notify()
+        }
+    }
+
     /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
     private func apply(_ document: LoadedDocument, to id: UUID) {
         if let tab = tabs.tab(id: id), !tab.isImage, !document.isImage, tab.content.utf8.elementsEqual(document.text.utf8) {
@@ -108,8 +121,12 @@ final class DocumentController {
     // MARK: - Changes by other apps
 
     /// Starts to follow the files of all tabs, and picks up what changed before.
-    func startWatching() {
+    func startWatching(documentation: URL? = documentationURL) {
         isWatching = true
+        // The app may be somewhere else since the last launch.
+        if let documentation {
+            for tab in tabs.tabs where tab.isReadOnly { tabs.relink(id: tab.id, to: documentation) }
+        }
         tabsDidChange()
     }
 
@@ -227,7 +244,7 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
-        guard let tab = tabs.tab(id: id), !tab.isImage else { return false }
+        guard let tab = tabs.tab(id: id), tab.canSave else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
@@ -264,7 +281,7 @@ final class DocumentController {
 
     @discardableResult
     func saveAs(_ id: UUID) async -> Bool {
-        guard let window = delegate?.window, let tab = tabs.tab(id: id), !tab.isImage else { return false }
+        guard let window = delegate?.window, let tab = tabs.tab(id: id), tab.canSave else { return false }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = true

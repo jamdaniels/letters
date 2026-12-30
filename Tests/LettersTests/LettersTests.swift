@@ -25,7 +25,6 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
                 PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
-            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit),
             recentlyClosed: history,
             window: WindowState(folder: "/tmp/notes", isOpen: false, isSidebarVisible: true, frame: "0 0 900 640")
         )
@@ -49,7 +48,6 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
         {
           "tabs": [{ "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
           "active_tab": 7,
-          "settings": { "font_size": 999, "theme": "bogus" },
           "unknown_future_field": { "nested": [1, 2, 3] }
         }
         """.utf8).write(to: url)
@@ -58,13 +56,25 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
         let session = result.session
         #expect(session.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
         #expect(session.activeTab == 0)
-        #expect(session.settings.fontSize == LettersDefaults.maxFontSize)
-        #expect(session.settings.theme == .auto)
 
         let fresh = SessionStore.load(from: dir.appending(path: "missing.json"))
         guard case .fresh = fresh.status else { Issue.record("unexpected status \(fresh.status)"); return }
         #expect(fresh.session.tabs.count == 1)
         #expect(fresh.session.tabs[0].content.isEmpty)
+    }
+}
+
+// MARK: - Settings
+
+@Test func settingsRoundTripAndTolerateInvalidValues() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "settings.json")
+        let original = Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit)
+        try SettingsStore.save(original, to: url)
+        #expect(SettingsStore.load(from: url) == original)
+
+        try Data(#"{ "font_size": 999, "theme": "bogus" }"#.utf8).write(to: url)
+        #expect(SettingsStore.load(from: url) == Settings(fontSize: LettersDefaults.maxFontSize))
     }
 }
 

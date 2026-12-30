@@ -13,6 +13,7 @@ enum MainMenu {
         if let updates = Updater.shared.makeMenuItem() { app.addItem(updates) }
         app.addItem(.separator())
         app.add("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: appDelegate)
+        app.add("Open Settings File", #selector(AppDelegate.openSettingsFile(_:)), target: appDelegate)
         app.addItem(.separator())
         NSApp.servicesMenu = app.addSubmenu("Services")
         app.addItem(.separator())
@@ -76,6 +77,10 @@ enum MainMenu {
         window.addItem(.separator())
         window.add("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         NSApp.windowsMenu = window
+
+        let help = main.addSubmenu("Help")
+        help.add("\(AppIdentity.name) Documentation", #selector(AppDelegate.showDocumentation(_:)), target: appDelegate)
+        NSApp.helpMenu = help
 
         return main
     }

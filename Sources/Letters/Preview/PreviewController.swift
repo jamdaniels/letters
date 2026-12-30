@@ -21,7 +21,7 @@ final class PreviewController: NSViewController, QLPreviewingController {
         view.subviews = []
         pane = nil
         guard !text.isEmpty else { return }
-        let settings = SessionStore.userSettings()
+        let settings = SettingsStore.userSettings()
         let style = EditorStyle(font: FontResolver.resolve(settings: settings).font, contentWidth: settings.contentWidth, spellcheck: false)
         let pane = EditorPane(tab: TabRecord(content: text, filePath: url.path), style: style, openFolder: nil, mode: .view)
         guard let textView = pane.textView else { return }

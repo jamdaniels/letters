@@ -94,13 +94,6 @@ public struct Settings: Equatable, Sendable {
         min(max(width, LettersDefaults.minContentWidth), LettersDefaults.maxContentWidth)
     }
 
-    /// The next wider or narrower width; full width comes after the widest one.
-    public func steppedContentWidth(wider: Bool) -> Int? {
-        guard let contentWidth else { return wider ? nil : LettersDefaults.maxContentWidth }
-        if wider, contentWidth >= LettersDefaults.maxContentWidth { return nil }
-        return Settings.clampContentWidth(contentWidth + (wider ? 1 : -1) * LettersDefaults.contentWidthStep)
-    }
-
     public static func clampFontSize(_ size: Int) -> Int {
         size <= 0 ? LettersDefaults.fontSize : min(max(size, LettersDefaults.minFontSize), LettersDefaults.maxFontSize)
     }

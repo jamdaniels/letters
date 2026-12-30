@@ -10,6 +10,7 @@ public struct PersistedTab: Equatable, Sendable {
     public var diskVersion: FileVersion?
     public var isPreview: Bool
     public var isImage: Bool
+    public var isReadOnly: Bool
     public var isMissingUnedited: Bool
 
     public init(
@@ -21,6 +22,7 @@ public struct PersistedTab: Equatable, Sendable {
         diskVersion: FileVersion? = nil,
         isPreview: Bool = false,
         isImage: Bool = false,
+        isReadOnly: Bool = false,
         isMissingUnedited: Bool = false
     ) {
         self.id = id
@@ -31,6 +33,7 @@ public struct PersistedTab: Equatable, Sendable {
         self.diskVersion = diskVersion
         self.isPreview = isPreview
         self.isImage = isImage
+        self.isReadOnly = isReadOnly
         self.isMissingUnedited = isMissingUnedited
     }
 
@@ -44,6 +47,7 @@ public struct PersistedTab: Equatable, Sendable {
             diskVersion: tab.diskVersion,
             isPreview: tab.isPreview,
             isImage: tab.isImage,
+            isReadOnly: tab.isReadOnly,
             isMissingUnedited: tab.isMissingUnedited
         )
     }
@@ -61,6 +65,7 @@ public struct PersistedTab: Equatable, Sendable {
             encoding: encoding,
             isPreview: isPreview,
             isImage: isImage,
+            isReadOnly: isReadOnly,
             isMissingUnedited: isMissingUnedited
         )
     }
@@ -76,6 +81,7 @@ extension PersistedTab: Codable {
         case disk_version
         case preview
         case image
+        case read_only
         case missing_unedited
     }
 
@@ -91,6 +97,7 @@ extension PersistedTab: Codable {
             diskVersion: try? c.decodeIfPresent(FileVersion.self, forKey: .disk_version),
             isPreview: (try? c.decodeIfPresent(Bool.self, forKey: .preview)) ?? false,
             isImage: (try? c.decodeIfPresent(Bool.self, forKey: .image)) ?? false,
+            isReadOnly: (try? c.decodeIfPresent(Bool.self, forKey: .read_only)) ?? false,
             isMissingUnedited: (try? c.decodeIfPresent(Bool.self, forKey: .missing_unedited)) ?? false
         )
     }
@@ -105,6 +112,7 @@ extension PersistedTab: Codable {
         try c.encodeIfPresent(diskVersion, forKey: .disk_version)
         if isPreview { try c.encode(true, forKey: .preview) }
         if isImage { try c.encode(true, forKey: .image) }
+        if isReadOnly { try c.encode(true, forKey: .read_only) }
         if isMissingUnedited { try c.encode(true, forKey: .missing_unedited) }
     }
 }
@@ -156,7 +164,6 @@ public struct SessionData: Equatable, Sendable {
 
     public var tabs: [PersistedTab]
     public var activeTab: Int
-    public var settings: Settings
     public var recentlyClosed: ClosedTabHistory
     public var window: WindowState
     /// Malformed tab and history entries dropped while decoding.
@@ -166,13 +173,11 @@ public struct SessionData: Equatable, Sendable {
     public init(
         tabs: [PersistedTab] = [],
         activeTab: Int = 0,
-        settings: Settings = Settings(),
         recentlyClosed: ClosedTabHistory = ClosedTabHistory(),
         window: WindowState = WindowState()
     ) {
         self.tabs = tabs.isEmpty ? [PersistedTab()] : tabs
         self.activeTab = min(max(0, activeTab), self.tabs.count - 1)
-        self.settings = settings
         self.recentlyClosed = recentlyClosed
         self.window = window
     }
@@ -190,7 +195,6 @@ extension SessionData: Codable {
         case version
         case tabs
         case active_tab
-        case settings
         case recently_closed
         case window
     }
@@ -210,7 +214,6 @@ extension SessionData: Codable {
         self.init(
             tabs: tabs,
             activeTab: (try? c.decodeIfPresent(Int.self, forKey: .active_tab)) ?? 0,
-            settings: (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings(),
             recentlyClosed: ClosedTabHistory(entries: history?.elements ?? []),
             window: (try? c.decodeIfPresent(WindowState.self, forKey: .window)) ?? WindowState()
         )
@@ -223,7 +226,6 @@ extension SessionData: Codable {
         try c.encode(Self.version, forKey: .version)
         try c.encode(tabs, forKey: .tabs)
         try c.encode(activeTab, forKey: .active_tab)
-        try c.encode(settings, forKey: .settings)
         try c.encode(recentlyClosed, forKey: .recently_closed)
         try c.encode(window, forKey: .window)
     }

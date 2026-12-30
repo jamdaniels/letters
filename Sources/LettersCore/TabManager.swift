@@ -127,7 +127,7 @@ public final class TabManager {
     /// Opens a document read from `url`: activates a tab already linked to it (without changing its text), reuses the
     /// active untouched `Untitled` tab, or appends a new tab. A preview also reuses the tab of the previous preview.
     @discardableResult
-    public func openLoadedFile(url: URL, document: LoadedDocument, preview: Bool = false) -> OpenFileOutcome {
+    public func openLoadedFile(url: URL, document: LoadedDocument, preview: Bool = false, isReadOnly: Bool = false) -> OpenFileOutcome {
         if let existing = indexOfTab(linkedTo: url) {
             activeIndex = existing
             if !preview { tabs[existing].keep() }
@@ -136,11 +136,11 @@ public final class TabManager {
         let previewIndex = preview ? tabs.firstIndex(where: \.isPreview) : nil
         if let index = previewIndex ?? (activeTab.isUntouchedUntitled ? activeIndex : nil) {
             let id = tabs[index].id
-            tabs[index] = TabRecord(url: url, document: document, id: id, isPreview: preview)
+            tabs[index] = TabRecord(url: url, document: document, id: id, isPreview: preview, isReadOnly: isReadOnly)
             activeIndex = index
             return .reused(id: id)
         }
-        tabs.append(TabRecord(url: url, document: document, isPreview: preview))
+        tabs.append(TabRecord(url: url, document: document, isPreview: preview, isReadOnly: isReadOnly))
         activeIndex = tabs.count - 1
         return .appended
     }

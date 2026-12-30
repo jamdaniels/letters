@@ -29,6 +29,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     /// The text until the editor exists, which then owns it.
     private var source: String
     private(set) var isReading: Bool
+    private let isReadOnly: Bool
 
     private var editorIfLoaded: LettersTextView?
     private var readerIfLoaded: MarkdownTextView?
@@ -42,10 +43,11 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         self.style = style
         self.source = tab.content
         self.file = tab.fileURL
-        self.isReading = mode == .view && tab.fileURL != nil && !tab.content.isEmpty
+        self.isReadOnly = tab.isReadOnly
+        self.isReading = tab.isReadOnly || (mode == .view && tab.fileURL != nil && !tab.content.isEmpty)
     }
 
-    var canRead: Bool { file != nil }
+    var canToggleReading: Bool { file != nil && !isReadOnly }
     var isMarkdown: Bool { kind == .markdown }
     var text: String { editorIfLoaded?.string ?? source }
 

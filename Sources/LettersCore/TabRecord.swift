@@ -76,6 +76,8 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     /// The file is an image: the tab has no text and is never saved. Kept with the tab, not derived from the name,
     /// so an image renamed to ".txt" can't be overwritten with text.
     public private(set) var isImage: Bool
+    /// The documentation inside the app: always shown in View mode and never saved.
+    public let isReadOnly: Bool
     /// The file is gone, and the text is as it was in the file. If the file comes back, the tab follows it.
     public private(set) var isMissingUnedited: Bool
 
@@ -89,13 +91,15 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
         encoding: TextEncoding = .utf8,
         isPreview: Bool = false,
         isImage: Bool = false,
+        isReadOnly: Bool = false,
         isMissingUnedited: Bool = false
     ) {
         self.id = id
         self.content = content
         self.filePath = filePath?.isEmpty == false ? filePath : nil
         self.isImage = self.filePath != nil && isImage
-        self.dirty = self.filePath != nil && !self.isImage && dirty
+        self.isReadOnly = self.filePath != nil && isReadOnly
+        self.dirty = self.filePath != nil && !self.isImage && !self.isReadOnly && dirty
         self.diskSnapshot = diskSnapshot
         self.diskVersion = diskVersion
         self.encoding = encoding
@@ -104,7 +108,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     }
 
     /// A clean tab linked to the document read from `url`.
-    public init(url: URL, document: LoadedDocument, id: UUID = UUID(), isPreview: Bool = false) {
+    public init(url: URL, document: LoadedDocument, id: UUID = UUID(), isPreview: Bool = false, isReadOnly: Bool = false) {
         self.init(
             id: id,
             content: document.text,
@@ -113,9 +117,15 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
             diskVersion: document.version,
             encoding: document.encoding,
             isPreview: isPreview,
-            isImage: document.isImage
+            isImage: document.isImage,
+            isReadOnly: isReadOnly
         )
     }
+
+    public var canSave: Bool { !isImage && !isReadOnly }
+
+    /// The file, if it is the user's own and not one inside the app.
+    public var userFileURL: URL? { isReadOnly ? nil : fileURL }
 
     /// The file's name, or for a scratchpad the start of its first line with text. Display only; never used for
     /// file identity.
@@ -219,7 +229,7 @@ public struct TabRecord: Equatable, Identifiable, Sendable {
     }
 
     private mutating func recomputeDirty() {
-        guard filePath != nil, !isImage else {
+        guard filePath != nil, !isImage, !isReadOnly else {
             dirty = false
             return
         }

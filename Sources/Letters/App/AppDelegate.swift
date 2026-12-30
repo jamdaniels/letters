@@ -2,11 +2,13 @@ import Cocoa
 import LettersCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost, SettingsWindowDelegate {
     /// Notes and loose files. Exists as long as the app runs; closing it only hides it.
     private var mainWindowController: MainWindowController?
     /// One window per open folder, and further windows without one.
     private var otherControllers: [MainWindowController] = []
+    private lazy var settingsController = SettingsController()
+    private var settingsWindowController: SettingsWindowController?
     private var pendingOpenURLs: [URL] = []
     /// Menus don't keep their delegate.
     private(set) lazy var recentsMenu = RecentsMenu(target: self)
@@ -14,18 +16,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(appDelegate: self)
 
+        settingsController.onChange = { [weak self] in self?.settingsDidChange($0) }
+
         let url = SessionStore.defaultSessionURL()
         let session = SessionStore.load(from: url)
-        let controller = MainWindowController(session: session, sessionURL: url)
+        let controller = MainWindowController(session: session, sessionURL: url, settings: settingsController.settings)
         controller.host = self
         mainWindowController = controller
         let restored = restoreFolderWindows() + restoreOtherWindows()
+        let urls = pendingOpenURLs + commandLineURLs()
+        pendingOpenURLs.removeAll()
+        if case .fresh = session.status, restored.isEmpty, urls.isEmpty { controller.openDocumentation() }
         if session.session.window.isOpen || restored.isEmpty { showMainWindow() }
         restored.forEach { $0.showWindow(nil) }
         ([controller] + restored).forEach { $0.didFinishLaunching() }
 
-        let urls = pendingOpenURLs + commandLineURLs()
-        pendingOpenURLs.removeAll()
         open(urls)
         NSApp.activate()
         Updater.shared.start()
@@ -84,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func makeController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) -> MainWindowController {
         let controller = MainWindowController(
-            session: session, sessionURL: sessionURL, folder: folder, isMain: false, sharedSettings: mainWindowController?.settings
+            session: session, sessionURL: sessionURL, folder: folder, isMain: false, settings: settingsController.settings
         )
         controller.host = self
         otherControllers.append(controller)
@@ -122,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Opens a window at its last place, or slightly below the frontmost one.
     private func openController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) {
-        let previous = NSApp.mainWindow
+        let previous = activeController.flatMap { $0.isOpen ? $0.window : nil }
         let controller = makeController(session: session, sessionURL: sessionURL, folder: folder)
         if session.session.window.frame == nil, let window = controller.window, let previous {
             window.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 28, y: previous.frame.maxY - 28))
@@ -133,8 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         try? controller.flushSession()
     }
 
-    func settingsDidChange(_ settings: Settings, in controller: MainWindowController) {
-        for other in controllers where other !== controller { other.adopt(settings) }
+    /// From a window, the Settings window or `settings.json`. Whoever has these settings already ignores them.
+    func settingsDidChange(_ settings: Settings) {
+        settingsController.save(settings)
+        controllers.forEach { $0.adopt(settings) }
+        settingsWindowController?.update(settings: settings)
     }
 
     func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws {
@@ -215,7 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showMainWindow() }
+        // The Settings window alone doesn't count.
+        if !flag || !controllers.contains(where: \.isOpen) { showMainWindow() }
         return true
     }
 
@@ -296,11 +305,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         controller?.openFiles(urls: [url])
     }
 
+    @objc func showDocumentation(_ sender: Any?) {
+        showActiveWindow()?.openDocumentation()
+    }
+
     @objc func showSettings(_ sender: Any?) {
-        showActiveWindow()?.toggleSettings()
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController(settings: settingsController.settings)
+            settingsWindowController?.delegate = self
+        }
+        settingsWindowController?.showWindow(sender)
+    }
+
+    @objc func openSettingsFile(_ sender: Any?) {
+        settingsController.createFileIfMissing()
+        openFile(settingsController.url)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        activeController?.window?.attachedSheet == nil
+        if menuItem.action == #selector(showSettings(_:)) { return true }
+        return activeController?.window?.attachedSheet == nil
     }
 }
