@@ -78,7 +78,7 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
 
         // From a version without color themes.
         try Data(#"{ "theme": "light" }"#.utf8).write(to: url)
-        #expect(SettingsStore.load(from: url) == Settings(theme: .light, colorTheme: .letters))
+        #expect(SettingsStore.load(from: url) == Settings(theme: .light, colorTheme: .default))
     }
 }
 

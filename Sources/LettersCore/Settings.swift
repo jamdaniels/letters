@@ -34,7 +34,7 @@ public enum ThemePref: String, CaseIterable, Codable, Sendable {
 
 /// Colors for light and dark mode; `ThemePref` chooses between the two.
 public enum ColorTheme: String, CaseIterable, Codable, Sendable {
-    case letters
+    case `default`
     case github
     case one
     case catppuccin
@@ -84,7 +84,7 @@ public struct Settings: Equatable, Sendable {
 
     public init(
         theme: ThemePref = .auto,
-        colorTheme: ColorTheme = .letters,
+        colorTheme: ColorTheme = .default,
         fontSize: Int = LettersDefaults.fontSize,
         fontPreset: FontPreset = .sans,
         customFont: String = "",
@@ -138,7 +138,7 @@ extension Settings: Codable {
         }
         self.init(
             theme: string(.theme).flatMap(ThemePref.init) ?? .auto,
-            colorTheme: string(.color_theme).flatMap(ColorTheme.init) ?? .letters,
+            colorTheme: string(.color_theme).flatMap(ColorTheme.init) ?? .default,
             fontSize: size(.font_size) ?? LettersDefaults.fontSize,
             fontPreset: string(.font_preset).flatMap(FontPreset.init) ?? .sans,
             customFont: string(.custom_font) ?? "",

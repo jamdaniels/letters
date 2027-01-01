@@ -46,7 +46,7 @@ enum DocumentKind: Equatable {
     }
 }
 
-/// Muted code colors on top of HighlightKit's tokens.
+/// The theme's code colors on top of HighlightKit's tokens.
 enum CodeHighlighter {
     enum Role: Sendable {
         case comment, keyword, string, number, type

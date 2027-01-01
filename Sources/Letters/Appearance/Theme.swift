@@ -3,7 +3,7 @@ import LettersCore
 
 enum Palette {
     /// The colors below look it up whenever they are drawn, so text and views that have them only need to be drawn again.
-    nonisolated(unsafe) static var theme = ColorTheme.letters
+    nonisolated(unsafe) static var theme = ColorTheme.default
 
     static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
         let r = CGFloat((hex >> 16) & 0xFF) / 255.0

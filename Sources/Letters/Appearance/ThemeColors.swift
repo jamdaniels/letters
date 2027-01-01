@@ -21,19 +21,19 @@ struct ThemeColors: Sendable {
 extension ColorTheme {
     func colors(isDark: Bool) -> ThemeColors {
         switch (self, isDark) {
-        case (.letters, false): ThemeColors(
+        case (.default, false): ThemeColors(
             bg: 0xFAF9F7,
             text: .init(primary: 0x1F2024, secondary: 0x656870, muted: 0x6A6D76, placeholder: 0x6E727D),
             highContrastText: .init(primary: 0x1F2024, secondary: 0x47494F, muted: 0x4F5158, placeholder: 0x52555D),
             raised: 0xE6E5E3, highContrastRaised: 0xFFFFFF,
-            keyword: 0x8A4A6C, string: 0x526C3D, number: 0x95572B, type: 0x3D6080
+            keyword: 0x9E3169, string: 0x447020, number: 0xA0500F, type: 0x25629C
         )
-        case (.letters, true): ThemeColors(
+        case (.default, true): ThemeColors(
             bg: 0x1E1F22,
             text: .init(primary: 0xE8EAEE, secondary: 0x9A9EA7, muted: 0x898C95, placeholder: 0x838790),
             highContrastText: .init(primary: 0xE8EAEE, secondary: 0xB8BAC1, muted: 0xADAFB5, placeholder: 0xA6A9B0),
             raised: 0x4E5053, highContrastRaised: 0x6D6E71,
-            keyword: 0xCBA3BA, string: 0xAABD92, number: 0xD4A985, type: 0x97B4CD
+            keyword: 0xE096C0, string: 0xA9CC7E, number: 0xE9A76A, type: 0x82B6E6
         )
         // GitHub Light Default and GitHub Dark Default.
         case (.github, false): ThemeColors(

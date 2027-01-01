@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite(.serialized)
 final class ThemeTests {
-    isolated deinit { Palette.theme = .letters }
+    isolated deinit { Palette.theme = .default }
 
     private func contrast(_ a: UInt32, _ b: UInt32) -> Double {
         func luminance(_ color: UInt32) -> Double {
@@ -35,7 +35,7 @@ final class ThemeTests {
     /// Text and views keep their colors when the theme changes, so the same color must give another value.
     @Test func colorsFollowTheTheme() throws {
         let appearance = try #require(NSAppearance(named: .darkAqua))
-        for theme in ColorTheme.allCases + [.letters] {
+        for theme in ColorTheme.allCases + [.default] {
             Palette.theme = theme
             let color = NSColor(cgColor: Palette.cgColor(Palette.bg, for: appearance))
             #expect(color == Palette.srgb(theme.colors(isDark: true).bg))
@@ -47,9 +47,9 @@ final class ThemeTests {
         let store = DiagramStore()
         store.executable = DiagramTests.executable
         // Other tests can change the theme during an await.
-        Palette.theme = .letters
+        Palette.theme = .default
         await store.load([source])
-        Palette.theme = .letters
+        Palette.theme = .default
         #expect(store.diagram(for: source) != nil)
         Palette.theme = .gruvbox
         #expect(!store.isKnown(source))
