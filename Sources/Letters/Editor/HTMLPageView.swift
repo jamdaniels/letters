@@ -45,7 +45,9 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         guard reload || files.text != text || files.page != file else { return }
         files.text = text
         files.page = file
-        drawsBackground = !files.isSVG
+        // An SVG lies on the window's own background, also below the title bar and when the theme changes. WebKit has no
+        // public setting for that; without this one, the SVG would be on white or dark gray.
+        if responds(to: Selector(("_setDrawsBackground:"))) { setValue(!files.isSVG, forKey: "drawsBackground") }
         missingQuery = nil
         crashReloads = 0
         lastCrashTime = nil
@@ -57,15 +59,6 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
             configuration.userContentController.add(rules)
             // Reloading keeps the scroll position.
             if let url, isPage(url) { self.reload() } else { load(URLRequest(url: files.pageURL)) }
-        }
-    }
-
-    /// An SVG lies on the window's own background, also below the title bar and when the theme changes. WebKit has no public
-    /// setting for that; without this one, the SVG would be on white or dark gray.
-    private var drawsBackground = true {
-        didSet {
-            guard drawsBackground != oldValue, responds(to: Selector(("_setDrawsBackground:"))) else { return }
-            setValue(drawsBackground, forKey: "drawsBackground")
         }
     }
 

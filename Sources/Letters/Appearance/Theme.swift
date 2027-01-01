@@ -26,28 +26,28 @@ enum Palette {
 
     /// A color of the current theme.
     private static func themed(
-        _ color: KeyPath<ThemeColors, UInt32> & Sendable, highContrast: KeyPath<ThemeColors, UInt32> & Sendable,
+        _ color: @escaping @Sendable (ThemeColors) -> UInt32, highContrast: (@Sendable (ThemeColors) -> UInt32)? = nil,
         alpha: CGFloat = 1, highContrastAlpha: CGFloat = 1
     ) -> NSColor {
         dynamic { isDark, isHighContrast in
-            let colors = theme.colors(isDark: isDark)
-            return srgb(colors[keyPath: isHighContrast ? highContrast : color], alpha: isHighContrast ? highContrastAlpha : alpha)
+            let value = isHighContrast ? highContrast ?? color : color
+            return srgb(value(theme.colors(isDark: isDark)), alpha: isHighContrast ? highContrastAlpha : alpha)
         }
     }
-
-    private static func themed(_ color: KeyPath<ThemeColors, UInt32> & Sendable) -> NSColor { themed(color, highContrast: color) }
 
     /// Black in light mode, white in dark mode.
     private static func overlay(light: CGFloat, dark: CGFloat, highContrastLight: CGFloat, highContrastDark: CGFloat) -> NSColor {
         dynamic { isDark, isHighContrast in
-            NSColor(white: isDark ? 1 : 0, alpha: isDark ? isHighContrast ? highContrastDark : dark : isHighContrast ? highContrastLight : light)
+            isDark
+                ? NSColor(white: 1, alpha: isHighContrast ? highContrastDark : dark)
+                : NSColor(white: 0, alpha: isHighContrast ? highContrastLight : light)
         }
     }
 
     static let bg = themed(\.bg)
 
     /// Over the sidebar's glass, to keep its text readable on any desktop, and over the title bar's blur.
-    static let glassTint = themed(\.bg, highContrast: \.bg, alpha: 0.7, highContrastAlpha: 0.9)
+    static let glassTint = themed(\.bg, alpha: 0.7, highContrastAlpha: 0.9)
 
     /// Fill of flat buttons and selected files.
     static let tabTrack = overlay(light: 0.06, dark: 0.07, highContrastLight: 0.12, highContrastDark: 0.14)

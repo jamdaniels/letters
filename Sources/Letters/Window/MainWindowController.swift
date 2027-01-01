@@ -959,8 +959,6 @@ final class MainWindowController: NSWindowController,
         settings = newSettings
         if settings.theme != old.theme || settings.colorTheme != old.colorTheme {
             applyTheme()
-        }
-        if settings.colorTheme != old.colorTheme {
             // All of the window, also the title bar.
             window?.contentView?.superview?.redraw()
         }

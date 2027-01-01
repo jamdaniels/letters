@@ -325,7 +325,6 @@ private struct SettingsView: View {
 /// A card for each theme, with its colors in the current mode.
 private struct ThemePicker: View {
     private static let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    private static let dotSize: CGFloat = 13
 
     @Binding var selection: ColorTheme
     @Environment(\.colorScheme) private var colorScheme
@@ -378,7 +377,7 @@ private struct ThemePicker: View {
                         .fill(Color(nsColor: Palette.srgb(color)))
                         // Sets it apart from the one below.
                         .overlay(Circle().inset(by: -0.5).stroke(background, lineWidth: 1))
-                        .frame(width: Self.dotSize, height: Self.dotSize)
+                        .frame(width: 13, height: 13)
                 }
             }
         }
