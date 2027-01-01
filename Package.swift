@@ -6,10 +6,6 @@ let package = Package(
     platforms: [
         .macOS("26.0"),
     ],
-    products: [
-        .executable(name: "letters", targets: ["Letters"]),
-        .executable(name: "LettersDiagrams", targets: ["LettersDiagrams"]),
-    ],
     dependencies: [
         .package(url: "https://github.com/PhraseHQ/HighlightKit.git", exact: "0.2.0"),
         .package(url: "https://github.com/PhraseHQ/SwaTex.git", exact: "0.6.0"),
@@ -18,8 +14,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "LettersCore",
-            path: "Sources/LettersCore"
+            name: "LettersCore"
         ),
         .executableTarget(
             name: "Letters",
@@ -28,7 +23,6 @@ let package = Package(
                 .product(name: "SwaTexRender", package: "SwaTex"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            path: "Sources/Letters",
             linkerSettings: [
                 // Contents/Frameworks, from the app and from the Quick Look extension, which is the same program.
                 .unsafeFlags([
@@ -39,18 +33,15 @@ let package = Package(
         ),
         .executableTarget(
             name: "LettersDiagrams",
-            dependencies: ["LettersCore", .product(name: "MermaidRender", package: "MermaidKit")],
-            path: "Sources/LettersDiagrams"
+            dependencies: ["LettersCore", .product(name: "MermaidRender", package: "MermaidKit")]
         ),
         .testTarget(
             name: "LettersTests",
-            dependencies: ["LettersCore"],
-            path: "Tests/LettersTests"
+            dependencies: ["LettersCore"]
         ),
         .testTarget(
             name: "LettersAppTests",
-            dependencies: ["Letters", "LettersDiagrams"],
-            path: "Tests/LettersAppTests"
+            dependencies: ["Letters", "LettersDiagrams"]
         ),
     ]
 )

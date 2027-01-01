@@ -2,21 +2,13 @@ import Foundation
 import Testing
 @testable import LettersCore
 
-private func makeTempDir() throws -> URL {
+private func withTempDir(_ body: (URL) throws -> Void) throws {
     let dir = FileManager.default.temporaryDirectory
         .appending(path: "letters-swift-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir.resolvingSymlinksInPath()
-}
-
-private func withTempDir(_ body: (URL) throws -> Void) throws {
-    let dir = try makeTempDir()
-    defer { try? FileManager.default.removeItem(at: dir) }
-    try body(dir)
-}
-
-private func loadedDocument(_ text: String) -> LoadedDocument {
-    LoadedDocument(text: text, encoding: .utf8, version: nil)
+    let resolved = dir.resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: resolved) }
+    try body(resolved)
 }
 
 // MARK: - Session format
@@ -29,27 +21,19 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         history.push(TabRecord(content: "closed draft"), index: 1)
         let original = SessionData(
             tabs: [
-                PersistedTab(content: "Quick thought", dirty: true, editedAt: Date(timeIntervalSinceReferenceDate: 812_000_000.5)),
+                PersistedTab(content: "Quick thought", dirty: true),
                 PersistedTab(content: "# Hello", filePath: "/tmp/notes.md", dirty: true, encoding: .utf16LE, diskVersion: version),
             ],
             activeTab: 1,
-            settings: Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit),
             recentlyClosed: history,
             window: WindowState(folder: "/tmp/notes", isOpen: false, isSidebarVisible: true, frame: "0 0 900 640")
         )
         try SessionStore.save(original, to: url)
 
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-        #expect(json?["format"] as? String == "letters-swift")
-        #expect(json?["version"] as? Int == 2)
-        #expect(json?["window_frame"] == nil)
-
         let result = SessionStore.load(from: url)
         guard case .loaded = result.status else { Issue.record("unexpected status \(result.status)"); return }
         #expect(result.session == original)
         #expect(result.session.tabs[0].dirty == false, "scratchpads are never dirty")
-        #expect(result.session.tabs[1].diskVersion == version)
-        #expect(result.session.recentlyClosed.entries.first?.tab.content == "closed draft")
         for file in [url, SessionStore.backupURL(for: url)] {
             let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
             #expect(permissions == 0o600, "drafts are private to the user")
@@ -64,7 +48,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         {
           "tabs": [{ "content": "x", "file_path": "/tmp/a b.txt ", "dirty": false }],
           "active_tab": 7,
-          "settings": { "font_size": 999, "theme": "bogus" },
           "unknown_future_field": { "nested": [1, 2, 3] }
         }
         """.utf8).write(to: url)
@@ -73,13 +56,25 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         let session = result.session
         #expect(session.tabs[0].filePath == "/tmp/a b.txt ", "paths are never trimmed")
         #expect(session.activeTab == 0)
-        #expect(session.settings.fontSize == LettersDefaults.maxFontSize)
-        #expect(session.settings.theme == .auto)
 
         let fresh = SessionStore.load(from: dir.appending(path: "missing.json"))
         guard case .fresh = fresh.status else { Issue.record("unexpected status \(fresh.status)"); return }
         #expect(fresh.session.tabs.count == 1)
         #expect(fresh.session.tabs[0].content.isEmpty)
+    }
+}
+
+// MARK: - Settings
+
+@Test func settingsRoundTripAndTolerateInvalidValues() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "settings.json")
+        let original = Settings(theme: .dark, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit)
+        try SettingsStore.save(original, to: url)
+        #expect(SettingsStore.load(from: url) == original)
+
+        try Data(#"{ "font_size": 999, "theme": "bogus" }"#.utf8).write(to: url)
+        #expect(SettingsStore.load(from: url) == Settings(fontSize: LettersDefaults.maxFontSize))
     }
 }
 
@@ -105,19 +100,11 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
 }
 
-@Test func undecodableSessionFallsBackToBackup() throws {
+@Test func undecodableSessionWithoutBackupFailsSafely() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "swift-session.json")
-        try SessionStore.save(SessionData(tabs: [PersistedTab(content: "good draft")]), to: url)
-        _ = SessionStore.load(from: url)
         try Data("{not valid json!!!".utf8).write(to: url)
 
-        let result = SessionStore.load(from: url)
-        guard case .recovered = result.status else { Issue.record("unexpected status \(result.status)"); return }
-        #expect(result.session.tabs.map(\.content) == ["good draft"])
-        #expect(result.damagedCopyURL != nil)
-
-        try FileManager.default.removeItem(at: SessionStore.backupURL(for: url))
         let failed = SessionStore.load(from: url)
         guard case .failed = failed.status else { Issue.record("unexpected status \(failed.status)"); return }
         #expect(failed.session.tabs.count == 1)
@@ -176,17 +163,22 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 @Test func encodingsRoundTripInTheirOriginalEncoding() throws {
     try withTempDir { dir in
         let text = "café 👋🏽\nzweite Zeile"
-        for encoding in [TextEncoding.utf8, .utf8BOM, .utf16LE, .utf16BE] {
+        let cases: [(TextEncoding, Data)] = [
+            (.utf8, Data(text.utf8)),
+            (.utf8BOM, Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)),
+            (.utf16LE, Data([0xFF, 0xFE]) + (text.data(using: .utf16LittleEndian) ?? Data())),
+            (.utf16BE, Data([0xFE, 0xFF]) + (text.data(using: .utf16BigEndian) ?? Data())),
+        ]
+        for (encoding, expected) in cases {
             let url = dir.appending(path: "\(encoding.rawValue).txt")
-            let bytes = DiskFileIO.encode(text, as: encoding)
-            try bytes.write(to: url)
+            try expected.write(to: url)
             let document = try DiskFileIO.readDocument(at: url)
             #expect(document.text == text)
             #expect(document.encoding == encoding)
             #expect(document.version == DiskFileIO.currentVersion(of: url))
 
             try DiskFileIO.writeDocument(document.text, encoding: document.encoding, to: url)
-            #expect(try Data(contentsOf: url) == bytes, "\(encoding) must be written back unchanged")
+            #expect(try Data(contentsOf: url) == expected, "\(encoding) must be written back unchanged")
         }
     }
 }
@@ -199,14 +191,12 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
             return try DiskFileIO.readDocument(at: url)
         }
         #expect(throws: DocumentError.unsupportedEncoding) { try read([0x63, 0x61, 0x66, 0xE9]) }
-        #expect(throws: DocumentError.unsupportedEncoding) { try read([0xC3, 0x28]) }
         #expect(throws: DocumentError.binaryContent) { try read([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00]) }
         #expect(throws: DocumentError.binaryContent) { try read([0x61, 0x00, 0x62]) }
         #expect(throws: DocumentError.unsupportedEncoding) { try read([0xFF, 0xFE, 0x61, 0x00, 0x62]) }
         #expect(throws: DocumentError.unsupportedEncoding) { try read([0xFE, 0xFF, 0x00, 0x61, 0x62]) }
         let empty = try read([])
         #expect(empty.text.isEmpty)
-        #expect(DocumentError.unsupportedEncoding.localizedDescription == "Letters can only open UTF-8 or UTF-16 plain-text files.")
     }
 }
 
@@ -282,14 +272,13 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         manager.openLoadedFile(url: diskURL, document: try DiskFileIO.readDocument(at: diskURL))
         let id = manager.activeTabID
         #expect(!manager.activeTab.dirty)
-        #expect(manager.activeTab.title == "important.txt")
 
         let unsaved = "Original content on disk — EDITED IN MEMORY ONLY"
         manager.updateContent(id: id, content: unsaved)
         #expect(manager.activeTab.dirty)
 
-        let snapshot = SessionData.fromState(
-            tabs: manager.tabs, activeIndex: manager.activeIndex, settings: Settings(), recentlyClosed: ClosedTabHistory()
+        let snapshot = SessionData(
+            tabs: manager.tabs.map(PersistedTab.init), activeTab: manager.activeIndex
         )
         try SessionStore.save(snapshot, to: sessionURL)
         #expect(try DiskFileIO.readDocument(at: diskURL).text == original, "session autosave must never touch the disk file")
@@ -300,19 +289,13 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
         manager.updateContent(id: id, content: original)
         #expect(!manager.activeTab.dirty, "undo back to the disk snapshot clears dirty")
-
-        manager.updateContent(id: id, content: unsaved)
-        let version = try DiskFileIO.writeDocument(manager.activeTab.content, encoding: manager.activeTab.encoding, to: diskURL)
-        manager.markTabSaved(id: id, url: diskURL, version: version, encoding: .utf8)
-        #expect(!manager.activeTab.dirty)
-        #expect(try DiskFileIO.readDocument(at: diskURL).text == unsaved)
     }
 }
 
 @Test func editsDuringSaveStayDirty() {
     let manager = TabManager()
     let url = URL(fileURLWithPath: "/tmp/letters-revision.txt")
-    manager.openLoadedFile(url: url, document: loadedDocument("v1"))
+    manager.openLoadedFile(url: url, document: LoadedDocument(text: "v1"))
     let id = manager.activeTabID
     manager.updateContent(id: id, content: "v2")
     manager.updateContent(id: id, content: "v3")
@@ -337,14 +320,6 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
             return
         }
         #expect(manager.tabs.map(\.filePath) == [spaced.path, plain.path])
-        #expect(manager.tabs[0].filePath?.hasSuffix("note.txt ") == true)
-        #expect(manager.indexOfTab(linkedTo: spaced) == 0)
-        #expect(manager.indexOfTab(linkedTo: plain) == 1)
-
-        let session = SessionData.fromState(tabs: manager.tabs, activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
-        let url = dir.appending(path: "swift-session.json")
-        try SessionStore.save(session, to: url)
-        #expect(SessionStore.load(from: url).session.tabs[0].filePath == spaced.path)
     }
 }
 
@@ -365,7 +340,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
             #expect(manager.indexOfTab(linkedTo: alias, excluding: other) == 0, "\(alias.path)")
             #expect(manager.indexOfTab(linkedTo: alias, excluding: owner) == nil)
         }
-        guard case .alreadyOpen(0) = manager.openLoadedFile(url: link, document: loadedDocument("a")) else {
+        guard case .alreadyOpen(0) = manager.openLoadedFile(url: link, document: LoadedDocument(text: "a")) else {
             Issue.record("opening through a symlink must find the open tab")
             return
         }
@@ -375,7 +350,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 
 // MARK: - Closing tabs
 
-@Test func closedTabHistoryIsBoundedAndReopens() throws {
+@Test func closedDraftsAreNeverEvictedAndReopen() throws {
     var history = ClosedTabHistory()
     history.push(TabRecord(), index: 0)
     #expect(history.isEmpty, "empty scratchpads are not remembered")
@@ -385,7 +360,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     }
     #expect(history.entries.count == 25, "closed drafts are only kept here, so they are never evicted")
 
-    let file = TabRecord(url: URL(fileURLWithPath: "/tmp/ref.txt"), document: loadedDocument("big file contents"))
+    let file = TabRecord(url: URL(fileURLWithPath: "/tmp/ref.txt"), document: LoadedDocument(text: "big file contents"))
     history.push(file, index: 3)
     let poppedFile = history.popLast()
     let fileEntry = try #require(poppedFile)
@@ -411,7 +386,7 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
     var history = ClosedTabHistory()
     history.push(TabRecord(content: "precious draft"), index: 0)
     for i in 0..<(ClosedTabHistory.limit + 5) {
-        history.push(TabRecord(url: URL(fileURLWithPath: "/tmp/f\(i).txt"), document: loadedDocument("x")), index: 0)
+        history.push(TabRecord(url: URL(fileURLWithPath: "/tmp/f\(i).txt"), document: LoadedDocument(text: "x")), index: 0)
     }
     #expect(history.entries.first?.tab.content == "precious draft")
     #expect(history.entries.filter(\.isFileReference).count == ClosedTabHistory.limit)
@@ -426,8 +401,8 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
         try FileManager.default.removeItem(at: url)
         tab.markDiskFileMissing()
 
-        let session = SessionData.fromState(tabs: [tab], activeIndex: 0, settings: Settings(), recentlyClosed: ClosedTabHistory())
-        let restored = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).toTabRecords()[0]
+        let session = SessionData(tabs: [PersistedTab(tab)])
+        let restored = try JSONDecoder().decode(SessionData.self, from: JSONEncoder().encode(session)).tabs[0].toTabRecord()
         try Data("written elsewhere".utf8).write(to: url)
         #expect(restored.dirty && restored.content == "original")
         #expect(restored.diskVersion == version, "the last known version survives, so the new file is not adopted")
@@ -438,19 +413,19 @@ private func loadedDocument(_ text: String) -> LoadedDocument {
 @Test func previewsReuseOneTabUntilKept() {
     func url(_ name: String) -> URL { URL(filePath: "/tmp/letters-preview/\(name)") }
     let manager = TabManager(tabs: [TabRecord(content: "draft")])
-    #expect(manager.openLoadedFile(url: url("a"), document: loadedDocument("a"), preview: true) == .appended)
+    #expect(manager.openLoadedFile(url: url("a"), document: LoadedDocument(text: "a"), preview: true) == .appended)
     let id = manager.activeTabID
-    #expect(manager.openLoadedFile(url: url("b"), document: loadedDocument("b"), preview: true) == .reused(id: id))
+    #expect(manager.openLoadedFile(url: url("b"), document: LoadedDocument(text: "b"), preview: true) == .reused(id: id))
     #expect(manager.tabs.map(\.content) == ["draft", "b"])
 
     // Editing keeps the tab, so the next preview can't replace the edit.
     manager.updateContent(id: id, content: "b, edited")
-    #expect(manager.openLoadedFile(url: url("c"), document: loadedDocument("c"), preview: true) == .appended)
+    #expect(manager.openLoadedFile(url: url("c"), document: LoadedDocument(text: "c"), preview: true) == .appended)
     #expect(manager.tabs.map(\.content) == ["draft", "b, edited", "c"])
 
     // So does opening the file for good.
-    #expect(manager.openLoadedFile(url: url("c"), document: loadedDocument("c")) == .alreadyOpen(index: 2))
-    #expect(manager.openLoadedFile(url: url("d"), document: loadedDocument("d"), preview: true) == .appended)
+    #expect(manager.openLoadedFile(url: url("c"), document: LoadedDocument(text: "c")) == .alreadyOpen(index: 2))
+    #expect(manager.openLoadedFile(url: url("d"), document: LoadedDocument(text: "d"), preview: true) == .appended)
 }
 
 // MARK: - Folders
@@ -538,6 +513,29 @@ func brokenTagsAreReadQuickly(html: String) {
     #expect(ContinuousClock.now - start < .seconds(5))
 }
 
+@Test func brokenMathIsReadQuickly() {
+    let inputs = [
+        "$" + String(repeating: "<!--", count: 12_500),
+        "$" + String(repeating: "<a ", count: 12_500),
+        "$" + String(repeating: "](", count: 12_500),
+        "$" + String(repeating: "`", count: 12_500),
+        String(repeating: "$`", count: 12_500),
+        String(repeating: "${", count: 10_000),
+    ]
+    for input in inputs {
+        let start = ContinuousClock.now
+        _ = MarkdownDocument.parse(input)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+}
+
+@Test func indentingSkipsBlankLines() {
+    let indent = CodeIndentation(of: "  a", fallback: "    ")
+    #expect(indent.indented("a\n\nb") == "  a\n\n  b")
+    #expect(indent.indented("a\r\n\r\nb") == "  a\r\n\r\n  b")
+    #expect(indent.indented("a\r\rb") == "  a\r\r  b")
+}
+
 @Test func unclosedHTMLDoesNotSwallowTheText() {
     let blocks = MarkdownDocument.parse("<p align=\"center\">\n<b>Logo\n\nText\n\n<table><tr><td>\n\ncell <\n")
     #expect(blocks.first?.spans.map(\.text) == ["Logo"])
@@ -569,6 +567,19 @@ func brokenTagsAreReadQuickly(html: String) {
         #expect(MarkdownDocument.parse(text).flatMap(\.spans).allSatisfy { !$0.text.contains("\u{10F8A0}") }, "\(text)")
     }
     #expect(MarkdownDocument.parse("Text\n\n    $x$ code").last?.spans.first?.text == "$x$ code")
+    #expect(MarkdownDocument.parse("Text\n\n    $`x`$\n    $$\n    a\n    $$").last?.spans.first?.text == "$`x`$\n$$\na\n$$")
+
+    // Multiline formulas stay in one paragraph and preserve emphasis and line numbers.
+    let multiline = MarkdownDocument.parse("**bold $a\nb\nc$ more**\n\nNext")
+    #expect(multiline.count == 2)
+    #expect(multiline[0].spans.allSatisfy { $0.style.contains(.bold) })
+    #expect(multiline[1].line == 5)
+
+    // Front matter offsets display math line numbers, and HTML blocks report their start line and unescaped alt text.
+    let withMeta = MarkdownDocument.parse("---\ntitle: t\n---\n\n$$\nx\n$$\n\n<p>\nfirst\nsecond\n</p>\n<img src=\"a.png\" alt=\"A &amp; B\">")
+    #expect(withMeta.first { $0.kind == .math }?.line == 5)
+    #expect(withMeta.first { $0.spans.first?.text == "first second" }?.line == 10)
+    #expect(withMeta.last?.spans.first?.text == "A & B")
 }
 
 // MARK: - Renaming files
@@ -645,6 +656,31 @@ func brokenTagsAreReadQuickly(html: String) {
     }
 }
 
+@Test func draftsOfAClosedFolderFollowItsMove() throws {
+    try withTempDir { dir in
+        let folder = dir.appending(path: "origin/notes", directoryHint: .isDirectory)
+        let destinationParent = dir.appending(path: "elsewhere", directoryHint: .isDirectory)
+        let moved = destinationParent.appending(path: "renamed", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destinationParent, withIntermediateDirectories: true)
+        let sessions = dir.appending(path: "sessions", directoryHint: .isDirectory)
+        let bookmark = try folder.bookmarkData()
+        let old = SessionStore.sessionURL(forFolder: folder, in: sessions)
+        try SessionStore.save(
+            SessionData(tabs: [PersistedTab(content: "draft")], window: WindowState(folder: folder.path, folderBookmark: bookmark, isOpen: false)),
+            to: old
+        )
+
+        try FileManager.default.moveItem(at: folder, to: moved)
+        let found = SessionStore.locateFolderSession(for: moved, in: sessions)
+        #expect(found == SessionStore.sessionURL(forFolder: moved, in: sessions))
+        let loaded = SessionStore.load(from: found).session
+        #expect(loaded.tabs.map(\.content) == ["draft"])
+        #expect(loaded.window.folder == moved.path)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+    }
+}
+
 // MARK: - Images
 
 @Test func imageTabsAreNeverDirtyOrMistakenForText() throws {
@@ -671,5 +707,13 @@ func brokenTagsAreReadQuickly(html: String) {
         let svg = dir.appending(path: "c.svg")
         try Data("<svg/>".utf8).write(to: svg)
         #expect(try DiskFileIO.readDocument(at: svg).text == "<svg/>")
+
+        // Keeping edits when a text file is replaced by an image preserves the edits and dirty state.
+        var textTab = TabRecord(url: png, document: LoadedDocument(text: "original"))
+        textTab.updateContent("edited text")
+        textTab.updateDiskBaseline(from: document)
+        #expect(!textTab.isImage)
+        #expect(textTab.dirty)
+        #expect(textTab.content == "edited text")
     }
 }

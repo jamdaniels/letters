@@ -9,7 +9,7 @@ private extension NSToolbarItem.Identifier {
 
 private extension TabPresentation {
     init(_ tab: TabRecord) {
-        self.init(id: tab.id, title: tab.title, filePath: tab.filePath, isDirty: tab.dirty, isPreview: tab.isPreview, canSave: !tab.isImage)
+        self.init(id: tab.id, title: tab.title, filePath: tab.userFileURL?.path, isDirty: tab.dirty, isPreview: tab.isPreview, canSave: tab.canSave)
     }
 }
 
@@ -22,7 +22,8 @@ protocol MainWindowHost: AnyObject {
     /// Puts a file or folder at the top of File > Open Recent.
     func noteRecent(_ url: URL)
     /// Settings are shared by all windows.
-    func settingsDidChange(_ settings: Settings, in controller: MainWindowController)
+    func settingsDidChange(_ settings: Settings)
+    func showSettings(_ sender: Any?)
     /// Moves the notes of a closing window without a folder to the main window, and saves them there.
     /// Unless `mustSave`, the notes are taken over even if they can't be saved.
     func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws
@@ -44,7 +45,6 @@ final class MainWindowController: NSWindowController,
                                   TabBarViewDelegate,
                                   FindBarViewDelegate,
                                   QuickOpenViewDelegate,
-                                  SettingsPopoverDelegate,
                                   SidebarDelegate,
                                   DocumentControllerDelegate {
     private static let frameAutosaveName = "LettersMainWindow"
@@ -60,7 +60,7 @@ final class MainWindowController: NSWindowController,
     private let tabManager: TabManager
     private let documents: DocumentController
     private lazy var autosaver = makeAutosaver()
-    private(set) var settings: Settings
+    private var settings: Settings
     private var editorFont: NSFont
     private var windowState: WindowState
     /// Set while the window closes although its session can't be saved.
@@ -97,8 +97,6 @@ final class MainWindowController: NSWindowController,
     private let quickOpenView: QuickOpenView
     /// Files shown in this window, the last one first.
     private var shownFiles: [URL] = []
-    private weak var sidebarToggle: NSView?
-    private let settingsPopover: SettingsPopoverController
 
     private var currentFindResult: FindResult = .empty
     private var isFindVisible: Bool { !findBarView.isHidden }
@@ -109,9 +107,7 @@ final class MainWindowController: NSWindowController,
     private var mountedPaneID: UUID?
     private let imageView = ImageDocumentView()
 
-    /// `sharedSettings`: those of the other windows, which take precedence over the session's.
-    init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, isMain: Bool = true, sharedSettings: Settings? = nil) {
-        let settings = sharedSettings ?? loaded.session.settings
+    init(session loaded: SessionLoadResult, sessionURL: URL, folder: URL? = nil, isMain: Bool = true, settings: Settings = Settings()) {
         var loadResult = loaded
         loadResult.session = SessionData()  // the tabs have its texts, which would stay in memory
         self.loadResult = loadResult
@@ -120,14 +116,15 @@ final class MainWindowController: NSWindowController,
         self.isMain = isMain
         self.settings = settings
         self.windowState = loaded.session.window
-        self.windowState.folder = folder?.path
+        if let folder, self.windowState.folderBookmark == nil {
+            self.windowState.folderBookmark = try? folder.bookmarkData()
+        }
         self.editorFont = FontResolver.resolve(settings: settings).font
         self.sidebar = SidebarViewController(folder: folder)
         self.quickOpenView = QuickOpenView(folder: folder)
         self.sidebarItem = NSSplitViewItem(viewController: sidebar)
-        self.tabManager = TabManager(tabs: loaded.session.toTabRecords(), activeIndex: loaded.session.activeTab)
+        self.tabManager = TabManager(tabs: loaded.session.tabs.map { $0.toTabRecord() }, activeIndex: loaded.session.activeTab)
         self.documents = DocumentController(tabs: tabManager, closedTabs: loaded.session.recentlyClosed)
-        self.settingsPopover = SettingsPopoverController(settings: settings)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: LettersDefaults.defaultWindowWidth, height: LettersDefaults.defaultWindowHeight),
@@ -141,11 +138,9 @@ final class MainWindowController: NSWindowController,
         window.titlebarAppearsTransparent = true  // the title bar has its own background
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary]
-        window.isReleasedWhenClosed = false
 
         super.init(window: window)
         window.delegate = self
-        settingsPopover.delegate = self
         documents.delegate = self
         sidebar.delegate = self
 
@@ -209,7 +204,6 @@ final class MainWindowController: NSWindowController,
                 symbolName: "sidebar.left", pointSize: 12, tooltip: "Sidebar (⌘B)", diameter: TabBarView.height, target: self, action: #selector(toggleFileSidebar(_:))
             )
             button.style = .plain
-            sidebarToggle = button
             return makeButtonItem(itemIdentifier, label: "Sidebar", button: button, leading: 2)
         case .tabs:
             return makeItem(itemIdentifier, label: "Tabs", view: tabStripContainer)
@@ -258,6 +252,7 @@ final class MainWindowController: NSWindowController,
 
         tabBarView.delegate = self
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
+        titleBarMouseArea.translatesAutoresizingMaskIntoConstraints = false
         titleBarMouseArea.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
         modeButton.onScroll = { [weak self] event in self?.activeView.scrollWheel(with: event) }
 
@@ -342,12 +337,7 @@ final class MainWindowController: NSWindowController,
             zoomControl.bottomAnchor.constraint(equalTo: modeButton.bottomAnchor),
             noticeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             noticeBottom,
-
-            quickOpenView.topAnchor.constraint(equalTo: rootView.topAnchor),
-            quickOpenView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            quickOpenView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            quickOpenView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-        ])
+        ] + quickOpenView.pinEdges(to: rootView))
         rootView.layoutSubtreeIfNeeded()
         splitView.setPosition(LettersDefaults.sidebarWidth, ofDividerAt: 0)
         splitView.autosaveName = "LettersSidebar"
@@ -405,7 +395,6 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - Editor Panes
 
-    @discardableResult
     private func ensureEditorPane(for tab: TabRecord) -> EditorPane {
         if let existing = editorPanes[tab.id] { return existing }
         let pane = EditorPane(tab: tab, style: editorStyle, openFolder: folderURL, mode: settings.openMode)
@@ -513,7 +502,7 @@ final class MainWindowController: NSWindowController,
         syncWindowDocumentState()
         syncModeButton()
         syncZoomControl()
-        sidebar.setActiveFile(tabManager.activeTab.fileURL)
+        sidebar.setActiveFile(tabManager.activeTab.userFileURL)
         noteShownFile()
         if isFindVisible {
             rerunFind(preserveActiveIndex: false, selectAndScroll: false)
@@ -521,7 +510,7 @@ final class MainWindowController: NSWindowController,
     }
 
     private func noteShownFile() {
-        guard let url = tabManager.activeTab.fileURL, url != shownFiles.first else { return }
+        guard let url = tabManager.activeTab.userFileURL, url != shownFiles.first else { return }
         shownFiles.removeAll { $0 == url }
         shownFiles.insert(url, at: 0)
         if shownFiles.count > 50 { shownFiles.removeLast() }
@@ -532,14 +521,14 @@ final class MainWindowController: NSWindowController,
         let active = tabManager.activeTab
         let title = folderURL.map { "\(active.title) — \($0.lastPathComponent)" } ?? active.title
         if window.title != title { window.title = title }
-        if window.representedURL != active.fileURL { window.representedURL = active.fileURL }
+        if window.representedURL != active.userFileURL { window.representedURL = active.userFileURL }
         if window.isDocumentEdited != active.dirty { window.isDocumentEdited = active.dirty }
     }
 
-    /// Images and notes have only one mode, so no button.
+    /// Images, notes and the documentation have only one mode, so no button.
     private func syncModeButton(isAnimated: Bool = false) {
         let pane = activeEditorPane
-        modeButton.isHidden = pane?.canRead != true
+        modeButton.isHidden = pane?.canToggleReading != true
         if pane?.isReading == true {
             modeButton.setSymbol("square.and.pencil", tooltip: "Edit (⌘E)", isAnimated: isAnimated)
         } else {
@@ -596,6 +585,8 @@ final class MainWindowController: NSWindowController,
         Task { openFiles(urls: await documents.runOpenPanel()) }
     }
 
+    func openDocumentation() { documents.openDocumentation() }
+
     /// Files open here; folders get their own window.
     func openFiles(urls: [URL]) {
         let urls = urls.map(\.followingFolderLink)
@@ -608,7 +599,6 @@ final class MainWindowController: NSWindowController,
 
     /// Not `toggleSidebar`: the split view controller has its own, which would get the menu item first.
     @objc func toggleFileSidebar(_ sender: Any?) {
-        settingsPopover.close()  // its button moves away
         windowState.isSidebarVisible.toggle()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
@@ -620,19 +610,14 @@ final class MainWindowController: NSWindowController,
 
     /// Switches a file between View and Edit, staying at the same place in the text.
     @objc func toggleReading(_ sender: Any?) {
-        guard let pane = activeEditorPane, pane.canRead else { return }
-        guard pane.isMarkdown else {
-            // A page and its source each keep their own place.
-            pane.textView?.savedScrollOffset = editorScrollView.scrollOffset
-            pane.toggleReading()
-            syncModeButton(isAnimated: true)
-            return syncAllUI(focusEditor: true)
-        }
-        let line = pane.firstVisibleLine
+        guard let pane = activeEditorPane, pane.canToggleReading else { return }
+        let line = pane.isMarkdown ? pane.firstVisibleLine : nil
+        // A page and its source each keep their own place.
+        if line == nil { pane.textView?.savedScrollOffset = editorScrollView.scrollOffset }
         pane.toggleReading()
         syncModeButton(isAnimated: true)
         syncAllUI(focusEditor: true)
-        pane.scroll(toLine: line)
+        if let line { pane.scroll(toLine: line) }
     }
 
     // MARK: - SidebarDelegate
@@ -645,7 +630,7 @@ final class MainWindowController: NSWindowController,
         Task { openFiles(urls: await documents.runOpenPanel(foldersOnly: true)) }
     }
 
-    func sidebarDidRequestSettings() { toggleSettings() }
+    func sidebarDidRequestSettings() { host?.showSettings(nil) }
 
     /// Asks again, with the reason, until the name works or the user cancels.
     func sidebarDidRequestRename(_ url: URL, isDirectory: Bool) {
@@ -759,20 +744,23 @@ final class MainWindowController: NSWindowController,
         guard let window, window.isVisible, window.attachedSheet == nil, quickOpenView.isHidden else { return false }
         switch menuItem.action {
         case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
-            return !tabManager.activeTab.isImage && !documents.isSaving(tabManager.activeTabID)
+            return tabManager.activeTab.canSave && !documents.isSaving(tabManager.activeTabID)
         case #selector(reopenClosedTab(_:)):
             return !documents.closedTabs.isEmpty
+        case #selector(closeTab(_:)):
+            menuItem.title = "Close Tab"
+            return true
         case #selector(toggleFileSidebar(_:)):
             menuItem.title = windowState.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar"
             return true
         case #selector(toggleReading(_:)):
             let pane = activeEditorPane
-            menuItem.title = pane?.canRead == true && pane?.isReading == false ? "View File" : "Edit File"
-            return pane?.canRead == true
+            menuItem.title = pane?.canToggleReading == true && pane?.isReading == false ? "View File" : "Edit File"
+            return pane?.canToggleReading == true
         case #selector(toggleFindBar(_:)):
             return isFindVisible || !tabManager.activeTab.isImage
         case #selector(showInFinder(_:)):
-            return tabManager.activeTab.fileURL != nil
+            return tabManager.activeTab.userFileURL != nil
         case #selector(copyAll(_:)):
             return !tabManager.activeTab.content.isEmpty
         case #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)):
@@ -835,7 +823,7 @@ final class MainWindowController: NSWindowController,
         findBarView.isHidden = false
         layOutContentTop()  // before scrolling to a match
         slideContent([findBarView, editorScrollView], from: FindBarView.height)
-        rerunFind(preserveActiveIndex: false, selectAndScroll: !findBarView.query.isEmpty)
+        rerunFind(preserveActiveIndex: false, selectAndScroll: true)
         findBarView.focusField()
     }
 
@@ -862,7 +850,6 @@ final class MainWindowController: NSWindowController,
     private func stepFind(forward: Bool) {
         guard isFindVisible else { return showFindBar() }
         if let page = activeEditorPane?.page { return find(in: page, forward: forward) }
-        guard !currentFindResult.matches.isEmpty else { return }
         currentFindResult = FindEngine.step(result: currentFindResult, forward: forward)
         findBarView.update(result: currentFindResult)
         activeTextView?.applyFindHighlights(currentFindResult, selectAndScroll: true)
@@ -910,21 +897,19 @@ final class MainWindowController: NSWindowController,
     func toggleQuickOpen() {
         guard window?.attachedSheet == nil else { return }
         guard quickOpenView.isHidden else { return closeQuickOpen() }
-        settingsPopover.close()
         quickOpenView.show(recent: recentFiles, current: tabManager.activeTab.fileURL, titleBarHeight: titleBarHeight)
     }
 
     /// Those shown in this window, then those opened in any window or still in a tab.
     private var recentFiles: [URL] {
         var paths: Set<String> = []
-        return (shownFiles + RecentsMenu.urls + tabManager.tabs.compactMap(\.fileURL)).filter { url in
+        return (shownFiles + RecentsMenu.urls + tabManager.tabs.compactMap(\.userFileURL)).filter { url in
             !url.hasDirectoryPath && DocumentKind.isOpenable(fileName: url.lastPathComponent)
                 && paths.insert(FileIdentity.key(for: url)).inserted && FileManager.default.fileExists(atPath: url.path)
         }
     }
 
     private func closeQuickOpen() {
-        guard !quickOpenView.isHidden else { return }
         quickOpenView.hide()
         window?.makeFirstResponder(activeView)
     }
@@ -942,9 +927,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Appearance & Settings
 
     private func applyTheme() {
-        let appearance = Palette.appearance(for: settings.theme)
-        NSApp.appearance = appearance
-        settingsPopover.appearance = appearance
+        NSApp.appearance = Palette.appearance(for: settings.theme)
     }
 
     /// Only a window that isn't opaque shows what is behind it.
@@ -962,29 +945,13 @@ final class MainWindowController: NSWindowController,
         rootView.canvasMinX = width
     }
 
-    func toggleSettings() {
-        if windowState.isSidebarVisible {
-            settingsPopover.toggle(relativeTo: sidebar.settingsButton, opensUpwards: true)
-        } else {
-            settingsPopover.toggle(relativeTo: sidebarToggle ?? rootView, opensUpwards: false)
-        }
-    }
-
     private func updateFontSize(_ newSize: Int) {
         var next = settings
         next.fontSize = newSize
-        settingsDidChange(next)
+        adopt(next)
+        host?.settingsDidChange(next)
     }
 
-    /// Updates only what changed; other editors pick up typography when they are shown. The settings popover
-    /// always gets the result, whichever side made the change.
-    func settingsDidChange(_ newSettings: Settings) {
-        guard newSettings != settings else { return }
-        adopt(newSettings)
-        host?.settingsDidChange(newSettings, in: self)
-    }
-
-    /// Applies settings changed here or in another window.
     func adopt(_ newSettings: Settings) {
         guard newSettings != settings else { return }
         let old = settings
@@ -997,8 +964,6 @@ final class MainWindowController: NSWindowController,
         }
         editorFont = FontResolver.resolve(settings: settings).font
         activeEditorPane?.update(tab: tabManager.activeTab, style: editorStyle)
-        settingsPopover.update(settings: settings)
-        autosaver.schedule()
     }
 
     // MARK: - Session
@@ -1021,11 +986,12 @@ final class MainWindowController: NSWindowController,
     private func currentSession() -> SessionData {
         if !isMain, let window { windowState.frame = window.frameDescriptor }
         // Of a closed folder only the drafts are kept.
-        let tabs = folderURL != nil && !windowState.isOpen ? notes : tabManager.tabs
-        return SessionData.fromState(
-            tabs: tabs,
-            activeIndex: tabManager.activeIndex,
-            settings: settings,
+        let isClosedFolder = folderURL != nil && !windowState.isOpen
+        let tabs = isClosedFolder ? notes : tabManager.tabs
+        let activeIndex = isClosedFolder ? (tabs.firstIndex { $0.id == tabManager.activeTabID } ?? 0) : tabManager.activeIndex
+        return SessionData(
+            tabs: tabs.map(PersistedTab.init),
+            activeTab: activeIndex,
             recentlyClosed: documents.closedTabs,
             window: windowState
         )
@@ -1035,7 +1001,10 @@ final class MainWindowController: NSWindowController,
         let (title, text): (String, String)
         switch loadResult.status {
         case .recovered(let skipped) where skipped > 0:
-            (title, text) = ("Some tabs couldn’t be restored", "A copy of the damaged session was kept.")
+            (title, text) = (
+                "Some tabs couldn’t be restored",
+                loadResult.damagedCopyURL == nil ? "The session file was missing and the backup was damaged." : "A copy of the damaged session was kept."
+            )
         case .recovered:
             (title, text) = ("Session restored from backup", loadResult.damagedCopyURL == nil ? "The session file was missing." : "The session file was damaged. A copy was kept.")
         case .failed where loadResult.isSafeToSave:
@@ -1122,7 +1091,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - FindBarViewDelegate
 
     func findBarDidChangeQuery(_ query: String) {
-        rerunFind(preserveActiveIndex: false, selectAndScroll: !query.isEmpty)
+        rerunFind(preserveActiveIndex: false, selectAndScroll: true)
     }
 
     func findBarDidRequestNext() { stepFind(forward: true) }
@@ -1235,7 +1204,6 @@ final class MainWindowController: NSWindowController,
     func windowWillClose(_ notification: Notification) {
         // AppKit closes all windows on quitting. They stay open in their sessions, which are already saved.
         guard host?.isQuitting != true else { return }
-        settingsPopover.close()
         quickOpenView.hide()
         windowState.isOpen = false
         if isMain {

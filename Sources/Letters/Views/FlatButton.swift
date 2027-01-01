@@ -52,8 +52,7 @@ final class FlatButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = height / 2
         heightAnchor.constraint(equalToConstant: height).isActive = true
-        // `.inVisibleRect` keeps the area in sync with the view, so it never needs replacing.
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        trackMouse()
     }
 
     override var intrinsicContentSize: NSSize {

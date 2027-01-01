@@ -14,7 +14,7 @@ final class ImageDocumentView: NSScrollView, Zoomable {
     var onZoom: (() -> Void)?
 
     private let imageView = NSImageView()
-    private let messageLabel = NSTextField(labelWithString: DocumentError.unreadableImage.localizedDescription)
+    private let messageLabel = NSTextField(labelWithString: "")
     private var shown: (path: String?, version: FileVersion?)?
     private var lastZoom: CGFloat = 0
     /// Kept, because an image can be shown before the view has its size.
@@ -38,7 +38,6 @@ final class ImageDocumentView: NSScrollView, Zoomable {
         messageLabel.alignment = .center
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.maximumNumberOfLines = 0
-        messageLabel.isHidden = true
         addSubview(messageLabel)
         trackMouse([.mouseMoved, .cursorUpdate])
     }
@@ -91,13 +90,22 @@ final class ImageDocumentView: NSScrollView, Zoomable {
     private var area: NSRect {
         var area = bounds
         area.size.height = max(0, area.height - topInset)
-        if isFlipped { area.origin.y += topInset }
+        area.origin.y += topInset
         return area.insetBy(dx: min(Self.margin, area.width / 2), dy: min(Self.margin, area.height / 2))
     }
 
     /// Adapts the default size to the image and the window. An image in its default size stays in it.
     private func fit() {
-        guard let size = imageView.image?.size, size.width > 0, size.height > 0, area.width > 0, area.height > 0 else { return }
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0, area.width > 0, area.height > 0 else {
+            if imageView.image == nil {
+                imageView.setFrameSize(.zero)
+                minMagnification = 1
+                maxMagnification = 1
+                if magnification != 1 { magnification = 1 }
+                onZoom?()
+            }
+            return
+        }
         if imageView.frame.size != size { imageView.setFrameSize(size) }
         let fitting = min(1, area.width / size.width, area.height / size.height)
         // Ten times as large, like an SVG, and huge images at least at twice their own size.

@@ -12,10 +12,6 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
         self.target = target
     }
 
-    static func note(_ url: URL) {
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
-    }
-
     /// The last opened files and folders first, without those in the Trash.
     static var urls: [URL] {
         let trash = FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first

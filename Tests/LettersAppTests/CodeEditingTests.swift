@@ -9,7 +9,8 @@ struct CodeEditingTests {
     private func editor(_ text: String, language: String? = "swift", select range: NSRange) -> LettersTextView {
         let view = LettersTextView()
         view.language = language
-        view.setPlainText(text, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        view.apply(font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        view.replaceText(text)
         view.setSelectedRange(range)
         return view
     }

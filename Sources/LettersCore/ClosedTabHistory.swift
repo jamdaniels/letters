@@ -15,19 +15,16 @@ public struct ClosedTabHistory: Equatable, Sendable {
 
     public private(set) var entries: [Entry]
 
-    public init() {
-        entries = []
-    }
-
-    init(entries: [Entry]) {
+    public init(entries: [Entry] = []) {
         self.entries = entries
         evictOldFileReferences()
     }
 
     public var isEmpty: Bool { entries.isEmpty }
 
-    /// Records a closed tab. Empty scratchpads are not worth remembering and are ignored.
+    /// Records a closed tab. Empty scratchpads are not worth remembering, and the documentation has its own menu item.
     public mutating func push(_ tab: TabRecord, index: Int) {
+        guard !tab.isReadOnly else { return }
         let persisted: PersistedTab
         if let path = tab.filePath {
             persisted = PersistedTab(id: tab.id, content: "", filePath: path, encoding: tab.encoding)

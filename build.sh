@@ -12,7 +12,7 @@ cd "$SCRIPT_DIR"
 
 MIN_MACOS="26.0"
 # Raise it for every release. Sparkle compares it with the version in the update feed.
-VERSION="0.1.0"
+VERSION="0.2.0"
 BUNDLE_ID="com.jamdaniels.letters"
 APP_NAME="Letters"
 CONFIG="release"
@@ -32,7 +32,6 @@ if [[ "$MODE" == run || "$MODE" == quicklook ]]; then
   BUNDLE_ID="$BUNDLE_ID.dev"
   APP_NAME="Letters Dev"
   CONFIG="debug"
-  ENABLE_UPDATER=""
   # Never the app for a file, only when it is chosen.
   HANDLER_RANK="None"
   # With two extensions for a file type, Finder picks one of them, not always the installed one.
@@ -109,29 +108,38 @@ $(printf '          <string>%s</string>\n' "${@:4}")
 PLIST
 }
 
-# public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
-# their default app; apps that name them go before one that only names the general type.
-write_info_plist() {
-  cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+# $1: output path, $2: bundle name, $3: executable, $4: bundle ID, $5: package type; extra keys come from stdin.
+write_plist() {
+  {
+    cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>${APP_NAME}</string>
-  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>${APP_NAME}</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleName</key><string>$2</string>
+  <key>CFBundleExecutable</key><string>$3</string>
+  <key>CFBundleIdentifier</key><string>$4</string>
+  <key>CFBundlePackageType</key><string>$5</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+PLIST
+    cat
+    printf '</dict>\n</plist>\n'
+  } > "$1"
+}
+
+# public.text and public.image stand for HTML, CSS, SVG, PNG and so on. Naming those types themselves can make Letters
+# their default app; apps that name them go before one that only names the general type.
+write_info_plist() {
+  write_plist "$APP_DIR/Contents/Info.plist" "$APP_NAME" "$APP_NAME" "$BUNDLE_ID" APPL <<PLIST
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
@@ -170,8 +178,6 @@ $(type_declaration markdown "Markdown Document" net.daringfireball.markdown "${M
 $(type_declaration source-code "Source Code" public.source-code "${CODE_EXTENSIONS[@]}")
 $(type_declaration subtitles "Subtitles" public.plain-text "${SUBTITLE_EXTENSIONS[@]}")
   </array>
-</dict>
-</plist>
 PLIST
   if [[ "$ENABLE_UPDATER" == 1 ]]; then
     plutil -insert SUFeedURL -string "$UPDATE_FEED" "$APP_DIR/Contents/Info.plist"
@@ -195,20 +201,8 @@ add_sparkle() {
 # and opens links. Quick Look only asks for exactly the types that are listed. For HTML, SVG, images, plain text and
 # property lists, the previews of macOS stay.
 write_extension_info_plists() {
-  cat > "$EXTENSION_DIR/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>${APP_NAME} Preview</string>
+  write_plist "$EXTENSION_DIR/Contents/Info.plist" "${APP_NAME} Preview" LettersPreview "${BUNDLE_ID}.preview" XPC! <<PLIST
   <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>LettersPreview</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview</string>
-  <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
@@ -222,28 +216,12 @@ $(printf '        <string>%s</string>\n' "${PREVIEW_TYPES[@]}")
       </array>
     </dict>
   </dict>
-</dict>
-</plist>
 PLIST
-  cat > "$SERVICE_DIR/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>${APP_NAME} Diagrams</string>
-  <key>CFBundleExecutable</key><string>LettersDiagrams</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.preview.service</string>
-  <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
+  write_plist "$SERVICE_DIR/Contents/Info.plist" "${APP_NAME} Diagrams" LettersDiagrams "${BUNDLE_ID}.preview.service" XPC! <<PLIST
   <key>XPCService</key>
   <dict>
     <key>ServiceType</key><string>Application</string>
   </dict>
-</dict>
-</plist>
 PLIST
 }
 
@@ -265,18 +243,18 @@ build_app() {
   local start bin_dir exe
   start=$(date +%s)
 
-  swift build -c "$CONFIG" --product letters "${SWIFT_FLAGS[@]}"
-  swift build -c "$CONFIG" --product LettersDiagrams "${SWIFT_FLAGS[@]}"
+  swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}"
   bin_dir="$(swift build --disable-keychain -c "$CONFIG" --show-bin-path)"
 
   rm -rf "$APP_DIR"
   mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
   exe="$APP_DIR/Contents/MacOS/$APP_NAME"
-  cp "$bin_dir/letters" "$exe"
+  cp "$bin_dir/Letters" "$exe"
   strip -u -r "$exe"
   # The math fonts; SwaTex looks for them there.
   cp -R "$bin_dir/SwaTex_SwaTexRender.bundle" "$APP_DIR/Contents/Resources/"
   cp THIRD_PARTY_NOTICES.md "$APP_DIR/Contents/Resources/"
+  cp Resources/Documentation.md "$APP_DIR/Contents/Resources/"
   compile_icon
   write_info_plist
   plutil -lint -s "$APP_DIR/Contents/Info.plist"
@@ -346,18 +324,13 @@ run_dev() {
 
 # Moves the bundle to the Applications folder, so that launchers and Quick Look only find the installed app.
 install_app() {
-  local target="$INSTALL_DIR/$APP_NAME.app" old="$HOME/Applications/$APP_NAME.app"
+  local target="$INSTALL_DIR/$APP_NAME.app"
   quit_app
   echo "==> Installing to $target..."
   # From ./build.sh quicklook.
   pluginkit -r "$BUILD_DIR/Letters Dev.app/$EXTENSION" 2>/dev/null || true
   remove_app "$target"
   mv "$APP_DIR" "$target"
-  # Where this script installed Letters before.
-  if [[ -d "$old" ]]; then
-    echo "==> Removing the older copy, $old..."
-    remove_app "$old"
-  fi
   register_app "$target"
 }
 
@@ -367,7 +340,7 @@ run_tests() {
 }
 
 case "$MODE" in
-  build|release) build_app ;;
+  build) build_app ;;
   test) run_tests ;;
   run|quicklook) run_dev ;;
   install) build_app; install_app ;;

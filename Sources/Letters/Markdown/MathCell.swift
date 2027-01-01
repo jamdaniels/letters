@@ -58,8 +58,4 @@ final class MathCell: NSTextAttachmentCell {
         cg.scaleBy(x: scale, y: context.isFlipped ? -scale : scale)
         DisplayListRenderer.draw(list, in: cg, options: options)
     }
-
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
-        draw(withFrame: cellFrame, in: controlView)
-    }
 }

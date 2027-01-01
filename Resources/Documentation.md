@@ -1,0 +1,62 @@
+# Welcome to Letters
+
+A small, native app for reading Markdown, code and plain text, with light editing when you need it.
+
+- **Open** a file or folder: drop it on the window or press `⌘O`.
+- **Edit** a file with `⌘E`, and press `⌘E` again to go back to reading.
+- **Jot down** a note in a new tab with `⌘T`. Notes are kept without saving.
+
+That’s all you need. The rest of this page is for looking things up. Find it again in the menu bar under **Help**.
+
+## Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Open | `⌘O` |
+| Quick Open, find a file by name | `⌘P` |
+| Edit or view the file | `⌘E` |
+| Save | `⌘S` |
+| Find in the text | `⌘F` |
+| Show or hide the sidebar | `⌘B` |
+| New tab | `⌘T` |
+| Close tab | `⌘W` |
+| Reopen closed tab | `⇧⌘T` |
+| Next or previous tab | `⌃Tab` or `⌃⇧Tab` |
+| New window | `⌘N` |
+| Copy the whole text | `⇧⌘C` |
+| Larger, smaller or default text | `⌘+`, `⌘-` or `⌘0` |
+| Settings | `⌘,` |
+
+## Settings
+
+Press `⌘,` to change the theme, font, text size and line width, and whether files open in View or Edit mode. Changes apply right away.
+
+All settings are also in a file named `settings.json`, which you can edit in any app. Open it with **Letters > Open Settings File** in the menu bar, or find it here:
+
+```
+~/Library/Application Support/Letters/settings.json
+```
+
+## Supported files
+
+| Type | Extensions |
+| --- | --- |
+| Markdown | `md` `markdown` `mdown` `mkd` `mdx` |
+| Web pages | `html` `htm` `svg` |
+| Images | `png` `jpg` `gif` `heic` `webp` and more |
+| Code | `swift` `js` `ts` `py` `rb` `go` `rs` `java` `c` `cpp` `css` `json` `yaml` `toml` `sh` `sql` and many more |
+
+Any other text file opens as plain text. In Finder, press Space on a Markdown or code file to preview it with Letters.
+
+## Markdown
+
+Letters shows GitHub-style Markdown: tables, task lists, images, code blocks and more.
+
+Write formulas between dollar signs. `$e^{i\pi} + 1 = 0$` becomes $e^{i\pi} + 1 = 0$.
+
+A code block with the language `mermaid` becomes a diagram:
+
+```mermaid
+flowchart LR
+    Open --> Read --> Edit --> Save
+```

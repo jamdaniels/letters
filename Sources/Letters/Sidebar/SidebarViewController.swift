@@ -20,7 +20,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private let outlineView = FileOutlineView()
     private let scrollView = EditorScrollView()
     /// Floats over the end of the tree.
-    private(set) lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
+    private lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
     /// File of the active tab, selected while it is visible in the tree.
     private var activeFile: URL?
 
@@ -45,11 +45,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             settingsButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: GlassButton.margin),
             settingsButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -GlassButton.margin),
         ])
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        outlineView.sizeLastColumnToFit()
     }
 
     private func setupEmptyState() {
@@ -95,12 +90,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scrollView.contentInsets.bottom = GlassButton.clearance
         scrollView.documentView = outlineView
         view.addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        NSLayoutConstraint.activate(scrollView.pinEdges(to: view))
         outlineView.reloadData()
     }
 
@@ -226,9 +216,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     /// The first row is the folder itself, as a title: its contents follow on the same level.
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let root else { return 0 }
-        guard let node = item as? FileNode else { return root.children.count + 1 }
-        return node === root ? 0 : node.children.count
+        (item as? FileNode)?.children.count ?? root!.children.count + 1
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {

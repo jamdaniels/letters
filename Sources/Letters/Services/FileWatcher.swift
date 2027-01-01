@@ -10,7 +10,7 @@ final class FileWatcher {
     private var stream: FSEventStreamRef?
 
     /// `paths`: without symlinks.
-    init(paths: Set<String>, latency: TimeInterval = 0.4, onChange: @escaping () -> Void) {
+    init(paths: Set<String>, onChange: @escaping () -> Void) {
         self.paths = paths
         self.onChange = onChange
         guard !paths.isEmpty else { return }
@@ -26,7 +26,7 @@ final class FileWatcher {
         let flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
         stream = FSEventStreamCreate(
             nil, callback, &context, Array(paths) as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, FSEventStreamCreateFlags(flags)
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.4, FSEventStreamCreateFlags(flags)
         )
         guard let stream else { return }
         FSEventStreamSetDispatchQueue(stream, .main)

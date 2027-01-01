@@ -34,6 +34,7 @@ struct MarkdownRenderer {
     func render(_ blocks: [MarkdownBlock]) -> (text: NSAttributedString, anchors: [String: Int]) {
         let result = NSMutableAttributedString()
         var anchors: [String: Int] = [:]
+        var anchorCounts: [String: Int] = [:]
         var quotes: [Int: NSTextBlock] = [:]
         var markedItems: Set<Int> = []
 
@@ -44,24 +45,46 @@ struct MarkdownRenderer {
             let endingQuote = quoteIDs(block).first { id in next.map { !quoteIDs($0).contains(id) } ?? true }
             let spacing = endingQuote == nil ? gap : 0
 
+            func appendMarkerLine(_ marker: MarkdownBlock.Marker, in outer: [NSTextBlock], indent: CGFloat) {
+                let lineStart = result.length
+                let markerStyle = NSMutableParagraphStyle()
+                markerStyle.lineSpacing = lineSpacing
+                markerStyle.paragraphSpacing = (em * 0.2).rounded()
+                markerStyle.textBlocks = outer
+                markerStyle.headIndent = indent
+                markerStyle.firstLineHeadIndent = max(0, indent - listIndent)
+                markerStyle.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+                result.append(markerText(marker))
+                result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                result.addAttributes([.paragraphStyle: markerStyle, .sourceLine: block.line], range: NSRange(location: lineStart, length: result.length - lineStart))
+            }
+
             var textBlocks: [NSTextBlock] = []
             var indent: CGFloat = 0
             var marker: MarkdownBlock.Marker?
             for container in block.containers.prefix(Self.maxDepth) {
                 switch container {
                 case .quote(let id):
+                    if let outerMarker = marker {
+                        appendMarkerLine(outerMarker, in: textBlocks, indent: indent)
+                        marker = nil
+                    }
                     let quote = quotes[id] ?? QuoteBlock(indent: indent, padding: em)
                     quotes[id] = quote
                     if id == endingQuote { quote.set(gap, .margin, .maxY) }
                     textBlocks.append(quote)
                     indent = 0
                 case .item(let id, _, let itemMarker):
+                    if let outerMarker = marker {
+                        appendMarkerLine(outerMarker, in: textBlocks, indent: indent)
+                        marker = nil
+                    }
                     indent += listIndent
                     marker = markedItems.insert(id).inserted ? itemMarker : nil
                 }
             }
 
-            let start = result.length
+            var start = result.length
             let style = NSMutableParagraphStyle()
             style.lineSpacing = lineSpacing
             style.paragraphSpacing = spacing
@@ -74,11 +97,18 @@ struct MarkdownRenderer {
 
             func appendMarker() {
                 guard let marker else { return }
-                style.firstLineHeadIndent = indent - listIndent
+                style.firstLineHeadIndent = max(0, indent - listIndent)
                 style.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
                 result.append(markerText(marker))
             }
+            func flushMarkerLine() {
+                guard let pending = marker else { return }
+                appendMarkerLine(pending, in: textBlocks, indent: indent)
+                marker = nil
+                start = result.length
+            }
             func appendCode(language: String?) {
+                flushMarkerLine()
                 style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
                 setPlain(style)
                 result.append(code(block.spans.first?.text ?? "", language: language))
@@ -90,10 +120,11 @@ struct MarkdownRenderer {
                 let isDone = marker == .task(done: true)
                 result.append(inline(block.spans, font: font, color: isDone || !textBlocks.isEmpty ? Palette.textSecondary : Palette.text))
             case .heading(let level):
+                appendMarker()
                 let headingFont = headingFont(level)
                 style.lineSpacing = (headingFont.pointSize * 0.15).rounded()
                 result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
-                addAnchor(for: block, at: start, to: &anchors)
+                addAnchor(for: block, at: start, to: &anchors, counts: &anchorCounts)
             case .code(let language):
                 if let source = Self.diagramSource(block), let diagram = DiagramStore.shared.diagram(for: source) {
                     if indent == 0 { style.alignment = .center }
@@ -117,14 +148,17 @@ struct MarkdownRenderer {
                 style.textBlocks = [metadata]
                 result.append(NSAttributedString(string: block.spans.first?.text ?? "", attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.textMuted]))
             case .rule:
+                flushMarkerLine()
                 style.textBlocks = textBlocks + [RuleBlock(indent: indent, spacing: spacing)]
                 setPlain(style)
                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
             case .table(let table) where table.alignments.count > Self.maxColumns || table.rows.count * table.alignments.count > Self.maxCells:
+                flushMarkerLine()
                 setPlain(style)
                 let rows = table.rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: " | ") }
                 result.append(NSAttributedString(string: rows.joined(separator: "\u{2028}"), attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text]))
             case .table(let table):
+                flushMarkerLine()
                 append(table, to: result, in: textBlocks, indent: indent, spacing: spacing)
                 result.addAttribute(.sourceLine, value: block.line, range: NSRange(location: start, length: result.length - start))
                 continue
@@ -306,15 +340,16 @@ struct MarkdownRenderer {
         }
     }
 
-    private func addAnchor(for block: MarkdownBlock, at location: Int, to anchors: inout [String: Int]) {
+    private func addAnchor(for block: MarkdownBlock, at location: Int, to anchors: inout [String: Int], counts: inout [String: Int]) {
         let base = MarkdownLink.anchor(for: block.spans.map(\.text).joined())
-        var anchor = base
-        var count = 0
+        var count = counts[base] ?? 0
+        var anchor = count == 0 ? base : "\(base)-\(count)"
         while anchors[anchor] != nil {
             count += 1
             anchor = "\(base)-\(count)"
         }
         anchors[anchor] = location
+        counts[base] = count + 1
     }
 
     // MARK: - Code
@@ -441,9 +476,8 @@ private final class FittingTable: NSTextTable {
 
     private lazy var longestWords: [CGFloat] = {
         var widest = Array(repeating: em, count: numberOfColumns)
-        return self.widest(zip(rows, sizes).map { row, sizes in
-            row.enumerated().map { column, text in
-                guard sizes[column] > widest[column] else { return 0 }
+        for (row, rowSizes) in zip(rows, sizes) {
+            for (column, text) in row.enumerated() where rowSizes[column] > widest[column] {
                 var longest: CGFloat = 0
                 text.string.enumerateSubstrings(in: text.string.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, range, _ in
                     let word = text.attributedSubstring(from: NSRange(range, in: text.string))
@@ -454,9 +488,10 @@ private final class FittingTable: NSTextTable {
                     longest = max(longest, cell.cellSize().width + 2)
                 }
                 widest[column] = max(widest[column], longest)
-                return longest
             }
-        })
+        }
+        for column in 0..<max(0, numberOfColumns - 1) { widest[column] += gap }
+        return widest
     }()
 
     /// The widest cell of each column, with the space after it.
@@ -590,7 +625,7 @@ private final class ImageCell: NSTextAttachmentCell {
         switch (width, height) {
         case (.points(let width), .points(let height)): size = NSSize(width: width, height: height)
         case (.points(let width), _): size = NSSize(width: width, height: size.height * width / size.width)
-        case (.fraction(let share), _): fraction = min(1, share)
+        case (.fraction(let share), _): fraction = share
         case (nil, .points(let height)): size = NSSize(width: size.width * height / size.height, height: height)
         default: break
         }

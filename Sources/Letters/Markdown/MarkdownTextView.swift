@@ -4,6 +4,7 @@ import LettersCore
 enum MarkdownLink {
     /// The file a link without scheme (or a file link) points to.
     static func file(_ url: URL, relativeTo folder: URL?) -> URL? {
+        guard url.isFileURL || (url.host() == nil && !url.absoluteString.hasPrefix("//")) else { return nil }
         let path = url.path(percentEncoded: false)
         guard !path.isEmpty else { return nil }
         if url.isFileURL || path.hasPrefix("/") { return URL(fileURLWithPath: path).standardizedFileURL }
@@ -97,11 +98,16 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Parses and styles the text; does nothing for what is already shown.
     func show(_ source: String, folder: URL?, font: NSFont) {
         if source == self.source, folder == self.folder {
+            let needsDiagrams = !isPreparing && blocks.compactMap(MarkdownRenderer.diagramSource).contains { !DiagramStore.shared.isKnown($0) }
             if !isPreparing { loadWebImages() }
-            guard font != renderedFont else { return }
+            guard font != renderedFont || needsDiagrams else { return }
             renderedFont = font
             // Otherwise it is rendered with the new font soon.
-            if !isPreparing { render(keepingPosition: true) }
+            if needsDiagrams {
+                renderWithPictures()
+            } else if !isPreparing {
+                render(keepingPosition: true)
+            }
             return
         }
         self.source = source
@@ -136,15 +142,16 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         for file in images.compactMap({ MarkdownLink.image($0, relativeTo: folder) }) where localImages[file] == nil {
             if let image = Pictures.known(file, maxPixels: maxPixels) { localImages[file] = image } else { files.append(file) }
         }
-        let sources = blocks.compactMap(MarkdownRenderer.diagramSource).filter { !DiagramStore.shared.isKnown($0) }
-        guard !sources.isEmpty || !files.isEmpty else { return render() }
+        let allSources = blocks.compactMap(MarkdownRenderer.diagramSource)
+        let hasUnknownDiagrams = allSources.contains { !DiagramStore.shared.isKnown($0) }
+        guard hasUnknownDiagrams || !files.isEmpty else { return render() }
         let interim = Task { [weak self] in
             try? await Task.sleep(for: Self.pictureDelay)
             if !Task.isCancelled { self?.render() }
         }
         pictureTask = Task { [weak self, files] in
             await withTaskCancellationHandler {
-                async let diagrams: Void = DiagramStore.shared.load(sources)
+                async let diagrams: Void = hasUnknownDiagrams ? DiagramStore.shared.load(allSources) : ()
                 await self?.loadFiles(files)
                 await diagrams
             } onCancel: { interim.cancel() }
@@ -206,7 +213,11 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
                     startNext()
                 }
             }
-            if !Task.isCancelled { self?.imageTask = nil }
+            if !Task.isCancelled, let self {
+                // Images skipped at the memory limit become links instead of staying loading placeholders.
+                for url in rest { self.show(nil, for: url) }
+                self.imageTask = nil
+            }
         }
     }
 
@@ -385,8 +396,12 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     // MARK: - Links
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return true }
+        guard let url = link as? URL else { return true }
         switch url.scheme?.lowercased() {
+        case nil where url.host() != nil:
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            parts?.scheme = "https"
+            if let resolved = parts?.url { MarkdownLink.openExternal(resolved) }
         case nil, "file":
             if let file = MarkdownLink.file(url, relativeTo: folder) {
                 onOpenFile?(file)

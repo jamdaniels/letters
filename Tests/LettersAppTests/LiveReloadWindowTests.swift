@@ -28,10 +28,7 @@ final class LiveReloadWindowTests {
     }
 
     private var window: NSWindow? { controller.window }
-    private var scrollView: EditorScrollView? {
-        views(EditorScrollView.self, in: window?.contentView).first { $0.documentView is DocumentTextView }
-    }
-    private var editor: LettersTextView? { scrollView?.documentView as? LettersTextView }
+    private var editor: LettersTextView? { views(LettersTextView.self, in: window?.contentView).first }
 
     private func write(_ text: String, to name: String) throws {
         try Data(text.utf8).write(to: folder.appending(path: name))

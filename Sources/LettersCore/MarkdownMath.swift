@@ -13,6 +13,7 @@ public struct MarkdownMath: Equatable, Sendable {
 struct MarkdownMathReader {
     private struct Formula {
         var source: String
+        var rawSource: String
         var math: MarkdownMath
         /// Lines of the Markdown text it starts and ends in, from 1.
         var line: Int
@@ -23,13 +24,14 @@ struct MarkdownMathReader {
     private(set) var text: String
     private var formulas: [Formula] = []
 
-    /// Private use characters around the number of a formula.
-    private static let (tokenStart, tokenEnd): (Character, Character) = ("\u{10F8A0}", "\u{10F8A1}")
+    /// Private use characters around the number of a formula, and to keep multiline formulas in one paragraph.
+    private static let (tokenStart, tokenEnd, lineKeeper): (Character, Character, Character) = ("\u{10F8A0}", "\u{10F8A1}", "\u{10F8A2}")
+    private static let lineKeeperBytes = Array(String(lineKeeper).utf8)
 
-    init(_ source: String) {
+    init(_ source: String, startingLine: Int = 1) {
         text = source
-        guard source.utf8.contains(UInt8(ascii: "$")), !source.contains(Self.tokenStart) else { return }
-        var scanner = Scanner(source)
+        guard source.utf8.contains(UInt8(ascii: "$")), !source.contains(Self.tokenStart), !source.contains(Self.lineKeeper) else { return }
+        var scanner = Scanner(source, startingLine: startingLine)
         scanner.scan()
         guard !scanner.formulas.isEmpty else { return }
         formulas = scanner.formulas
@@ -39,7 +41,8 @@ struct MarkdownMathReader {
     // MARK: - Putting formulas back
 
     func restore(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
-        blocks.flatMap { block -> [MarkdownBlock] in
+        var nextDisplay = 0
+        return blocks.flatMap { block -> [MarkdownBlock] in
             var block = block
             switch block.kind {
             case .code(let language) where language?.lowercased() == "math":
@@ -58,7 +61,7 @@ struct MarkdownMathReader {
                 block.kind = .table(table)
             case .paragraph:
                 block.spans = restore(block.spans)
-                return split(block)
+                return split(block, nextDisplay: &nextDisplay)
             default:
                 block.spans = restore(block.spans)
             }
@@ -67,26 +70,40 @@ struct MarkdownMathReader {
     }
 
     private func restore(_ spans: [MarkdownSpan]) -> [MarkdownSpan] {
-        spans.flatMap { span -> [MarkdownSpan] in
-            guard span.text.contains(Self.tokenStart) else { return [span] }
-            if span.image != nil || span.style.contains(.code) {
-                var span = span
-                span.text = sourceText(span.text)
-                return [span]
-            }
-            return parts(of: span.text).map { part in
-                var result = span
-                switch part {
-                case .text(let text): result.text = text
-                case .formula(let formula): (result.text, result.math) = (formula.source, formula.math)
+        var result: [MarkdownSpan] = []
+        for span in spans {
+            var current = span
+            if current.text.contains(Self.lineKeeper) {
+                if current.text.first == Self.lineKeeper,
+                   let last = result.last, last.image == nil, last.math == nil, last.text == " " {
+                    result.removeLast()
                 }
-                return result
+                current.text.removeAll { $0 == Self.lineKeeper }
+                if current.text.isEmpty, current.image == nil, current.math == nil { continue }
+            }
+            guard current.text.contains(Self.tokenStart) else {
+                result.append(current)
+                continue
+            }
+            if current.image != nil || current.style.contains(.code) {
+                current.text = sourceText(current.text)
+                result.append(current)
+                continue
+            }
+            for part in parts(of: current.text) {
+                var piece = current
+                switch part {
+                case .text(let text): piece.text = text
+                case .formula(let formula): (piece.text, piece.math) = (formula.source, formula.math)
+                }
+                result.append(piece)
             }
         }
+        return result
     }
 
     /// Formulas on their own line become blocks between the text around them.
-    private func split(_ block: MarkdownBlock) -> [MarkdownBlock] {
+    private func split(_ block: MarkdownBlock, nextDisplay: inout Int) -> [MarkdownBlock] {
         guard block.spans.contains(where: { $0.math?.isDisplay == true }) else { return [block] }
         var result: [MarkdownBlock] = []
         var rest = block
@@ -104,13 +121,15 @@ struct MarkdownMathReader {
         for var span in block.spans {
             if span.math?.isDisplay == true {
                 addText()
-                let formula = formulas.first { $0.line >= rest.line && $0.source == span.text }
+                let matchIndex = formulas[nextDisplay...].firstIndex { $0.math.isDisplay && $0.source == span.text }
+                let formula = matchIndex.map { formulas[$0] }
+                if let matchIndex { nextDisplay = matchIndex + 1 }
                 var math = block
                 math.kind = .math
                 math.spans = [span]
                 math.line = formula?.line ?? rest.line
                 result.append(math)
-                rest.line = formula?.endLine ?? rest.line
+                rest.line = formula.map { $0.endLine + 1 } ?? rest.line
                 continue
             }
             if rest.spans.isEmpty, !result.isEmpty, span.image == nil, span.math == nil {
@@ -142,11 +161,12 @@ struct MarkdownMathReader {
     }
 
     private func sourceText(_ text: String) -> String {
-        guard text.contains(Self.tokenStart) else { return text }
-        return parts(of: text).map { part in
+        guard text.contains(Self.tokenStart) || text.contains(Self.lineKeeper) else { return text }
+        let cleaned = text.contains(Self.lineKeeper) ? text.replacing(/\n[ \t>]*\u{10F8A2}/, with: "").replacing(String(Self.lineKeeper), with: "") : text
+        return parts(of: cleaned).map { part in
             switch part {
             case .text(let text): text
-            case .formula(let formula): formula.source
+            case .formula(let formula): formula.rawSource
             }
         }.joined()
     }
@@ -159,16 +179,30 @@ struct MarkdownMathReader {
 
         private let bytes: [UInt8]
         private var index = 0
-        private var line = 1
+        private var line: Int
         /// Start of the current line's text, after quote and list markers, and how many quotes it is in.
         private var lineStart = 0
         private var contentStart = 0
         private var quoteDepth = 0
+        /// Indented code blocks only start outside a paragraph.
+        private var canStartIndentedCode = true
+        /// Column where the current list item's content starts, if inside a list.
+        private var listContentColumn: Int?
         /// Formulas and code spans end within their paragraph.
         private var paragraphEnd = 0
+        /// Cached search bounds so broken inputs stay linear.
+        private var hasNoCommentEnd = false
+        private var noTagEndBefore = 0
+        private var noDisplayFormulaBefore = 0
+        private var nextBacktickDollar: (end: Int, range: Range<Int>?)?
+        private var nextPipe: (end: Int, position: Int?)?
+        private var lastTickEnd: (end: Int, positions: [Int: Int])?
+        private var linkParenClose: (lineStart: Int, matches: [Int: Int])?
+        private var braceMatches: (end: Int, start: Int, matches: [Int: Int])?
 
-        init(_ source: String) {
+        init(_ source: String, startingLine: Int) {
             bytes = Array(source.utf8)
+            line = startingLine
             output.reserveCapacity(bytes.count)
         }
 
@@ -225,13 +259,34 @@ struct MarkdownMathReader {
 
         // MARK: Lines
 
-        /// Skips fenced code and finds out where the line's text starts and its paragraph ends.
+        /// Skips fenced and indented code and finds out where the line's text starts and its paragraph ends.
         private mutating func startLine() {
             while index < bytes.count {
-                (lineStart, (contentStart, quoteDepth)) = (index, content(from: index))
-                guard let fence = fence(at: contentStart) else { break }
-                let depth = quoteDepth
-                copy(to: min(endOfLine(index) + 1, bytes.count))
+                lineStart = index
+                let (afterQuotes, depth) = content(from: index, listMarkers: false)
+                let end = endOfLine(index)
+                if afterQuotes == end {
+                    canStartIndentedCode = true
+                    copy(to: min(end + 1, bytes.count))
+                    continue
+                }
+                let indent = leadingColumns(from: index, upTo: afterQuotes)
+                if canStartIndentedCode, indent >= (listContentColumn ?? 0) + 4 {
+                    copy(to: min(end + 1, bytes.count))
+                    continue
+                }
+                (contentStart, quoteDepth) = content(from: index)
+                if contentStart != afterQuotes {
+                    listContentColumn = leadingColumns(from: index, upTo: contentStart)
+                } else if indent < (listContentColumn ?? 0) {
+                    listContentColumn = nil
+                }
+                guard let fence = fence(at: contentStart) else {
+                    canStartIndentedCode = false
+                    break
+                }
+                canStartIndentedCode = true
+                copy(to: min(end + 1, bytes.count))
                 while index < bytes.count {
                     let (start, lineDepth) = content(from: index, listMarkers: false)
                     // Code in a quote ends with it.
@@ -244,6 +299,20 @@ struct MarkdownMathReader {
                 }
             }
             if index >= paragraphEnd { paragraphEnd = endOfParagraph() }
+        }
+
+        /// Indentation after quote markers, counting tabs to 4-column stops.
+        private func leadingColumns(from start: Int, upTo limit: Int) -> Int {
+            var column = 0
+            for p in start..<limit {
+                switch bytes[p] {
+                case 0x20: column += 1
+                case 0x09: column += 4 - (column % 4)
+                case UInt8(ascii: ">"): column = 0
+                default: column += 1
+                }
+            }
+            return column
         }
 
         private func content(from start: Int, listMarkers: Bool = true) -> (start: Int, quoteDepth: Int) {
@@ -282,7 +351,10 @@ struct MarkdownMathReader {
 
         // MARK: What isn't math
 
-        private func endOfCode(from start: Int, ticks: Int) -> Int? {
+        private mutating func endOfCode(from start: Int, ticks: Int) -> Int? {
+            if let cached = lastTickEnd, cached.end == paragraphEnd, (cached.positions[ticks] ?? -1) < start {
+                return nil
+            }
             var position = start
             while position < paragraphEnd {
                 guard bytes[position] == UInt8(ascii: "`") else { position += 1; continue }
@@ -290,25 +362,49 @@ struct MarkdownMathReader {
                 position += length
                 if length == ticks { return position }
             }
+            if lastTickEnd?.end != paragraphEnd {
+                var positions: [Int: Int] = [:]
+                var p = start
+                while p < paragraphEnd {
+                    guard bytes[p] == UInt8(ascii: "`") else { p += 1; continue }
+                    let length = count(of: UInt8(ascii: "`"), at: p)
+                    positions[length] = p
+                    p += length
+                }
+                lastTickEnd = (paragraphEnd, positions)
+            }
             return nil
         }
 
-        private func endOfTag() -> Int? {
+        private mutating func endOfTag() -> Int? {
             guard let next = byte(index + 1), Self.isLetter(next) || next == UInt8(ascii: "/") || next == UInt8(ascii: "!") else { return nil }
             if bytes[index...].starts(with: "<!--".utf8) {
-                return bytes[index...].firstRange(of: Array("-->".utf8))?.upperBound
+                guard !hasNoCommentEnd else { return nil }
+                if let end = bytes[index...].firstRange(of: Array("-->".utf8))?.upperBound { return end }
+                hasNoCommentEnd = true
+                return nil
             }
-            return bytes[index..<max(index, paragraphEnd)].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 }
+            guard paragraphEnd > noTagEndBefore else { return nil }
+            if let end = bytes[index..<max(index, paragraphEnd)].firstIndex(of: UInt8(ascii: ">")).map({ $0 + 1 }) { return end }
+            noTagEndBefore = paragraphEnd
+            return nil
         }
 
-        private func endOfLinkAddress() -> Int? {
-            var depth = 0
-            for position in (index + 1)..<endOfLine(index) {
-                if bytes[position] == UInt8(ascii: "(") { depth += 1 }
-                if bytes[position] == UInt8(ascii: ")") { depth -= 1 }
-                if depth == 0 { return position + 1 }
+        private mutating func endOfLinkAddress() -> Int? {
+            if linkParenClose?.lineStart != lineStart {
+                let end = endOfLine(index)
+                var stack: [Int] = []
+                var matches: [Int: Int] = [:]
+                for position in (index + 1)..<end {
+                    if bytes[position] == UInt8(ascii: "(") {
+                        stack.append(position)
+                    } else if bytes[position] == UInt8(ascii: ")"), let open = stack.popLast() {
+                        matches[open] = position + 1
+                    }
+                }
+                linkParenClose = (lineStart, matches)
             }
-            return nil
+            return linkParenClose?.matches[index + 1]
         }
 
         // MARK: Formulas
@@ -322,7 +418,7 @@ struct MarkdownMathReader {
             let found: (content: Range<Int>, end: Int)? = if dollars == 2 {
                 endOfDisplayFormula(from: start).map { (start..<$0, $0 + 2) }
             } else if byte(start) == UInt8(ascii: "`") {
-                bytes[start..<max(start, paragraphEnd)].firstRange(of: Array("`$".utf8)).map { (start + 1..<max(start + 1, $0.lowerBound), $0.upperBound) }
+                findBacktickDollar(from: start).map { (start + 1..<max(start + 1, $0.lowerBound), $0.upperBound) }
             } else {
                 endOfInlineFormula(from: start).map { (start..<$0, $0 + 1) }
             }
@@ -333,8 +429,10 @@ struct MarkdownMathReader {
             let lines = bytes[found.content].split(separator: 0x0A, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
             var latex = lines.enumerated().map { $0.offset == 0 ? $0.element : withoutQuoteMarkers($0.element) }.joined(separator: "\n")
             if isInTable { latex.replace("\\|", with: "|") }
+            let rawSource = String(decoding: bytes[index..<found.end], as: UTF8.self)
             let formula = Formula(
                 source: (dollars == 2 ? "$$" : "$") + latex + (dollars == 2 ? "$$" : "$"),
+                rawSource: rawSource,
                 math: MarkdownMath(latex: latex.trimmingCharacters(in: .whitespacesAndNewlines), isDisplay: dollars == 2),
                 line: line,
                 endLine: line + lines.count - 1
@@ -342,40 +440,52 @@ struct MarkdownMathReader {
             let token = Array("\(MarkdownMathReader.tokenStart)\(formulas.count)\(MarkdownMathReader.tokenEnd)".utf8)
             formulas.append(formula)
 
-            // The line breaks stay, so that lines below keep their number.
-            let breaks = Array(repeating: [0x0A] + quotePrefix, count: lines.count - 1).flatMap { $0 }
-            // A line break is a space, so it goes where one is already.
-            output += dollars == 1 && index > contentStart ? breaks + token : token + breaks
+            // Keep the line count without creating blank lines that split paragraphs or emphasis.
+            let breaks = Array(repeating: [0x0A] + quotePrefix + MarkdownMathReader.lineKeeperBytes, count: lines.count - 1).flatMap { $0 }
+            output += token + breaks
             line = formula.endLine
             index = found.end
         }
 
-        private func endOfDisplayFormula(from start: Int) -> Int? {
+        private mutating func findBacktickDollar(from start: Int) -> Range<Int>? {
+            if let cached = nextBacktickDollar, cached.end == paragraphEnd {
+                guard let range = cached.range else { return nil }
+                if range.lowerBound >= start { return range }
+            }
+            let range = bytes[start..<max(start, paragraphEnd)].firstRange(of: Array("`$".utf8))
+            nextBacktickDollar = (paragraphEnd, range)
+            return range
+        }
+
+        private mutating func endOfDisplayFormula(from start: Int) -> Int? {
+            guard paragraphEnd > noDisplayFormulaBefore else { return nil }
             var position = start
             while position + 1 < paragraphEnd {
                 if bytes[position] == UInt8(ascii: "\\") { position += 2; continue }
                 if bytes[position] == UInt8(ascii: "$"), bytes[position + 1] == UInt8(ascii: "$") { return position }
                 position += 1
             }
+            noDisplayFormulaBefore = paragraphEnd
             return nil
         }
 
         /// The first dollar sign has to end the formula; otherwise the one before was just that.
-        private func endOfInlineFormula(from start: Int) -> Int? {
+        private mutating func endOfInlineFormula(from start: Int) -> Int? {
             guard let first = byte(start), !Self.isSpace(first) else { return nil }
-            var (position, depth) = (start, 0)
+            var position = start
             while position < paragraphEnd {
                 switch bytes[position] {
                 case UInt8(ascii: "\\"): position += 1
                 case UInt8(ascii: "`"): return nil
-                case UInt8(ascii: "{"): depth += 1
-                case UInt8(ascii: "}"): depth -= 1
+                case UInt8(ascii: "{"):
+                    guard let close = matchingBrace(at: position) else { return nil }
+                    position = close
                 case 0x0A:
                     // The next list item, heading or table row is another block.
                     let next = content(from: position + 1, listMarkers: false).start
                     let text = content(from: position + 1).start
                     if text != next || byte(next) == UInt8(ascii: "|") || byte(next) == UInt8(ascii: "#") { return nil }
-                case UInt8(ascii: "$") where depth <= 0:
+                case UInt8(ascii: "$"):
                     let isEnd = !Self.isSpace(bytes[position - 1]) && !isWordCharacter(position + 1) && byte(position + 1) != UInt8(ascii: "$")
                     return isEnd ? position : nil
                 default: break
@@ -385,8 +495,49 @@ struct MarkdownMathReader {
             return nil
         }
 
-        private func hasCellBorder(_ range: Range<Int>) -> Bool {
-            range.contains { bytes[$0] == UInt8(ascii: "|") && bytes[$0 - 1] != UInt8(ascii: "\\") }
+        private mutating func matchingBrace(at position: Int) -> Int? {
+            if braceMatches == nil || braceMatches!.end != paragraphEnd || position < braceMatches!.start {
+                var stack: [Int] = []
+                var matches: [Int: Int] = [:]
+                var p = position
+                while p < paragraphEnd {
+                    switch bytes[p] {
+                    case UInt8(ascii: "\\"): p += 1
+                    case UInt8(ascii: "`"): stack.removeAll()
+                    case 0x0A:
+                        let next = content(from: p + 1, listMarkers: false).start
+                        let text = content(from: p + 1).start
+                        if text != next || byte(next) == UInt8(ascii: "|") || byte(next) == UInt8(ascii: "#") {
+                            stack.removeAll()
+                        }
+                    case UInt8(ascii: "{"): stack.append(p)
+                    case UInt8(ascii: "}"):
+                        if let open = stack.popLast() { matches[open] = p }
+                    default: break
+                    }
+                    p += 1
+                }
+                braceMatches = (paragraphEnd, position, matches)
+            }
+            return braceMatches?.matches[position]
+        }
+
+        private mutating func hasCellBorder(_ range: Range<Int>) -> Bool {
+            if let cached = nextPipe, cached.end == paragraphEnd {
+                guard let pos = cached.position else { return false }
+                if pos >= range.lowerBound { return pos < range.upperBound }
+            }
+            var found: Int?
+            var p = range.lowerBound
+            while p < paragraphEnd {
+                if bytes[p] == UInt8(ascii: "|"), p == 0 || bytes[p - 1] != UInt8(ascii: "\\") {
+                    found = p
+                    break
+                }
+                p += 1
+            }
+            nextPipe = (paragraphEnd, found)
+            return found.map { $0 < range.upperBound } ?? false
         }
 
         private func withoutQuoteMarkers(_ line: String) -> String {

@@ -30,10 +30,6 @@ public enum ThemePref: String, CaseIterable, Codable, Sendable {
     case light
 
     public var label: String { rawValue.capitalized }
-
-    public init(normalized raw: String?) {
-        self = raw.flatMap { Self(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) } ?? .auto
-    }
 }
 
 public enum FontPreset: String, CaseIterable, Codable, Sendable {
@@ -42,14 +38,6 @@ public enum FontPreset: String, CaseIterable, Codable, Sendable {
     case serif
 
     public var label: String { rawValue.capitalized }
-
-    public init(normalized raw: String?) {
-        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "mono", "monospace": self = .mono
-        case "serif": self = .serif
-        default: self = .sans
-        }
-    }
 }
 
 /// How files that can be edited open.
@@ -106,13 +94,6 @@ public struct Settings: Equatable, Sendable {
         min(max(width, LettersDefaults.minContentWidth), LettersDefaults.maxContentWidth)
     }
 
-    /// The next wider or narrower width; full width comes after the widest one.
-    public func steppedContentWidth(wider: Bool) -> Int? {
-        guard let contentWidth else { return wider ? nil : LettersDefaults.maxContentWidth }
-        if wider, contentWidth >= LettersDefaults.maxContentWidth { return nil }
-        return Settings.clampContentWidth(contentWidth + (wider ? 1 : -1) * LettersDefaults.contentWidthStep)
-    }
-
     public static func clampFontSize(_ size: Int) -> Int {
         size <= 0 ? LettersDefaults.fontSize : min(max(size, LettersDefaults.minFontSize), LettersDefaults.maxFontSize)
     }
@@ -141,9 +122,9 @@ extension Settings: Codable {
             return Int(exactly: value.rounded())
         }
         self.init(
-            theme: ThemePref(normalized: string(.theme)),
+            theme: string(.theme).flatMap(ThemePref.init) ?? .auto,
             fontSize: size(.font_size) ?? LettersDefaults.fontSize,
-            fontPreset: FontPreset(normalized: string(.font_preset)),
+            fontPreset: string(.font_preset).flatMap(FontPreset.init) ?? .sans,
             customFont: string(.custom_font) ?? "",
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
             contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth,

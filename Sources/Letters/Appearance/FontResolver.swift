@@ -8,32 +8,19 @@ struct ResolvedFont {
 
 @MainActor
 enum FontResolver {
-    /// Memo of the last resolution: the settings UI and the editor resolve the same font back to back,
-    /// and scanning installed font families is the expensive part.
-    private static var lastResolved: (key: (size: Int, preset: FontPreset, custom: String), value: ResolvedFont)?
-
     static func resolve(settings: Settings) -> ResolvedFont {
-        let key = (size: settings.fontSize, preset: settings.fontPreset, custom: settings.customFont)
-        if let lastResolved, lastResolved.key == key {
-            return lastResolved.value
-        }
-        let value = resolveUncached(size: CGFloat(key.size), preset: key.preset, custom: key.custom)
-        lastResolved = (key, value)
-        return value
-    }
-
-    private static func resolveUncached(size: CGFloat, preset: FontPreset, custom: String) -> ResolvedFont {
-        let candidates = custom
+        let size = CGFloat(settings.fontSize)
+        let candidates = settings.customFont
             .split(separator: ",")
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
+            .map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'"))) }
             .filter { !$0.isEmpty }
         for candidate in candidates {
             if let font = resolveInstalledFont(named: candidate, size: size)
-                ?? resolveSuperfamily(named: candidate, preset: preset, size: size) {
+                ?? resolveSuperfamily(named: candidate, preset: settings.fontPreset, size: size) {
                 return ResolvedFont(font: font, matchedCustomFamily: true)
             }
         }
-        return ResolvedFont(font: presetFont(preset, size: size), matchedCustomFamily: false)
+        return ResolvedFont(font: presetFont(settings.fontPreset, size: size), matchedCustomFamily: false)
     }
 
     /// A name like "Katagami" that is not itself a font, but prefixes installed families ("Katagami Sans",
@@ -63,7 +50,6 @@ enum FontResolver {
         case .serif:
             return NSFont(name: "Georgia", size: size)
                 ?? systemFont(design: .serif, size: size)
-                ?? NSFont(name: "Times New Roman", size: size)
                 ?? .systemFont(ofSize: size)
         }
     }
@@ -73,17 +59,14 @@ enum FontResolver {
     }
 
     private static func resolveInstalledFont(named name: String, size: CGFloat) -> NSFont? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let exact = NSFont(name: trimmed, size: size) {
+        if let exact = NSFont(name: name, size: size) {
             return exact
         }
 
-        let lowered = trimmed.lowercased()
+        let lowered = name.lowercased()
         let fontManager = NSFontManager.shared
         if let family = fontManager.availableFontFamilies.first(where: { $0.lowercased() == lowered }),
-           let font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: size)
-               ?? fontManager.font(withFamily: family, traits: [], weight: 5, size: size) {
+           let font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: size) {
             return font
         }
         if let fontName = fontManager.availableFonts.first(where: { $0.lowercased() == lowered }),

@@ -1,6 +1,5 @@
 import Cocoa
 import Testing
-@testable import Letters
 
 /// Waits up to five seconds.
 @discardableResult

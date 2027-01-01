@@ -57,11 +57,6 @@ final class RootCanvasView: NSView {
         onCancel?()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         Palette.bg.setFill()
         NSRect(x: canvasMinX, y: 0, width: bounds.width - canvasMinX, height: bounds.height).intersection(dirtyRect).fill()

@@ -22,6 +22,16 @@ extension NSView {
         let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
         addTrackingArea(NSTrackingArea(rect: .zero, options: options.union(more), owner: self))
     }
+
+    /// Constraints pinning all four edges to `other`, optionally inset equally on every side.
+    func pinEdges(to other: NSView, inset: CGFloat = 0) -> [NSLayoutConstraint] {
+        [
+            topAnchor.constraint(equalTo: other.topAnchor, constant: inset),
+            leadingAnchor.constraint(equalTo: other.leadingAnchor, constant: inset),
+            trailingAnchor.constraint(equalTo: other.trailingAnchor, constant: -inset),
+            bottomAnchor.constraint(equalTo: other.bottomAnchor, constant: -inset),
+        ]
+    }
 }
 
 extension NSBox {
@@ -44,7 +54,7 @@ extension NSScrollView {
 
 extension NSAlert {
     /// The buttons' order decides the response, starting with `.alertFirstButtonReturn`.
-    convenience init(_ title: String, _ text: String = "", buttons: [String] = []) {
+    convenience init(_ title: String, _ text: String, buttons: [String] = []) {
         self.init()
         messageText = title
         informativeText = text

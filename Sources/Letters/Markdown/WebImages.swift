@@ -20,7 +20,7 @@ final class WebImages {
     static let maxLoads = 8
     static let maxCount = 300
     /// How long a failed image isn't tried again.
-    var retryDelay: TimeInterval = 30
+    private static let retryDelay: TimeInterval = 30
 
     var session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -32,18 +32,15 @@ final class WebImages {
         return URLSession(configuration: configuration)
     }()
 
-    private struct Key: Hashable {
-        var url: URL
-        var maxPixels: Int
-    }
-
     private let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 200_000_000
         return cache
     }()
-    private var loading: [Key: Task<NSImage?, Never>] = [:]
+    private var loading: [String: Task<NSImage?, Never>] = [:]
     private var failures: [URL: Date] = [:]
+
+    private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels) \(url.absoluteString)" }
 
     /// Where to load an image from, or nil for one that stays a link. Only encrypted connections are made: nearly every
     /// server has the image at the same address with encryption, and what runs on this Mac or its network rarely does.
@@ -63,22 +60,22 @@ final class WebImages {
     }
 
     /// Without loading it.
-    func state(of url: URL, maxPixels: Int = DiagramHelper.maxPixels) -> State {
-        if let image = images.object(forKey: "\(maxPixels) \(url.absoluteString)" as NSString) { return .loaded(image) }
-        if let failure = failures[url], -failure.timeIntervalSinceNow < retryDelay { return .failed }
+    func state(of url: URL, maxPixels: Int) -> State {
+        if let image = images.object(forKey: Self.key(url, maxPixels) as NSString) { return .loaded(image) }
+        if let failure = failures[url], -failure.timeIntervalSinceNow < Self.retryDelay { return .failed }
         return .loading
     }
 
     /// Nil if it can't be loaded. Goes on if the caller is cancelled, because the image is likely needed again soon.
     func load(_ url: URL, maxPixels: Int = DiagramHelper.maxPixels) async -> NSImage? {
-        let key = Key(url: url, maxPixels: maxPixels)
+        let key = Self.key(url, maxPixels)
         if case .loaded(let image) = state(of: url, maxPixels: maxPixels) { return image }
         if let task = loading[key] { return await task.value }
         let task = Task {
             let image = await fetch(url, maxPixels: maxPixels)
             loading[key] = nil
             failures[url] = image == nil ? .now : nil
-            if let image { images.setObject(image, forKey: "\(maxPixels) \(url.absoluteString)" as NSString, cost: image.memory) }
+            if let image { images.setObject(image, forKey: key as NSString, cost: image.memory) }
             return image
         }
         loading[key] = task

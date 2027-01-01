@@ -90,7 +90,7 @@ public enum FileSearch {
     }
 
     /// The best matches first. Of equally good ones, `recent` files come first, then those less deep in the folder.
-    public static func search(_ query: String, recent: [SearchableFile], files: [SearchableFile], limit: Int = 100) -> [FileMatch] {
+    public static func search(_ query: String, recent: [SearchableFile], files: [SearchableFile]) -> [FileMatch] {
         let query = SearchableFile.keys(query.filter { !$0.isWhitespace })
         guard !query.isEmpty else { return [] }
         let recentPaths = Set(recent.map(\.url.path))
@@ -100,7 +100,6 @@ public enum FileSearch {
         }
         for (index, file) in files.enumerated() {
             if index.isMultiple(of: 1000), Task.isCancelled { return [] }
-            guard contains(query, file.keys) else { continue }
             let path = file.url.path
             guard !recentPaths.contains(path), let score = match(query, file)?.score else { continue }
             found.append((file, path, score, recent.count + file.depth))
@@ -111,7 +110,7 @@ public enum FileSearch {
             if $0.file.keys.count != $1.file.keys.count { return $0.file.keys.count < $1.file.keys.count }
             return $0.path < $1.path
         }
-        return found.prefix(limit).map { FileMatch(file: $0.file, positions: match(query, $0.file)?.positions ?? []) }
+        return found.prefix(100).map { FileMatch(file: $0.file, positions: match(query, $0.file)?.positions ?? []) }
     }
 
     private static func contains(_ query: [UInt32], _ keys: [UInt32]) -> Bool {

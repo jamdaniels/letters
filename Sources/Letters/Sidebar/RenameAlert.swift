@@ -44,19 +44,15 @@ final class RenameAlert: NSObject, NSTextFieldDelegate {
         alert.window.makeFirstResponder(field)
         let stem = isDirectory ? field.stringValue : (field.stringValue as NSString).deletingPathExtension
         field.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem as NSString).length)
-        return await alert.present(for: window) == .alertFirstButtonReturn ? name : nil
+        return await alert.present(for: window) == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
     func controlTextDidChange(_ notification: Notification) {
         updateButton()
     }
 
-    /// Pasted text can bring line breaks along.
-    private var name: String {
-        field.stringValue.components(separatedBy: .newlines).joined()
-    }
-
     private func updateButton() {
+        let name = field.stringValue
         alert.buttons[0].isEnabled = !name.allSatisfy(\.isWhitespace) && name != currentName
     }
 }

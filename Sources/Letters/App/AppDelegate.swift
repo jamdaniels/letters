@@ -2,11 +2,13 @@ import Cocoa
 import LettersCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainWindowHost, SettingsWindowDelegate {
     /// Notes and loose files. Exists as long as the app runs; closing it only hides it.
     private var mainWindowController: MainWindowController?
     /// One window per open folder, and further windows without one.
     private var otherControllers: [MainWindowController] = []
+    private lazy var settingsController = SettingsController()
+    private var settingsWindowController: SettingsWindowController?
     private var pendingOpenURLs: [URL] = []
     /// Menus don't keep their delegate.
     private(set) lazy var recentsMenu = RecentsMenu(target: self)
@@ -14,18 +16,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(appDelegate: self)
 
+        settingsController.onChange = { [weak self] in self?.settingsDidChange($0) }
+
         let url = SessionStore.defaultSessionURL()
         let session = SessionStore.load(from: url)
-        let controller = MainWindowController(session: session, sessionURL: url)
+        let controller = MainWindowController(session: session, sessionURL: url, settings: settingsController.settings)
         controller.host = self
         mainWindowController = controller
         let restored = restoreFolderWindows() + restoreOtherWindows()
+        let urls = pendingOpenURLs + commandLineURLs()
+        pendingOpenURLs.removeAll()
+        if case .fresh = session.status, restored.isEmpty, urls.isEmpty { controller.openDocumentation() }
         if session.session.window.isOpen || restored.isEmpty { showMainWindow() }
         restored.forEach { $0.showWindow(nil) }
         ([controller] + restored).forEach { $0.didFinishLaunching() }
 
-        let urls = pendingOpenURLs + commandLineURLs()
-        pendingOpenURLs.removeAll()
         open(urls)
         NSApp.activate()
         Updater.shared.start()
@@ -39,21 +44,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// The window commands apply to: the frontmost one, or the main window if none is visible.
     private var activeController: MainWindowController? {
-        let front = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.isVisible && $0.windowController is MainWindowController }
-        return front?.windowController as? MainWindowController ?? mainWindowController
+        (NSApp.mainWindow?.windowController as? MainWindowController)
+            ?? NSApp.orderedWindows.compactMap { $0.isVisible ? $0.windowController as? MainWindowController : nil }.first
+            ?? mainWindowController
     }
 
     /// Folder windows that were open when the app quit.
     private func restoreFolderWindows() -> [MainWindowController] {
         SessionStore.folderSessionURLs().compactMap { url in
-            let session = SessionStore.load(from: url)
+            guard !SessionStore.isClosedFolderSession(at: url) else { return nil }
+            var session = SessionStore.load(from: url)
             guard let path = session.session.window.folder else {
                 // Unreadable, and without its folder there is nothing to show. A copy was kept.
                 if session.damagedCopyURL != nil { SessionStore.remove(at: url) }
                 return nil
             }
             guard session.session.window.isOpen else { return nil }
-            return makeController(session: session, sessionURL: url, folder: URL(fileURLWithPath: path))
+            var folder = URL(fileURLWithPath: path)
+            var sessionURL = url
+            if !FileManager.default.fileExists(atPath: path),
+               let bookmark = session.session.window.folderBookmark,
+               let moved = SessionStore.resolveFolderBookmark(bookmark),
+               FileManager.default.fileExists(atPath: moved.path),
+               !moved.pathComponents.contains(".Trash") {
+                folder = moved
+                session.session.window.folder = moved.path
+                session.session.window.folderBookmark = (try? moved.bookmarkData()) ?? bookmark
+                let target = SessionStore.sessionURL(forFolder: moved)
+                if target != url, !FileManager.default.fileExists(atPath: target.path), case .loaded = session.status {
+                    if (try? SessionStore.save(session.session, to: target)) != nil {
+                        SessionStore.remove(at: url)
+                        sessionURL = target
+                    }
+                }
+            }
+            return makeController(session: session, sessionURL: sessionURL, folder: folder)
         }
     }
 
@@ -64,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func makeController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) -> MainWindowController {
         let controller = MainWindowController(
-            session: session, sessionURL: sessionURL, folder: folder, isMain: false, sharedSettings: mainWindowController?.settings
+            session: session, sessionURL: sessionURL, folder: folder, isMain: false, settings: settingsController.settings
         )
         controller.host = self
         otherControllers.append(controller)
@@ -79,9 +104,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             open.showWindow(nil)
             return
         }
-        let sessionURL = SessionStore.sessionURL(forFolder: folder)
+        let sessionURL = SessionStore.locateFolderSession(for: folder)
         var session = SessionStore.load(from: sessionURL)
-        session.session.window = WindowState(folder: folder.path, isSidebarVisible: true, frame: session.session.window.frame)
+        session.session.window = WindowState(
+            folder: folder.path,
+            folderBookmark: (try? folder.bookmarkData()) ?? session.session.window.folderBookmark,
+            isSidebarVisible: true,
+            frame: session.session.window.frame
+        )
         openController(session: session, sessionURL: sessionURL, folder: folder)
     }
 
@@ -97,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Opens a window at its last place, or slightly below the frontmost one.
     private func openController(session: SessionLoadResult, sessionURL: URL, folder: URL? = nil) {
-        let previous = NSApp.mainWindow
+        let previous = activeController.flatMap { $0.isOpen ? $0.window : nil }
         let controller = makeController(session: session, sessionURL: sessionURL, folder: folder)
         if session.session.window.frame == nil, let window = controller.window, let previous {
             window.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 28, y: previous.frame.maxY - 28))
@@ -108,8 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         try? controller.flushSession()
     }
 
-    func settingsDidChange(_ settings: Settings, in controller: MainWindowController) {
-        for other in controllers where other !== controller { other.adopt(settings) }
+    /// From a window, the Settings window or `settings.json`. Whoever has these settings already ignores them.
+    func settingsDidChange(_ settings: Settings) {
+        settingsController.save(settings)
+        controllers.forEach { $0.adopt(settings) }
+        settingsWindowController?.update(settings: settings)
     }
 
     func keepNotes(_ notes: [TabRecord], closed: ClosedTabHistory, mustSave: Bool) throws {
@@ -122,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         DispatchQueue.main.async { self.otherControllers.removeAll { $0 === controller } }
     }
 
-    func noteRecent(_ url: URL) { RecentsMenu.note(url) }
+    func noteRecent(_ url: URL) { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
 
     // MARK: - Renaming and trashing files
 
@@ -170,9 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// The window of the open folder that a file is in.
     private func owner(of url: URL) -> MainWindowController? {
         guard !url.hasDirectoryPath else { return nil }
-        let path = FileIdentity.key(for: url)
         return otherControllers.first { controller in
-            controller.folderURL.map { path.hasPrefix(FileIdentity.key(for: $0) + "/") } == true
+            controller.folderURL.map { FileIdentity.contains($0, url) } == true
         }
     }
 
@@ -191,7 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showMainWindow() }
+        // The Settings window alone doesn't count.
+        if !flag || !controllers.contains(where: \.isOpen) { showMainWindow() }
         return true
     }
 
@@ -233,19 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func showMainWindow() { mainWindowController?.showWindow(nil) }
 
     private func commandLineURLs() -> [URL] {
-        var urls: [URL] = []
-        var skipNext = false
-        for arg in CommandLine.arguments.dropFirst() {
-            if skipNext {
-                skipNext = false
-            } else if arg.hasPrefix("-") {
-                skipNext = arg == "-NSDocumentRevisionsDebugMode" || arg == "-AppleLanguages"
-            } else {
-                let url = URL(fileURLWithPath: arg).standardizedFileURL
-                if FileManager.default.fileExists(atPath: url.path) { urls.append(url) }
-            }
+        CommandLine.arguments.dropFirst().compactMap { arg in
+            guard !arg.hasPrefix("-") else { return nil }
+            let url = URL(fileURLWithPath: arg).standardizedFileURL
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
-        return urls
     }
 
     // MARK: - Menu actions that also reopen a closed window
@@ -280,11 +305,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         controller?.openFiles(urls: [url])
     }
 
+    @objc func showDocumentation(_ sender: Any?) {
+        showActiveWindow()?.openDocumentation()
+    }
+
     @objc func showSettings(_ sender: Any?) {
-        showActiveWindow()?.toggleSettings()
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController(settings: settingsController.settings)
+            settingsWindowController?.delegate = self
+        }
+        settingsWindowController?.showWindow(sender)
+    }
+
+    @objc func openSettingsFile(_ sender: Any?) {
+        settingsController.createFileIfMissing()
+        openFile(settingsController.url)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        activeController?.window?.attachedSheet == nil
+        if menuItem.action == #selector(showSettings(_:)) { return true }
+        return activeController?.window?.attachedSheet == nil
     }
 }

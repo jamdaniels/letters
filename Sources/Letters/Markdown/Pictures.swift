@@ -16,7 +16,8 @@ enum Pictures {
 
     /// The longest side for each image when a text has this many: all of them fit in `maxMemory` together.
     static func maxPixels(count: Int) -> Int {
-        [3000, 2000, 1500].first { $0 * $0 * 4 * count <= maxMemory } ?? 1000
+        [3000, 2000, 1500, 1000].first { $0 * $0 * 4 * count <= maxMemory }
+            ?? max(1, Int((Double(maxMemory) / Double(4 * max(1, count))).squareRoot()))
     }
 
     /// In the helper, a few at a time. `anyFormat`: also formats that are rare on the web.
@@ -87,10 +88,8 @@ enum Pictures {
         return ["public.heic", "public.heics", "public.heif", "public.avif", "public.avis"].contains(type)
     }
 
-    private struct Decoded: @unchecked Sendable { let image: NSImage }
-
     private static func decodeCameraFormat(_ data: Data, maxPixels: Int) async -> NSImage? {
-        await Task.detached(priority: .userInitiated) { () -> Decoded? in
+        await Task.detached(priority: .userInitiated) { () -> NSImage? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil), let pixels = DiskFileIO.pixelCount(of: source), pixels <= 100_000_000 else { return nil }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -99,8 +98,8 @@ enum Pictures {
             guard let size = NSImage(data: data)?.size, size.width > 0, size.height > 0,
                   let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             let isTurned = (size.width > size.height) != (bitmap.width > bitmap.height)
-            return Decoded(image: NSImage(cgImage: bitmap, size: isTurned ? NSSize(width: size.height, height: size.width) : size))
-        }.value?.image
+            return NSImage(cgImage: bitmap, size: isTurned ? NSSize(width: size.height, height: size.width) : size)
+        }.value
     }
 }
 

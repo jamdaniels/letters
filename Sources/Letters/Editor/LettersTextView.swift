@@ -47,8 +47,6 @@ final class LettersTextView: DocumentTextView {
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
-        isAutomaticDataDetectionEnabled = false
-        isAutomaticLinkDetectionEnabled = false
         isGrammarCheckingEnabled = false
     }
 
@@ -59,27 +57,21 @@ final class LettersTextView: DocumentTextView {
         [.font: font, .foregroundColor: Palette.text, .paragraphStyle: Self.paragraphStyle(font: font)]
     }
 
-    private func adopt(font: NSFont) -> [NSAttributedString.Key: Any] {
+    /// Restyles the whole text; a no-op when `font` is already applied.
+    func apply(font: NSFont) {
+        guard font != appliedFont else { return }
         appliedFont = font
         numberFont = font.withSize(min(10, font.pointSize))
         digitWidth = ("0" as NSString).size(withAttributes: [.font: numberFont]).width
         if let lm = documentLayoutManager {
             lm.textLineHeight = ceil(lm.defaultLineHeight(for: font))
         }
-        return textAttributes(font: font)
-    }
-
-    /// Restyles the whole text; a no-op when `font` is already applied.
-    func apply(font: NSFont) {
-        guard font != appliedFont else { return }
-        let attrs = adopt(font: font)
+        let attrs = textAttributes(font: font)
         self.font = font
         textColor = Palette.text
         typingAttributes = attrs
         if let storage = textStorage, storage.length > 0 {
-            storage.beginEditing()
             storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
         }
         updateLineNumbers()
         needsDisplay = true
@@ -90,18 +82,6 @@ final class LettersTextView: DocumentTextView {
             isContinuousSpellCheckingEnabled = spellcheck
             if !spellcheck { setSpellingState(0, range: NSRange(location: 0, length: textStorage?.length ?? 0)) }
         }
-    }
-
-    func setPlainText(_ text: String, font: NSFont) {
-        let attrs = adopt(font: font)
-        textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
-        typingAttributes = attrs
-        showedPlaceholder = text.isEmpty
-        undoManager?.removeAllActions()
-        setSelectedRange(NSRange(location: 0, length: 0))
-        updateHighlighting()
-        updateLineNumbers()
-        needsDisplay = true
     }
 
     /// Only touches what changed, so the rest keeps its layout and colors.

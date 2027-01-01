@@ -6,9 +6,9 @@ import Testing
 /// Files from strangers must not fill the memory or freeze the app.
 @MainActor
 @Suite(.serialized)
-struct SafetyTests {
+final class SafetyTests {
     private final class Marker {}
-    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private nonisolated let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     private let view = MarkdownTextView()
 
     init() throws {
@@ -16,6 +16,10 @@ struct SafetyTests {
         DiagramStore.shared.executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "LettersDiagrams")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         view.setFrameSize(NSSize(width: 600, height: 400))
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
     }
 
     private func write(_ data: Data, _ name: String) throws { try data.write(to: folder.appending(path: name)) }
@@ -38,7 +42,6 @@ struct SafetyTests {
     }
 
     @Test func imageFilesThatFillTheMemoryStayLinks() async throws {
-        defer { try? FileManager.default.removeItem(at: folder) }
         try write(endlessSVG, "endless.svg")
         try write(png(width: 20_000, height: 6000), "huge.png")
         #expect(mkfifo(folder.appending(path: "pipe.png").path, 0o600) == 0)
@@ -73,20 +76,34 @@ struct SafetyTests {
 
     @Test func manyImagesFitInMemoryTogether() {
         #expect(Pictures.maxPixels(count: 1) == 3000 && Pictures.maxPixels(count: 27) == 3000)
-        for count in [28, 60, 100, 250] {
+        for count in [28, 60, 100, 250, 500, 1000] {
             let pixels = Pictures.maxPixels(count: count)
             #expect(pixels * pixels * 4 * count <= Pictures.maxMemory)
         }
+        #expect(MarkdownLink.file(URL(string: "//example.com/a.md")!, relativeTo: folder) == nil)
+        #expect(DocumentKind(fileName: "app.ex").codeLanguage != nil)
+        #expect(DocumentKind(fileName: "mix.exs").codeLanguage != nil)
+        #expect(DocumentKind(fileName: "main.zig").codeLanguage != nil)
     }
 
     @Test func slowCodeAndHugeTablesDoNotFreeze() async {
-        defer { try? FileManager.default.removeItem(at: folder) }
         let clock = ContinuousClock()
         // Both took minutes. The time allowed is for debug builds on a busy Mac.
         #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "a", count: 30_000), language: "c") } < .seconds(8))
         #expect(clock.measure { _ = CodeHighlighter.colors(for: String(repeating: "\n", count: 60_000), language: "javascript") } < .seconds(8))
         show("|" + String(repeating: "a|", count: 200) + "\n|" + String(repeating: "-|", count: 200) + "\n|" + String(repeating: "b|", count: 200) + "\n\nEnd")
         #expect(view.string.hasPrefix("a | a | ") && view.string.contains("b | b") && view.string.hasSuffix("End"))
+
+        let repeatedHeadings = MarkdownDocument.parse(String(repeating: "# a\n\n", count: 5_000))
+        #expect(clock.measure { _ = MarkdownRenderer(font: .systemFont(ofSize: 15), folder: nil).render(repeatedHeadings) } < .seconds(2))
+
+        let renderer = MarkdownRenderer(font: .systemFont(ofSize: 15), folder: nil)
+        let listRendered = renderer.render(MarkdownDocument.parse("- # Heading\n\n1. ```\n   code\n   ```\n\n- | a |\n  |---|\n  | 1 |\n\n- > quote\n\n- - nested")).text.string
+        #expect(listRendered.contains("•\tHeading"))
+        #expect(listRendered.contains("1.\t\ncode"))
+        #expect(listRendered.contains("•\t\na\n1"))
+        #expect(listRendered.contains("•\t\nquote"))
+        #expect(listRendered.contains("•\t\n•\tnested"))
     }
 
     /// Images and diagrams from strangers are read in a process that can't do anything else.

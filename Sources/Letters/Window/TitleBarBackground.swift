@@ -14,12 +14,7 @@ final class TitleBarBackground: NSVisualEffectView {
             box.translatesAutoresizingMaskIntoConstraints = false
             addSubview(box)
         }
-        NSLayoutConstraint.activate([
-            tint.topAnchor.constraint(equalTo: topAnchor),
-            tint.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tint.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tint.bottomAnchor.constraint(equalTo: bottomAnchor),
-
+        NSLayoutConstraint.activate(tint.pinEdges(to: self) + [
             line.heightAnchor.constraint(equalToConstant: 1),
             line.leadingAnchor.constraint(equalTo: leadingAnchor),
             line.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -44,14 +39,6 @@ final class TitleBarBackground: NSVisualEffectView {
 /// lie above it.
 final class TitleBarMouseArea: NSView {
     var onScroll: ((NSEvent) -> Void)?
-
-    init() {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }

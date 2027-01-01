@@ -74,12 +74,11 @@ enum CodeHighlighter {
 
     /// Common names and extensions HighlightKit doesn't know as aliases.
     private static let aliases = [
-        "h": "c", "m": "objectivec", "svelte": "xml", "vue": "xml", "html": "xml", "htm": "xml", "svg": "xml", "plist": "xml", "xaml": "xml",
-        "csproj": "xml", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript", "js": "javascript", "rb": "ruby",
-        "json5": "json", "jsonl": "json", "shell": "bash", "console": "bash", "fish": "bash", "conf": "ini", "cfg": "ini",
-        "env": "ini", "lock": "ini", "gradle": "groovy", "sass": "scss", "mod": "go", "pyi": "python", "bzl": "python", "hrl": "erlang",
-        "cljs": "clojure", "cljc": "clojure", "fsx": "fsharp", "fsi": "fsharp", "mli": "ocaml", "psm1": "powershell", "psd1": "powershell",
-        "sbt": "scala", "ipynb": "json", "astro": "xml", "ino": "cpp", "metal": "cpp", "glsl": "cpp", "hlsl": "cpp",
+        "m": "objectivec", "svelte": "xml", "vue": "xml", "htm": "xml", "xaml": "xml", "csproj": "xml", "astro": "xml",
+        "json5": "json", "jsonl": "json", "ipynb": "json", "shell": "bash", "console": "bash", "fish": "bash",
+        "conf": "ini", "cfg": "ini", "env": "ini", "lock": "ini", "gradle": "groovy", "sass": "scss", "mod": "go",
+        "pyi": "python", "bzl": "python", "hrl": "erlang", "cljs": "clojure", "cljc": "clojure", "fsx": "fsharp", "fsi": "fsharp",
+        "mli": "ocaml", "psm1": "powershell", "psd1": "powershell", "sbt": "scala", "ino": "cpp", "metal": "cpp", "glsl": "cpp", "hlsl": "cpp",
     ]
     private static let plain: Set<String> = ["text", "txt", "plaintext", "plain", "md", "markdown", "log"]
 

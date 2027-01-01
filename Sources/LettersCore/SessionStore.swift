@@ -37,23 +37,42 @@ public enum SessionStore {
         getpwuid(getuid())?.pointee.pw_dir.map { URL(filePath: String(cString: $0), directoryHint: .isDirectory) }
     }
 
-    /// The settings as last saved. For the Quick Look extension, whose own Application Support folder is in its sandbox.
-    public static func userSettings() -> Settings {
-        guard let userHome else { return Settings() }
-        return settings(at: userHome.appending(path: "Library/Application Support/\(AppIdentity.name)/swift-session.json"))
-    }
-
-    /// The settings in a session file, or the defaults.
-    static func settings(at url: URL) -> Settings {
-        struct Saved: Decodable { var settings: Settings }
-        return (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: url)))?.settings ?? Settings()
-    }
-
     /// Every folder window has its own session, named after the folder's identity.
     public static func sessionURL(forFolder folder: URL, in directory: URL = defaultDirectory()) -> URL {
         let digest = SHA256.hash(data: Data(FileIdentity.key(for: folder).utf8))
         let name = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
         return folderSessionsDirectory(in: directory).appending(path: "\(name).json", directoryHint: .notDirectory)
+    }
+
+    /// Finds the session of `folder`, also if it was moved in Finder while its window was closed.
+    public static func locateFolderSession(for folder: URL, in directory: URL = defaultDirectory()) -> URL {
+        let target = sessionURL(forFolder: folder, in: directory)
+        if FileManager.default.fileExists(atPath: target.path) || FileManager.default.fileExists(atPath: backupURL(for: target).path) {
+            return target
+        }
+        for url in folderSessionURLs(in: directory) where url != target {
+            guard var session = try? decode(Data(contentsOf: url)),
+                  session.skippedEntries == 0,
+                  let bookmark = session.window.folderBookmark,
+                  let resolved = resolveFolderBookmark(bookmark),
+                  FileIdentity.isSame(resolved, folder)
+            else { continue }
+            session.window.folder = folder.path
+            session.window.folderBookmark = (try? folder.bookmarkData()) ?? bookmark
+            guard (try? save(session, to: target)) != nil else { continue }
+            remove(at: url)
+            return target
+        }
+        return target
+    }
+
+    /// Resolves a saved folder bookmark without mounting volumes or showing UI.
+    public static func resolveFolderBookmark(_ data: Data) -> URL? {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) else {
+            return nil
+        }
+        return url.standardizedFileURL
     }
 
     /// A session for another window without a folder.
@@ -69,6 +88,13 @@ public enum SessionStore {
     /// Sessions of the open windows without a folder, besides the main window.
     public static func windowSessionURLs(in directory: URL = defaultDirectory()) -> [URL] {
         sessionURLs(in: windowSessionsDirectory(in: directory))
+    }
+
+    /// True when the session (or its backup) is a known closed folder, so launch doesn't touch or duplicate it.
+    public static func isClosedFolderSession(at url: URL) -> Bool {
+        let session = (try? decode(Data(contentsOf: url))) ?? (try? decode(Data(contentsOf: backupURL(for: url))))
+        guard let session, session.window.folder != nil else { return false }
+        return !session.window.isOpen
     }
 
     /// Backups and damaged copies have a longer extension.
@@ -97,6 +123,7 @@ public enum SessionStore {
             let target = sessionURL(forFolder: renamed, in: directory)
             guard target != url, !FileManager.default.fileExists(atPath: target.path) else { continue }
             session.window.folder = renamed.path
+            session.window.folderBookmark = (try? renamed.bookmarkData()) ?? session.window.folderBookmark
             session.recentlyClosed.followRename(of: item, to: name)
             // A damaged session stays as it is, for `load` to report.
             guard session.skippedEntries == 0, (try? save(session, to: target)) != nil else { continue }

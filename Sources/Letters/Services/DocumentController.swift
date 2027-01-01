@@ -94,9 +94,22 @@ final class DocumentController {
         }
     }
 
+    static var documentationURL: URL? { Bundle.main.url(forResource: "Documentation", withExtension: "md") }
+
+    /// Opens the documentation inside the app, right away so that a first launch doesn't show an empty tab before.
+    func openDocumentation(at url: URL? = documentationURL) {
+        guard let url, let document = try? DiskFileIO.readDocument(at: url) else { return }
+        if case .reused(let id) = tabs.openLoadedFile(url: url, document: document, isReadOnly: true) {
+            forgetFile(of: id)
+            notify(removed: [id])
+        } else {
+            notify()
+        }
+    }
+
     /// Makes the tab match the file, leaving the editor (caret, undo) alone when only the version changed.
     private func apply(_ document: LoadedDocument, to id: UUID) {
-        if tabs.tab(id: id)?.content.utf8.elementsEqual(document.text.utf8) == true {
+        if let tab = tabs.tab(id: id), !tab.isImage, !document.isImage, tab.content.utf8.elementsEqual(document.text.utf8) {
             tabs.updateDiskBaseline(id: id, from: document)
             notify()
         } else {
@@ -108,8 +121,12 @@ final class DocumentController {
     // MARK: - Changes by other apps
 
     /// Starts to follow the files of all tabs, and picks up what changed before.
-    func startWatching() {
+    func startWatching(documentation: URL? = documentationURL) {
         isWatching = true
+        // The app may be somewhere else since the last launch.
+        if let documentation {
+            for tab in tabs.tabs where tab.isReadOnly { tabs.relink(id: tab.id, to: documentation) }
+        }
         tabsDidChange()
     }
 
@@ -158,7 +175,7 @@ final class DocumentController {
         case .unchanged:
             conflicts.remove(id)
         case .changed(let document):
-            if !tab.dirty || tab.isMissingUnedited || tab.content.utf8.elementsEqual(document.text.utf8) {
+            if !tab.dirty || tab.isMissingUnedited || (!tab.isImage && !document.isImage && tab.content.utf8.elementsEqual(document.text.utf8)) {
                 conflicts.remove(id)
                 apply(document, to: id)
             } else if tab.diskVersion == nil || tab.diskVersion == document.version {
@@ -219,7 +236,6 @@ final class DocumentController {
             tabs.updateDiskBaseline(id: id, from: latest)
             notify()
         }
-        askingTabIDs.remove(id)
         await refresh(id)
     }
 
@@ -228,7 +244,7 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
-        guard let tab = tabs.tab(id: id), !tab.isImage else { return false }
+        guard let tab = tabs.tab(id: id), tab.canSave else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
@@ -265,7 +281,7 @@ final class DocumentController {
 
     @discardableResult
     func saveAs(_ id: UUID) async -> Bool {
-        guard let window = delegate?.window, let tab = tabs.tab(id: id), !tab.isImage else { return false }
+        guard let window = delegate?.window, let tab = tabs.tab(id: id), tab.canSave else { return false }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = true
@@ -305,15 +321,13 @@ final class DocumentController {
 
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
     private func write(_ tab: TabRecord, to url: URL, overwrite: Bool) async -> Bool? {
-        let text = tab.content
-        let encoding = tab.encoding
         do {
-            guard let version = try await Self.write(text, encoding: encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
+            guard let version = try await Self.write(tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
             // The text is saved, but the tab may have been taken over by another file meanwhile.
             if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
             if tab.fileURL != url { forgetFile(of: tab.id) }
             conflicts.remove(tab.id)
-            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: encoding, content: text)
+            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: tab.encoding, content: tab.content)
             notify()
             return true
         } catch {

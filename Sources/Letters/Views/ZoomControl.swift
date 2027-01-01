@@ -52,7 +52,7 @@ final class ZoomControl: NSGlassEffectView {
     /// The image on screen. The control hides without one.
     weak var target: (any Zoomable)? {
         didSet {
-            if oldValue !== target { oldValue?.onZoom = nil }
+            oldValue?.onZoom = nil
             target?.onZoom = { [weak self] in self?.update() }
             isHidden = target == nil
             update()

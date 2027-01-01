@@ -9,8 +9,6 @@ struct EditorStyle: Equatable {
     var spellcheck: Bool
 }
 
-// MARK: - Per-Tab Editor Pane (text views + own undo stack + scroll position)
-
 /// The window has a single editor scroll view; each tab's text view is swapped in as its document view.
 /// Files are viewed or edited: Markdown has a text view for each, created when first shown, HTML and SVG are viewed as a
 /// page, which scrolls by itself, and other text is viewed in its editor, made read-only. Notes are always edited.
@@ -25,13 +23,13 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     /// The text on screen was replaced while rendering in the background.
     var onRendered: (() -> Void)?
 
-    private var kind: DocumentKind
     private var file: URL?
-    private var folder: URL? { file?.deletingLastPathComponent() }
+    private var kind: DocumentKind { DocumentKind(fileName: file?.lastPathComponent) }
     private var style: EditorStyle
     /// The text until the editor exists, which then owns it.
     private var source: String
     private(set) var isReading: Bool
+    private let isReadOnly: Bool
 
     private var editorIfLoaded: LettersTextView?
     private var readerIfLoaded: MarkdownTextView?
@@ -44,12 +42,12 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         self.openFolder = openFolder
         self.style = style
         self.source = tab.content
-        self.kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
         self.file = tab.fileURL
-        self.isReading = mode == .view && tab.fileURL != nil && !tab.content.isEmpty
+        self.isReadOnly = tab.isReadOnly
+        self.isReading = tab.isReadOnly || (mode == .view && tab.fileURL != nil && !tab.content.isEmpty)
     }
 
-    var canRead: Bool { file != nil }
+    var canToggleReading: Bool { file != nil && !isReadOnly }
     var isMarkdown: Bool { kind == .markdown }
     var text: String { editorIfLoaded?.string ?? source }
 
@@ -84,7 +82,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         editor.delegate = self
         editor.onFileURLsDropped = { [weak self] urls in self?.onFileURLsDropped?(urls) }
         applyStyle(to: editor)
-        editor.setPlainText(source, font: editorFont)
+        editor.replaceText(source)
         return editor
     }
 
@@ -125,7 +123,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     private func applyStyle(to reader: MarkdownTextView) {
         reader.maxColumnWidth = columnWidth
-        reader.show(text, folder: folder, font: style.font)
+        reader.show(text, folder: file?.deletingLastPathComponent(), font: style.font)
     }
 
     private var columnWidth: CGFloat? {
@@ -135,9 +133,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     /// Brings the text view on screen up to date with the tab's file and the settings.
     func update(tab: TabRecord, style: EditorStyle) {
         self.style = style
-        kind = DocumentKind(fileName: tab.fileURL?.lastPathComponent)
         file = tab.fileURL
-        if !canRead { isReading = false }
         refresh()
     }
 
@@ -163,25 +159,18 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     var firstVisibleLine: Int {
         guard surface != .reader else { return reader.firstVisibleLine }
         let editor = editor
-        let head = (editor.string as NSString).substring(to: editor.firstVisibleCharacter)
-        return head.utf8.count { $0 == 0x0A } + 1
+        return LineIndex.line(at: editor.firstVisibleCharacter, in: LineIndex.starts(in: editor.string)) + 1
     }
 
     func scroll(toLine line: Int) {
         guard surface != .reader else { return reader.scroll(toLine: line) }
-        let text = editor.string as NSString
-        var location = 0
-        for _ in 1..<max(1, line) {
-            let next = NSMaxRange(text.lineRange(for: NSRange(location: location, length: 0)))
-            guard next < text.length else { break }
-            location = next
-        }
+        let starts = LineIndex.starts(in: editor.string)
+        let location = starts[min(max(0, line - 1), starts.count - 1)]
         editor.setSelectedRange(NSRange(location: location, length: 0))
         editor.scrollToTop(character: location)
     }
 
     func toggleReading() {
-        guard canRead else { return }
         textView?.clearFindHighlights()
         isReading.toggle()
         refresh(reloadPage: true)

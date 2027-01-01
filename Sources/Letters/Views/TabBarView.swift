@@ -67,15 +67,14 @@ private final class TabItemView: NSView {
         return label.intrinsicContentSize.width
     }()
     private static let closeButtonSize: CGFloat = 18
-    private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize, label: "Close Tab")
-    private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize, label: "Unsaved Changes")
+    private static let closeImage = NSImage.centeredSymbol("xmark", pointSize: 9, weight: .semibold, side: closeButtonSize)
+    private static let dirtyImage = NSImage.centeredSymbol("circle.fill", pointSize: 6.5, side: closeButtonSize)
 
     init(tab: TabPresentation, isActive: Bool) {
         self.tab = tab
         self.isActive = isActive
         super.init(frame: .zero)
         setupViews()
-        configure(tab: tab, isActive: isActive)
     }
 
     @available(*, unavailable)
@@ -92,7 +91,6 @@ private final class TabItemView: NSView {
         layer?.shadowColor = NSColor(white: 0, alpha: 0.06).cgColor
         layer?.shadowRadius = 1.5
         layer?.shadowOffset = CGSize(width: 0, height: -0.5)
-        focusRingType = .default
         trackMouse()
 
         setAccessibilityElement(true)
@@ -105,7 +103,6 @@ private final class TabItemView: NSView {
         ])
 
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = TabItemView.titleFont
         titleField.lineBreakMode = .byTruncatingTail
         titleField.usesSingleLineMode = true
         titleField.cell?.isScrollable = false
@@ -276,16 +273,11 @@ private final class TabItemView: NSView {
 
 private final class TabScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
-        guard let docView = documentView else { return super.scrollWheel(with: event) }
-        let maxX = max(0, docView.frame.width - contentView.bounds.width)
-        guard maxX > 0 else { return }
+        guard documentView != nil else { return super.scrollWheel(with: event) }
         var delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
         // Mouse wheels report lines, not points (trackpads are precise); scale like NSScrollView does.
         if !event.hasPreciseScrollingDeltas { delta *= horizontalLineScroll }
-        var origin = contentView.bounds.origin
-        origin.x = min(max(0, origin.x - delta), maxX)
-        contentView.scroll(to: origin)
-        reflectScrolledClipView(contentView)
+        scroll(toConstrained: contentView.bounds.offsetBy(dx: -delta, dy: 0))
     }
 }
 
@@ -296,9 +288,7 @@ final class TabBarView: NSView {
     /// Equals the tabs' vertical gap ((height - tab height) / 2), so their corners stay concentric with the track.
     private static let inset: CGFloat = 3
 
-    weak var delegate: TabBarViewDelegate? {
-        didSet { tabViews.values.forEach { $0.delegate = delegate } }
-    }
+    weak var delegate: TabBarViewDelegate?
 
     private let glass = NSGlassEffectView()
     private let scrollView = TabScrollView()
@@ -306,7 +296,7 @@ final class TabBarView: NSView {
     private var tabViews: [UUID: TabItemView] = [:]
     private var orderedIDs: [UUID] = []
     private var activeID: UUID?
-    private var widthConstraint: NSLayoutConstraint!
+    private lazy var widthConstraint = widthAnchor.constraint(equalToConstant: 100)
     /// Set while a tab is lifted out of the strip: puts it back and ends the drag.
     private var cancelReorder: (() -> Void)?
 
@@ -352,44 +342,29 @@ final class TabBarView: NSView {
         scrollView.layer?.masksToBounds = true
         scrollView.layer?.mask = edgeFade
         scrollView.drawsBackground = false
-        scrollView.hasHorizontalScroller = false
-        scrollView.hasVerticalScroller = false
         scrollView.verticalScrollElasticity = .none
         scrollView.horizontalLineScroll = 40
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentView.drawsBackground = false
         scrollView.setAccessibilityElement(false)
 
         stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.orientation = .horizontal
-        stackView.alignment = .centerY
         stackView.spacing = 2
         stackView.edgeInsets = NSEdgeInsets(top: 0, left: TabBarView.inset, bottom: 0, right: TabBarView.inset)
         scrollView.documentView = stackView
 
-        scrollView.contentView.postsBoundsChangedNotifications = true
         // Not this view's `layout()`: the glass lays out the scroll view later, so its size would be the previous one.
-        scrollView.contentView.postsFrameChangedNotifications = true
-        stackView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(updateEdgeFade), name: NSView.frameDidChangeNotification, object: stackView)
-
-        widthConstraint = widthAnchor.constraint(equalToConstant: 100)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: TabBarView.height),
             widthConstraint,
 
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             stackView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
-        ])
+        ] + glass.pinEdges(to: self))
     }
 
     // MARK: Edge fade (hints that the strip scrolls)

@@ -14,8 +14,7 @@ public struct FindResult: Equatable, Sendable {
     public static let empty = FindResult(query: "", matches: [], activeIndex: nil)
 
     public var activeRange: NSRange? {
-        guard let activeIndex, matches.indices.contains(activeIndex) else { return nil }
-        return matches[activeIndex]
+        activeIndex.map { matches[$0] }
     }
 
     /// Indices of the matches overlapping `range`. Matches are in text order, so a binary search finds the first.
@@ -40,7 +39,7 @@ public struct FindResult: Equatable, Sendable {
 public enum FindEngine {
     /// Non-overlapping, case-insensitive UTF-16 ranges of `query` in `text`.
     public static func findMatches(in text: String, query: String) -> [NSRange] {
-        guard !query.isEmpty, !text.isEmpty else { return [] }
+        guard !text.isEmpty else { return [] }
         let nsText = text as NSString
         let totalLength = nsText.length
         var results: [NSRange] = []
@@ -59,8 +58,7 @@ public enum FindEngine {
     }
 
     /// Searches `text` and activates the first match at or after `preferredCaretLocation` (wrapping to the first).
-    public static func search(in text: String, query: String, preferredCaretLocation: Int = 0) -> FindResult {
-        guard !query.isEmpty else { return .empty }
+    public static func search(in text: String, query: String, preferredCaretLocation: Int) -> FindResult {
         let matches = findMatches(in: text, query: query)
         guard !matches.isEmpty else { return FindResult(query: query, matches: [], activeIndex: nil) }
         let initial = matches.firstIndex { $0.location >= preferredCaretLocation } ?? 0
@@ -70,9 +68,8 @@ public enum FindEngine {
     /// Steps forward or backward through the matches with wrap-around.
     public static func step(result: FindResult, forward: Bool) -> FindResult {
         let count = result.matches.count
-        guard count > 0 else { return result }
-        let next = result.activeIndex.map { forward ? ($0 + 1) % count : ($0 - 1 + count) % count }
-            ?? (forward ? 0 : count - 1)
+        guard count > 0, let current = result.activeIndex else { return result }
+        let next = forward ? (current + 1) % count : (current - 1 + count) % count
         return FindResult(query: result.query, matches: result.matches, activeIndex: next)
     }
 }
