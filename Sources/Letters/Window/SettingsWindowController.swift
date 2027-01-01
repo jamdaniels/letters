@@ -351,6 +351,8 @@ private struct ThemePicker: View {
                             .fixedSize()
                     }
                     .frame(maxWidth: .infinity)
+                    // Fades as one picture when pressed, or the dots show through each other.
+                    .compositingGroup()
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
