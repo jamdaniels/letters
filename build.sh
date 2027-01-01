@@ -64,8 +64,9 @@ SWIFT_FLAGS=(--disable-keychain -Xswiftc -warnings-as-errors -Xswiftc -Osize)
 # Markdown and code that macOS doesn't know. An app that declares a type for one of these files takes precedence.
 MARKDOWN_EXTENSIONS=(mdown mkd mdx)
 CODE_EXTENSIONS=(
-  asm bat cfg cjs clj cmake conf cs csproj cts dart elm env erl ex exs fish go gradle graphql groovy hcl hs ini jl json5 jsonc jsonl jsx
-  kt kts less lisp lock lua ml nim nix properties proto ps1 rs sass scala scss sql svelte tex tf toml tsx vb vim vue zig
+  asm astro bat blood bzl cfg cjs clj cljc cljs cls cmake conf cs csproj cts dart elm env erl ex exs fish fsi fsx go gql gradle graphql groovy
+  hcl hrl hs ini ino ipynb jl json5 jsonc jsonl jsx kt kts less lisp lock lua ml mli nim nix properties proto ps1 psd1 psm1 pyi rs sass sbt
+  scala scss sql sty svelte tex tf tfvars toml tsx vb vim vue zig zon
 )
 # Subtitles that macOS doesn't know.
 SUBTITLE_EXTENSIONS=(srt)

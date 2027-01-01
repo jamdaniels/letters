@@ -67,15 +67,19 @@ enum CodeHighlighter {
         let role: Role
     }
 
+    private static let highlighter = Highlighter(languages: LanguageCatalog.all + MoreLanguages.all)
+
     /// Longer texts (UTF-16 units) stay uncolored.
     static let maxLength = 400_000
 
     /// Common names and extensions HighlightKit doesn't know as aliases.
     private static let aliases = [
         "h": "c", "m": "objectivec", "svelte": "xml", "vue": "xml", "html": "xml", "htm": "xml", "svg": "xml", "plist": "xml", "xaml": "xml",
-        "csproj": "xml", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript", "js": "javascript", "rb": "ruby", "ex": "elixir",
-        "exs": "elixir", "json5": "json", "jsonl": "json", "shell": "bash", "console": "bash", "fish": "bash", "conf": "ini", "cfg": "ini",
-        "env": "ini", "lock": "ini", "tf": "ini", "hcl": "ini", "gradle": "groovy", "sass": "scss", "mod": "go",
+        "csproj": "xml", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript", "js": "javascript", "rb": "ruby",
+        "json5": "json", "jsonl": "json", "shell": "bash", "console": "bash", "fish": "bash", "conf": "ini", "cfg": "ini",
+        "env": "ini", "lock": "ini", "gradle": "groovy", "sass": "scss", "mod": "go", "pyi": "python", "bzl": "python", "hrl": "erlang",
+        "cljs": "clojure", "cljc": "clojure", "fsx": "fsharp", "fsi": "fsharp", "mli": "ocaml", "psm1": "powershell", "psd1": "powershell",
+        "sbt": "scala", "ipynb": "json", "astro": "xml", "ino": "cpp", "metal": "cpp", "glsl": "cpp", "hlsl": "cpp",
     ]
     private static let plain: Set<String> = ["text", "txt", "plaintext", "plain", "md", "markdown", "log"]
 
@@ -83,7 +87,7 @@ enum CodeHighlighter {
         let name = name.lowercased()
         guard !name.isEmpty, !plain.contains(name) else { return nil }
         let language = aliases[name] ?? name
-        return Highlighter.shared.hasLanguage(named: language) ? language : nil
+        return highlighter.hasLanguage(named: language) ? language : nil
     }
 
     /// Colored in parts of about this size: some texts take time that grows with the square of their length, up to half a
@@ -107,7 +111,7 @@ enum CodeHighlighter {
         var (ranges, start, state): ([ColoredRange], Int, Continuation?) = ([], 0, nil)
         while start < text.length, ContinuousClock.now < deadline, !Task.isCancelled {
             let end = endOfPart(from: start, in: text)
-            let result = Highlighter.shared.highlight(text.substring(with: NSRange(location: start, length: end - start)), as: language, continuation: state)
+            let result = highlighter.highlight(text.substring(with: NSRange(location: start, length: end - start)), as: language, continuation: state)
             state = result.continuation
             for token in result.tokens {
                 guard let role = role(of: token.scopes) else { continue }
