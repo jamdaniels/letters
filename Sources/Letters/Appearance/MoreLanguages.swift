@@ -5,43 +5,42 @@ enum MoreLanguages {
     static let all = [blood, elixir, graphql, hcl, julia, latex, protobuf, zig]
 
     /// Keywords, types and string tokens: the compiler's own list (compiler/syntax/parse/token/kinds.blood).
-    private static let blood = LanguageDescriptor(name: "blood") {
+    private static let blood = language("blood") {
         let escape = Mode(match: #"\\(?:u\{[^}\n]*\}|.)|\$\$"#)
         let hole = Mode(scope: "subst", begin: #"\$\{"#, end: #"\}"#)
         let name = Mode(scope: "subst", match: #"\$[A-Za-z_]\w*"#)
         let code = [
-            CommonModes.comment("//", "$"),
+            CommonModes.cLineCommentMode,
             // The name only; arguments are colored like other code.
             Mode(scope: "meta", match: #"@#?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"#),
-            rawString(#"\br(#*)""#),
+            // Ends at a quote with as many # as at the start.
+            Mode(scope: "string", begin: #"\br(#*)""#, end: ##""(#*)"##, endSameAsBegin: true),
             Mode(scope: "string", begin: .re(threeQuotes + #"(?=[ \t]*$)"#), end: .re(#"^[ \t]*"# + threeQuotes), contains: [escape, hole, name]),
             Mode(scope: "string", begin: #"\b[bc]""#, end: #""|$"#, contains: [escape]),
             Mode(scope: "string", begin: "\"", end: #""|$"#, contains: [escape, hole, name]),
-            Mode(scope: "string", match: #"'(?:\\(?:u\{[^}\n]*\}|x\w\w|.)|[^\\'\n])'"#),
+            character,
             Mode(match: #"\br#[A-Za-z_]\w*"#),
             // Words that are only keywords in some places, used as the name of a member, field or parameter.
-            Mode(match: #"(?<=\.)[a-z_]\w*|\b(?!self\b)[a-z_]\w*(?=[ \t]*:)"#),
+            Mode(match: #"\.[a-z_]\w*|\b(?!self\b)[a-z_]\w*(?=[ \t]*:)"#),
             Mode(scope: "keyword", match: #"\b(?:scope(?=\s*[{(])|with_timeout(?=\s*\()|(?:fork|all|race|race_ok)(?=\s*\{))"#),
             number(suffix: "(?:[ui](?:8|16|32|64)|f(?:32|64))?"),
             capitalized,
         ]
-        hole.contains = [braces(code)] + code
         let keywords: Keywords = [
             "keyword": """
             namespace priv pub fn struct enum const test prop requires ensures view mut move let if else match loop for recur continue \
-            while return break region self Self assert fail try provide quote dyn is as in where from needs fails catch extern service \
+            while return break region self assert fail try provide quote dyn is as in where from needs fails catch extern service \
             layer bundle default trait impl type linear defer errdefer shareable
             """,
             "literal": "true false",
             "type": "bool str u8 u16 u32 u64 i8 i16 i32 i64 f16 f32 f64 simd buf",
         ]
-        hole.keywords = keywords
-        return LanguageDefinition(name: "blood", root: Mode(keywords: keywords, contains: [shebang] + code))
+        fill(hole, with: code, keywords: keywords)
+        return Mode(keywords: keywords, contains: [Mode(scope: "comment", match: #"\A#!.*"#)] + code)
     }
 
-    private static let zig = LanguageDescriptor(name: "zig", aliases: ["zon"]) {
-        let escape = Mode(match: #"\\."#)
-        return LanguageDefinition(name: "zig", aliases: ["zon"], root: Mode(
+    private static let zig = language("zig", aliases: ["zon"]) {
+        Mode(
             keywords: [
                 "keyword": """
                 addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime const continue defer else \
@@ -55,29 +54,29 @@ enum MoreLanguages {
                 """,
             ],
             contains: [
-                CommonModes.comment("//", "$"),
+                CommonModes.cLineCommentMode,
                 // Each line of a multiline string starts with it.
                 Mode(scope: "string", match: #"\\\\.*"#),
                 // A name in quotes.
-                Mode(begin: #"@""#, end: #""|$"#, contains: [escape]),
-                Mode(scope: "string", begin: "\"", end: #""|$"#, contains: [escape]),
-                Mode(scope: "string", match: #"'(?:\\(?:u\{[^}\n]*\}|x\w\w|.)|[^\\'\n])'"#),
+                Mode(begin: #"@""#, end: #""|$"#, contains: [Mode(match: #"\\."#)]),
+                string("\""),
+                character,
                 Mode(scope: "built_in", match: #"@[A-Za-z_]\w*"#),
-                Mode(match: #"(?<=\.)[a-z_]\w*"#),
+                Mode(match: #"\.[a-z_]\w*"#),
                 Mode(scope: "type", match: #"\b[iu]\d+\b"#),
                 number(),
                 capitalized,
             ]
-        ))
+        )
     }
 
-    private static let elixir = LanguageDescriptor(name: "elixir", aliases: ["ex", "exs"]) {
-        let escape = Mode(match: #"\\[\s\S]"#)
+    private static let elixir = language("elixir", aliases: ["ex", "exs"]) {
+        let escape = CommonModes.backslashEscape
         let hole = Mode(scope: "subst", begin: #"#\{"#, end: #"\}"#)
         let quotes = [(threeQuotes, threeQuotes), ("'''", "'''"), ("\"", "\""), ("'", "'")]
         let brackets = [("/", "/"), (#"\|"#, #"\|"#), (#"\("#, #"\)"#), (#"\["#, #"\]"#), (#"\{"#, #"\}"#), ("<", ">")]
         let code = [
-            CommonModes.comment("#", "$"),
+            CommonModes.hashCommentMode,
             // Sigils; those with a capital letter have no escapes, apart from the end, and no interpolation.
             Mode(scope: "string", contains: [escape, hole], variants: (quotes + brackets).map { Mode(begin: .re("~[a-z]" + $0), end: .re($1 + "[a-z]*")) }),
             Mode(scope: "string", variants: (quotes + brackets).map { start, end in
@@ -89,11 +88,10 @@ enum MoreLanguages {
             // ?a and ?\n, but not the end of a name such as valid?
             Mode(scope: "string", match: #"(?<![\w?!])\?(?:\\.|[^\s\\])"#),
             Mode(scope: "attr", match: #"@[a-z_]\w*"#),
-            Mode(match: #"(?<=[\w)\]}]\.)[a-z_]\w*[?!]?"#),
+            Mode(match: #"\.(?<=[\w)\]}]\.)[a-z_]\w*[?!]?"#),
             number(),
             capitalized,
         ]
-        hole.contains = [braces(code)] + code
         let keywords = Keywords(pattern: #"[A-Za-z_]\w*[?!]?"#, [
             "keyword": """
             after alias and case catch cond def defdelegate defexception defguard defguardp defimpl defmacro defmacrop defmodule defn \
@@ -102,17 +100,17 @@ enum MoreLanguages {
             """,
             "literal": "true false nil",
         ])
-        hole.keywords = keywords
-        return LanguageDefinition(name: "elixir", aliases: ["ex", "exs"], root: Mode(keywords: keywords, contains: code))
+        fill(hole, with: code, keywords: keywords)
+        return Mode(keywords: keywords, contains: code)
     }
 
-    private static let julia = LanguageDescriptor(name: "julia", aliases: ["jl"]) {
-        let escape = Mode(match: #"\\[\s\S]"#)
+    private static let julia = language("julia", aliases: ["jl"]) {
+        let escape = CommonModes.backslashEscape
         let hole = Mode(scope: "subst", begin: #"\$\("#, end: #"\)"#)
         let name = Mode(scope: "subst", match: #"\$[A-Za-z_]\w*!?"#)
         let code = [
             CommonModes.comment("#=", "=#") { $0.contains = [Mode.selfReference] },
-            CommonModes.comment("#", "$"),
+            CommonModes.hashCommentMode,
             // With a prefix, as in r"\d+", there is no interpolation.
             Mode(scope: "string", contains: [escape], variants: [
                 Mode(begin: .re(#"\b[A-Za-z_]\w*"# + threeQuotes), end: .re(threeQuotes + "[a-z]*")),
@@ -125,12 +123,11 @@ enum MoreLanguages {
             Mode(scope: "string", match: #"(?<![\w)\]}.'"])'(?:\\[^'\n]{1,9}|\\'|[^\\'\n])'"#),
             Mode(scope: "symbol", match: #"(?<![\w:)\]}"'.?<>]):[A-Za-z_]\w*!?"#),
             Mode(scope: "built_in", match: #"@[A-Za-z_]\w*!?"#),
-            Mode(match: #"(?<=[\w)\]]\.)[a-z_]\w*!?"#),
+            Mode(match: #"\.(?<=[\w)\]]\.)[a-z_]\w*!?"#),
             Mode(scope: "keyword", match: #"\b(?:(?:abstract|primitive)(?=\s+type\b)|mutable(?=\s+struct\b)|type(?=\s+[A-Z]))"#),
             number(suffix: "(?:im\\b)?"),
             capitalized,
         ]
-        hole.contains = [Mode(begin: #"\("#, end: #"\)"#, contains: [Mode.selfReference] + code)] + code
         let keywords: Keywords = [
             "keyword": """
             baremodule begin break catch const continue do else elseif end export finally for function global if import in isa let local \
@@ -138,12 +135,12 @@ enum MoreLanguages {
             """,
             "literal": "true false nothing missing",
         ]
-        hole.keywords = keywords
-        return LanguageDefinition(name: "julia", aliases: ["jl"], root: Mode(keywords: keywords, contains: [shebang] + code))
+        fill(hole, with: code, keywords: keywords, brackets: (#"\("#, #"\)"#))
+        return Mode(keywords: keywords, contains: code)
     }
 
-    private static let protobuf = LanguageDescriptor(name: "protobuf", aliases: ["proto"]) {
-        LanguageDefinition(name: "protobuf", aliases: ["proto"], root: Mode(
+    private static let protobuf = language("protobuf", aliases: ["proto"]) {
+        Mode(
             keywords: [
                 "keyword": """
                 enum export extend extensions group import local message oneof option optional package public repeated required \
@@ -155,65 +152,64 @@ enum MoreLanguages {
                 """,
             ],
             contains: [
-                CommonModes.comment("//", "$"),
-                CommonModes.comment(#"/\*"#, #"\*/"#),
+                CommonModes.cLineCommentMode,
+                CommonModes.cBlockCommentMode,
                 string("\""), string("'"),
                 Mode(scope: "keyword", match: #"^(?:syntax|edition)\b"#),
                 // Fields may have the name of a keyword or type.
-                Mode(match: #"\b[A-Za-z_]\w*(?=[ \t]*=)|(?<=\.)[a-z_]\w*"#),
+                Mode(match: #"\b[A-Za-z_]\w*(?=[ \t]*=)|\.[a-z_]\w*"#),
                 number(),
                 capitalized,
             ]
-        ))
+        )
     }
 
-    private static let graphql = LanguageDescriptor(name: "graphql", aliases: ["gql"]) {
+    private static let graphql = language("graphql", aliases: ["gql"]) {
         let definitions = "(?:query|mutation|subscription|fragment|schema|scalar|type|interface|union|enum|input|directive)"
-        return LanguageDefinition(name: "graphql", aliases: ["gql"], root: Mode(
+        return Mode(
             keywords: ["literal": "true false null"],
             contains: [
-                CommonModes.comment("#", "$"),
+                CommonModes.hashCommentMode,
                 Mode(scope: "string", begin: .re(threeQuotes), end: .re(threeQuotes), contains: [Mode(match: .re(#"\\"# + threeQuotes))]),
                 string("\""),
                 // Fields may have these names too, but not at the start of a line with a name after it.
                 Mode(scope: "keyword", match: .re(#"^(?:extend[ \t]+)?"# + definitions + #"\b|^[ \t]+(?:extend[ \t]+)?"# + definitions + #"(?=[ \t]+[@A-Za-z_])"#)),
                 Mode(scope: "keyword", match: #"\bon(?=\s+[A-Z])|\bimplements(?=\s+[&A-Z])|\brepeatable(?=\s+on\b)"#),
                 Mode(scope: "meta", match: #"@[A-Za-z_]\w*"#),
-                Mode(match: #"\$?\b[A-Za-z_]\w*(?=[ \t]*:)"#),
+                Mode(match: #"\b[A-Za-z_]\w*(?=[ \t]*:)"#),
                 number(),
                 capitalized,
             ]
-        ))
+        )
     }
 
     /// Terraform and other HashiCorp files.
-    private static let hcl = LanguageDescriptor(name: "hcl", aliases: ["terraform", "tf", "tfvars"]) {
+    private static let hcl = language("hcl", aliases: ["terraform", "tf", "tfvars"]) {
         let escape = Mode(match: #"\\.|\$\$\{|%%\{"#)
         let hole = Mode(scope: "subst", begin: #"[$%]\{"#, end: #"\}"#)
         let code = [
-            CommonModes.comment("#", "$"),
-            CommonModes.comment("//", "$"),
-            CommonModes.comment(#"/\*"#, #"\*/"#),
+            CommonModes.hashCommentMode,
+            CommonModes.cLineCommentMode,
+            CommonModes.cBlockCommentMode,
             Mode(scope: "string", begin: #"<<[-~]?([A-Za-z_]\w*)[ \t]*$"#, end: #"^[ \t]*([A-Za-z_]\w*)[ \t]*$"#, endSameAsBegin: true, contains: [hole]),
             Mode(scope: "string", begin: "\"", end: #""|$"#, contains: [escape, hole]),
             // A block, such as resource "type" "name" {
             Mode(scope: "keyword", match: #"^[ \t]*[A-Za-z_][\w-]*(?=(?:[ \t]+"[^"\n]*")*[ \t]*\{)"#),
             Mode(scope: "attr", match: #"^[ \t]*[A-Za-z_][\w-]*(?=[ \t]*=(?![=>]))"#),
-            Mode(match: #"(?<=\.)[A-Za-z_][\w-]*"#),
+            Mode(match: #"\.[A-Za-z_][\w-]*"#),
             number(),
         ]
-        hole.contains = [braces(code)] + code
         let keywords: Keywords = [
             "keyword": "for in if else endif endfor",
             "literal": "true false null",
             "type": "string number bool list map set object tuple any",
         ]
-        hole.keywords = keywords
-        return LanguageDefinition(name: "hcl", aliases: ["terraform", "tf", "tfvars"], root: Mode(keywords: keywords, contains: code))
+        fill(hole, with: code, keywords: keywords)
+        return Mode(keywords: keywords, contains: code)
     }
 
-    private static let latex = LanguageDescriptor(name: "latex", aliases: ["tex", "sty", "cls"]) {
-        LanguageDefinition(name: "latex", aliases: ["tex", "sty", "cls"], root: Mode(
+    private static let latex = language("latex", aliases: ["tex", "sty", "cls"]) {
+        Mode(
             contains: [
                 CommonModes.comment("%", "$"),
                 Mode(
@@ -224,15 +220,20 @@ enum MoreLanguages {
                 Mode(scope: "keyword", match: #"\\(?:[A-Za-z@]+\*?|[^A-Za-z@\s])"#),
                 Mode(scope: "string", match: #"\$\$(?:\\.|[^$\\]){1,2000}\$\$|\$(?:\\.|[^$\\\n])+\$"#),
             ]
-        ))
+        )
+    }
+
+    private static func language(_ name: String, aliases: [String] = [], root: @escaping @Sendable () -> Mode) -> LanguageDescriptor {
+        LanguageDescriptor(name: name, aliases: aliases) { LanguageDefinition(name: name, root: root()) }
     }
 
     // MARK: Parts of several languages. New ones every time, because HighlightKit changes them.
 
     private static let threeQuotes = "\"\"\""
 
-    private static var shebang: Mode {
-        Mode(scope: "comment", match: #"\A#!.*"#)
+    /// A character in quotes.
+    private static var character: Mode {
+        Mode(scope: "string", match: #"'(?:\\(?:u\{[^}\n]*\}|x\w\w|.)|[^\\'\n])'"#)
     }
 
     /// The name of a type.
@@ -250,13 +251,9 @@ enum MoreLanguages {
         Mode(scope: "string", begin: .re(quote), end: .re(quote + "|$"), contains: [Mode(match: #"\\."#)])
     }
 
-    /// Ends at a quote with as many # as at the start, which `start` captures.
-    private static func rawString(_ start: String) -> Mode {
-        Mode(scope: "string", begin: .re(start), end: ##""(#*)"##, endSameAsBegin: true)
-    }
-
-    /// Keeps the braces within an interpolation from ending it.
-    private static func braces(_ code: [Mode]) -> Mode {
-        Mode(begin: #"\{"#, end: #"\}"#, contains: [Mode.selfReference] + code)
+    /// Colors an interpolation like other code. Brackets within it don't end it.
+    private static func fill(_ hole: Mode, with code: [Mode], keywords: Keywords, brackets: (String, String) = (#"\{"#, #"\}"#)) {
+        hole.contains = [Mode(begin: .re(brackets.0), end: .re(brackets.1), contains: [Mode.selfReference] + code)] + code
+        hole.keywords = keywords
     }
 }
