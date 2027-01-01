@@ -113,6 +113,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     private func applyStyle(to editor: LettersTextView) {
         editor.apply(font: editorFont)
+        // The theme may have changed while it wasn't shown.
+        editor.needsDisplay = true
         editor.isEditable = !isReading
         let language = kind.codeLanguage
         editor.showsLineNumbers = !isReading && language != nil

@@ -10,6 +10,10 @@ Letters contains the software below. `build.sh` copies this file into the app.
 - [RaTeX](https://github.com/erweixin/RaTeX), which SwaTex is ported from: Copyright (c) erweixin
 - [KaTeX](https://katex.org), which RaTeX and SwaTex derive from: Copyright (c) 2013-2020 Khan Academy and other contributors
 - mhchem for KaTeX, which SwaTex's chemistry support derives from: Copyright (c) Martin Hensel. It is part of KaTeX and adapted from MathJax's mhchem, see below.
+- [GitHub VS Code themes](https://github.com/primer/github-vscode-theme), the colors of the GitHub theme: Copyright (c) 2020 Primer
+- [One Light](https://github.com/atom/one-light-syntax) and [One Dark](https://github.com/atom/one-dark-syntax), the colors of the One theme: Copyright (c) 2016 GitHub Inc.
+- [Catppuccin](https://github.com/catppuccin/palette), the colors of the Catppuccin theme: Copyright (c) 2021 Catppuccin
+- [gruvbox](https://github.com/morhetz/gruvbox), the colors of the Gruvbox theme: Copyright (c) Pavel Pertsev
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

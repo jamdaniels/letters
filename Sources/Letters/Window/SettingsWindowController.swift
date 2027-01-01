@@ -165,7 +165,13 @@ private struct SettingsView: View {
     var body: some View {
         Form {
             Section("Appearance") {
-                segmentedPicker("Theme", \.theme, label: \.label, width: Self.controlWidth)
+                segmentedPicker("Mode", \.theme, label: \.label, width: Self.controlWidth)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Theme")
+                        .accessibilityHidden(true)
+                    ThemePicker(selection: binding(\.colorTheme))
+                }
 
                 Toggle("Glass Sidebar", isOn: binding(\.glassSidebar))
             }
@@ -313,6 +319,71 @@ private struct SettingsView: View {
             get: { model.settings[keyPath: keyPath] },
             set: { newValue in model.change { $0[keyPath: keyPath] = newValue } }
         )
+    }
+}
+
+/// A card for each theme, with its colors in the current mode.
+private struct ThemePicker: View {
+    private static let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    private static let dotSize: CGFloat = 13
+
+    @Binding var selection: ColorTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(ColorTheme.allCases, id: \.self) { theme in
+                let isSelected = theme == selection
+                Button { selection = theme } label: {
+                    VStack(spacing: 8) {
+                        card(theme.colors(isDark: colorScheme == .dark))
+                            .overlay {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                                        .padding(-4)
+                                }
+                            }
+                        Text(theme.label)
+                            .font(.subheadline)
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .fixedSize()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.label)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        // Room for the ring.
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Theme")
+    }
+
+    private func card(_ colors: ThemeColors) -> some View {
+        let background = Color(nsColor: Palette.srgb(colors.bg))
+        return VStack(spacing: 6) {
+            Text("Aa")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Color(nsColor: Palette.srgb(colors.text.primary)))
+            HStack(spacing: -3) {
+                ForEach([colors.keyword, colors.string, colors.number, colors.type, colors.text.muted], id: \.self) { color in
+                    Circle()
+                        .fill(Color(nsColor: Palette.srgb(color)))
+                        // Sets it apart from the one below.
+                        .overlay(Circle().inset(by: -0.5).stroke(background, lineWidth: 1))
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 62)
+        .background(background, in: Self.shape)
+        .overlay(Self.shape.strokeBorder(.primary.opacity(0.12), lineWidth: 1))
     }
 }
 

@@ -1,6 +1,12 @@
 import Cocoa
 
 extension NSView {
+    /// Draws the view and all in it again, with the colors of another theme.
+    func redraw() {
+        needsDisplay = true
+        subviews.forEach { $0.redraw() }
+    }
+
     func fade(to alpha: CGFloat, duration: TimeInterval) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration

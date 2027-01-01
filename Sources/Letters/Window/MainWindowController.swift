@@ -927,6 +927,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Appearance & Settings
 
     private func applyTheme() {
+        Palette.theme = settings.colorTheme
         NSApp.appearance = Palette.appearance(for: settings.theme)
     }
 
@@ -956,8 +957,12 @@ final class MainWindowController: NSWindowController,
         guard newSettings != settings else { return }
         let old = settings
         settings = newSettings
-        if settings.theme != old.theme {
+        if settings.theme != old.theme || settings.colorTheme != old.colorTheme {
             applyTheme()
+        }
+        if settings.colorTheme != old.colorTheme {
+            // All of the window, also the title bar.
+            window?.contentView?.superview?.redraw()
         }
         if settings.glassSidebar != old.glassSidebar {
             applyGlassSidebar()

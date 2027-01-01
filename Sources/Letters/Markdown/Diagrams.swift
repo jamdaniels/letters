@@ -25,7 +25,7 @@ extension DiagramHelper {
     }
 }
 
-/// The diagrams drawn so far, by their source.
+/// The diagrams drawn so far, by their source and theme.
 @MainActor
 final class DiagramStore {
     static let shared = DiagramStore()
@@ -38,18 +38,24 @@ final class DiagramStore {
     }
 
     var executable = DiagramHelper.executable
-    /// Nil for sources that can't be drawn.
-    private var diagrams: [String: Diagram?] = [:]
-    private var order: [String] = []
+    private struct Key: Hashable {
+        let source: String
+        var theme = Palette.theme
+    }
 
-    func isKnown(_ source: String) -> Bool { diagrams[source] != nil }
-    func diagram(for source: String) -> Diagram? { diagrams[source] ?? nil }
+    /// Nil for sources that can't be drawn.
+    private var diagrams: [Key: Diagram?] = [:]
+    private var order: [Key] = []
+
+    func isKnown(_ source: String) -> Bool { diagrams[Key(source: source)] != nil }
+    func diagram(for source: String) -> Diagram? { diagrams[Key(source: source)] ?? nil }
 
     /// Draws the diagrams that aren't there yet. Keeps all `sources` in the cache.
     func load(_ sources: [String]) async {
         let executable = executable
-        let keep = Set(sources)
-        var rest = Set(sources.filter { !isKnown($0) })
+        let keep = Set(sources.map { Key(source: $0) })
+        // With the colors of now: the theme can change meanwhile.
+        var rest = keep.filter { diagrams[$0] == nil }.map { (key: $0, request: DiagramHelper.request(for: $0.source)) }
         if diagrams.count + rest.count > Self.maxCount {
             var excess = diagrams.count + rest.count - Self.maxCount
             order.removeAll { key in
@@ -59,18 +65,17 @@ final class DiagramStore {
                 return true
             }
         }
-        await withTaskGroup(of: (String, DiagramHelper.Drawing?).self) { group in
+        await withTaskGroup(of: (Key, DiagramHelper.Drawing?).self) { group in
             func startNext() {
-                guard !Task.isCancelled, let source = rest.popFirst() else { return }
-                let request = DiagramHelper.request(for: source)
+                guard !Task.isCancelled, let (key, request) = rest.popLast() else { return }
                 group.addTask {
-                    (source, PreviewExtension.isRunning ? await PreviewService.draw(request) : await DiagramHelper.draw(request, with: executable))
+                    (key, PreviewExtension.isRunning ? await PreviewService.draw(request) : await DiagramHelper.draw(request, with: executable))
                 }
             }
             for _ in 0..<Self.maxProcesses { startNext() }
-            for await (source, drawing) in group {
-                if diagrams[source] == nil { order.append(source) }
-                diagrams[source] = .some(drawing.flatMap { drawing in
+            for await (key, drawing) in group {
+                if diagrams[key] == nil { order.append(key) }
+                diagrams[key] = .some(drawing.flatMap { drawing in
                     guard let light = NSImage(data: drawing.light), let dark = NSImage(data: drawing.dark), light.size.width > 0, light.size.height > 0 else { return nil }
                     return Diagram(light: light, dark: dark)
                 })

@@ -52,6 +52,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     private var source: String?
     private var folder: URL?
     private var renderedFont: NSFont?
+    private var renderedTheme: ColorTheme?
     private var blocks: [MarkdownBlock] = []
     private var hasTables: Bool { blocks.contains { if case .table = $0.kind { true } else { false } } }
     private var anchors: [String: Int] = [:]
@@ -100,19 +101,22 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         if source == self.source, folder == self.folder {
             let needsDiagrams = !isPreparing && blocks.compactMap(MarkdownRenderer.diagramSource).contains { !DiagramStore.shared.isKnown($0) }
             if !isPreparing { loadWebImages() }
-            guard font != renderedFont || needsDiagrams else { return }
+            let hasNewFont = font != renderedFont
+            guard hasNewFont || renderedTheme != Palette.theme || needsDiagrams else { return }
             renderedFont = font
-            // Otherwise it is rendered with the new font soon.
+            renderedTheme = Palette.theme
+            // Otherwise it is rendered with the new font and theme soon.
             if needsDiagrams {
                 renderWithPictures()
             } else if !isPreparing {
-                render(keepingPosition: true)
+                render(keepingPosition: hasNewFont)
             }
             return
         }
         self.source = source
         self.folder = folder
         renderedFont = font
+        renderedTheme = Palette.theme
         parseTask?.cancel()
         pictureTask?.cancel()
         imageTask?.cancel()
@@ -133,6 +137,8 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
     /// Renders once new diagrams are drawn and image files are read. If that takes long, their source or link is shown
     /// until then.
     private func renderWithPictures() {
+        pictureTask?.cancel()
+        let theme = Palette.theme
         var seen: Set<URL> = []
         let images = blocks.flatMap(\.images).filter { seen.insert($0).inserted }
         maxPixels = Pictures.maxPixels(count: images.count)
@@ -156,7 +162,9 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
                 await diagrams
             } onCancel: { interim.cancel() }
             interim.cancel()
-            if !Task.isCancelled { self?.render() }
+            guard let self, !Task.isCancelled else { return }
+            // The diagrams have the colors of the theme they were started with.
+            if theme == Palette.theme { render() } else { renderWithPictures() }
         }
     }
 

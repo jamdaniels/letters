@@ -2,7 +2,10 @@ import Cocoa
 import LettersCore
 
 enum Palette {
-    private static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
+    /// The colors below look it up whenever they are drawn, so text and views that have them only need to be drawn again.
+    nonisolated(unsafe) static var theme = ColorTheme.letters
+
+    static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
         let r = CGFloat((hex >> 16) & 0xFF) / 255.0
         let g = CGFloat((hex >> 8) & 0xFF) / 255.0
         let b = CGFloat(hex & 0xFF) / 255.0
@@ -10,72 +13,63 @@ enum Palette {
     }
 
     /// Resolves per appearance; the high-contrast variants apply when Increase Contrast is on.
-    private static func dynamic(light: NSColor, dark: NSColor, highContrastLight: NSColor? = nil, highContrastDark: NSColor? = nil) -> NSColor {
+    private static func dynamic(_ color: @escaping @Sendable (_ isDark: Bool, _ isHighContrast: Bool) -> NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
-            case .darkAqua?: dark
-            case .accessibilityHighContrastDarkAqua?: highContrastDark ?? dark
-            case .accessibilityHighContrastAqua?: highContrastLight ?? light
-            default: light
+            case .darkAqua?: color(true, false)
+            case .accessibilityHighContrastDarkAqua?: color(true, true)
+            case .accessibilityHighContrastAqua?: color(false, true)
+            default: color(false, false)
             }
         }
     }
 
-    /// Black in light mode, white in dark mode.
-    private static func overlay(light: CGFloat, dark: CGFloat, highContrastLight: CGFloat, highContrastDark: CGFloat) -> NSColor {
-        dynamic(
-            light: NSColor(white: 0, alpha: light), dark: NSColor(white: 1, alpha: dark),
-            highContrastLight: NSColor(white: 0, alpha: highContrastLight), highContrastDark: NSColor(white: 1, alpha: highContrastDark)
-        )
+    /// A color of the current theme.
+    private static func themed(
+        _ color: KeyPath<ThemeColors, UInt32> & Sendable, highContrast: KeyPath<ThemeColors, UInt32> & Sendable,
+        alpha: CGFloat = 1, highContrastAlpha: CGFloat = 1
+    ) -> NSColor {
+        dynamic { isDark, isHighContrast in
+            let colors = theme.colors(isDark: isDark)
+            return srgb(colors[keyPath: isHighContrast ? highContrast : color], alpha: isHighContrast ? highContrastAlpha : alpha)
+        }
     }
 
-    static let bg = dynamic(light: srgb(0xFAF9F7), dark: srgb(0x1E1F22))
+    private static func themed(_ color: KeyPath<ThemeColors, UInt32> & Sendable) -> NSColor { themed(color, highContrast: color) }
+
+    /// Black in light mode, white in dark mode.
+    private static func overlay(light: CGFloat, dark: CGFloat, highContrastLight: CGFloat, highContrastDark: CGFloat) -> NSColor {
+        dynamic { isDark, isHighContrast in
+            NSColor(white: isDark ? 1 : 0, alpha: isDark ? isHighContrast ? highContrastDark : dark : isHighContrast ? highContrastLight : light)
+        }
+    }
+
+    static let bg = themed(\.bg)
 
     /// Over the sidebar's glass, to keep its text readable on any desktop, and over the title bar's blur.
-    static let glassTint = dynamic(
-        light: srgb(0xFAF9F7, alpha: 0.7),
-        dark: srgb(0x1E1F22, alpha: 0.7),
-        highContrastLight: srgb(0xFAF9F7, alpha: 0.9),
-        highContrastDark: srgb(0x1E1F22, alpha: 0.9)
-    )
+    static let glassTint = themed(\.bg, highContrast: \.bg, alpha: 0.7, highContrastAlpha: 0.9)
 
     /// Fill of flat buttons and selected files.
     static let tabTrack = overlay(light: 0.06, dark: 0.07, highContrastLight: 0.12, highContrastDark: 0.14)
     /// Fill of the active tab and of flat buttons under the mouse.
     static let tabTrackHover = overlay(light: 0.1, dark: 0.12, highContrastLight: 0.18, highContrastDark: 0.2)
     /// A dragged tab. Opaque, so the tabs under it don't show through.
-    static let tabRaised = dynamic(light: srgb(0xE6E5E3), dark: srgb(0x4E5053), highContrastLight: srgb(0xFFFFFF), highContrastDark: srgb(0x6D6E71))
+    static let tabRaised = themed(\.raised, highContrast: \.highContrastRaised)
     static let tabRaisedBorder = overlay(light: 0.1, dark: 0.1, highContrastLight: 0.3, highContrastDark: 0.3)
     static let tabHover = overlay(light: 0.04, dark: 0.055, highContrastLight: 0.08, highContrastDark: 0.11)
 
-    // Contrast against `bg`: textSecondary 5.3 / 6.1, textMuted 4.9, placeholder 4.55 (≥ 7 with Increase Contrast).
-    static let text = dynamic(light: srgb(0x1F2024), dark: srgb(0xE8EAEE))
-    static let textSecondary = dynamic(
-        light: srgb(0x656870), dark: srgb(0x9A9EA7),
-        highContrastLight: srgb(0x47494F), highContrastDark: srgb(0xB8BAC1)
-    )
-    static let textMuted = dynamic(
-        light: srgb(0x6A6D76), dark: srgb(0x898C95),
-        highContrastLight: srgb(0x4F5158), highContrastDark: srgb(0xADAFB5)
-    )
-    static let placeholder = dynamic(
-        light: srgb(0x6E727D), dark: srgb(0x838790),
-        highContrastLight: srgb(0x52555D), highContrastDark: srgb(0xA6A9B0)
-    )
+    static let text = themed(\.text.primary, highContrast: \.highContrastText.primary)
+    static let textSecondary = themed(\.text.secondary, highContrast: \.highContrastText.secondary)
+    static let textMuted = themed(\.text.muted, highContrast: \.highContrastText.muted)
+    static let placeholder = themed(\.text.placeholder, highContrast: \.highContrastText.placeholder)
 
     /// In a field on glass that isn't vibrant, as light or dark as vibrant text.
     static let glassPlaceholder = overlay(light: 0.54, dark: 0.62, highContrastLight: 0.75, highContrastDark: 0.9)
 
     static let accent = NSColor.controlAccentColor
 
-    static let findMatch = dynamic(
-        light: srgb(0xFACC15, alpha: 0.38),
-        dark: srgb(0xEAB308, alpha: 0.24)
-    )
-    static let findActive = dynamic(
-        light: srgb(0xF59E0B, alpha: 0.55),
-        dark: srgb(0xF59E0B, alpha: 0.48)
-    )
+    static let findMatch = dynamic { isDark, _ in isDark ? srgb(0xEAB308, alpha: 0.24) : srgb(0xFACC15, alpha: 0.38) }
+    static let findActive = dynamic { isDark, _ in srgb(0xF59E0B, alpha: isDark ? 0.48 : 0.55) }
 
     /// Behind code in Markdown.
     static let codeFill = overlay(light: 0.04, dark: 0.05, highContrastLight: 0.08, highContrastDark: 0.1)
@@ -84,11 +78,10 @@ enum Palette {
     /// The sidebar's edge under the mouse.
     static let hairlineHover = overlay(light: 0.22, dark: 0.26, highContrastLight: 0.55, highContrastDark: 0.55)
 
-    // Code: a few muted hues, all at least 4.5 against `bg`; everything else keeps the text color.
-    static let codeKeyword = dynamic(light: srgb(0x8A4A6C), dark: srgb(0xCBA3BA))
-    static let codeString = dynamic(light: srgb(0x526C3D), dark: srgb(0xAABD92))
-    static let codeNumber = dynamic(light: srgb(0x95572B), dark: srgb(0xD4A985))
-    static let codeType = dynamic(light: srgb(0x3D6080), dark: srgb(0x97B4CD))
+    static let codeKeyword = themed(\.keyword)
+    static let codeString = themed(\.string)
+    static let codeNumber = themed(\.number)
+    static let codeType = themed(\.type)
 
     static let dangerText = NSColor.systemRed
 

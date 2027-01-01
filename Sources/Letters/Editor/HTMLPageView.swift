@@ -45,6 +45,7 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
         guard reload || files.text != text || files.page != file else { return }
         files.text = text
         files.page = file
+        drawsBackground = !files.isSVG
         missingQuery = nil
         crashReloads = 0
         lastCrashTime = nil
@@ -56,6 +57,15 @@ final class HTMLPageView: WKWebView, WKNavigationDelegate, Zoomable {
             configuration.userContentController.add(rules)
             // Reloading keeps the scroll position.
             if let url, isPage(url) { self.reload() } else { load(URLRequest(url: files.pageURL)) }
+        }
+    }
+
+    /// An SVG lies on the window's own background, also below the title bar and when the theme changes. WebKit has no public
+    /// setting for that; without this one, the SVG would be on white or dark gray.
+    private var drawsBackground = true {
+        didSet {
+            guard drawsBackground != oldValue, responds(to: Selector(("_setDrawsBackground:"))) else { return }
+            setValue(drawsBackground, forKey: "drawsBackground")
         }
     }
 
@@ -256,10 +266,10 @@ private final class PageFiles: NSObject, WKURLSchemeHandler {
 
     private var imagePage: String {
         let source = Self.url(for: page).absoluteString.replacing("&", with: "&amp;")
-        // The app's background, centered and scaled like other images.
+        // Centered and scaled like other images.
         return """
         <!DOCTYPE html><style>
-        :root { color-scheme: light dark; background: light-dark(#faf9f7, #1e1f22) }
+        :root { color-scheme: light dark }
         body { margin: 0; box-sizing: border-box; min-width: max-content; min-height: 100vh; padding: 24px; display: grid; place-items: center }
         img { max-width: calc(100vw - 48px); max-height: calc(100vh - 48px) }
         </style><img src="\(source)">

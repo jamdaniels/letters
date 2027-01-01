@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/b7a58ec8-9f9e-4c60-8486-6f531baa176c
 
 - Tabs, windows and notes come back when you reopen Letters.
 - Open files update when another app changes them. If you have unsaved edits, Letters asks which version to keep.
-- Theme, font, text size, line width and default open mode are in Settings (⌘,).
+- Color theme (Letters, GitHub, One, Catppuccin or Gruvbox), light or dark mode, font, text size, line width and default open mode are in Settings (⌘,).
 - No tracking. Letters only goes online for web images in Markdown and optional update checks.
 
 ## Contributing

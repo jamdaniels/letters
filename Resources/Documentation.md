@@ -29,7 +29,9 @@ That’s all you need. The rest of this page is for looking things up. Find it a
 
 ## Settings
 
-Press `⌘,` to change the theme, font, text size and line width, and whether files open in View or Edit mode. Changes apply right away.
+Press `⌘,` to change the colors, font, text size and line width, and whether files open in View or Edit mode. Changes apply right away.
+
+The themes are Letters, GitHub, One, Catppuccin and Gruvbox. Each has a light and a dark version, and **Mode** sets which one is used: Auto follows your Mac.
 
 All settings are also in a file named `settings.json`, which you can edit in any app. Open it with **Letters > Open Settings File** in the menu bar, or find it here:
 

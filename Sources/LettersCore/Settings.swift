@@ -32,6 +32,17 @@ public enum ThemePref: String, CaseIterable, Codable, Sendable {
     public var label: String { rawValue.capitalized }
 }
 
+/// Colors for light and dark mode; `ThemePref` chooses between the two.
+public enum ColorTheme: String, CaseIterable, Codable, Sendable {
+    case letters
+    case github
+    case one
+    case catppuccin
+    case gruvbox
+
+    public var label: String { self == .github ? "GitHub" : rawValue.capitalized }
+}
+
 public enum FontPreset: String, CaseIterable, Codable, Sendable {
     case sans
     case mono
@@ -51,6 +62,7 @@ public enum OpenMode: String, CaseIterable, Codable, Sendable {
 
 public struct Settings: Equatable, Sendable {
     public var theme: ThemePref
+    public var colorTheme: ColorTheme
     /// Always within `minFontSize...maxFontSize`.
     public var fontSize: Int {
         didSet { fontSize = Settings.clampFontSize(fontSize) }
@@ -72,6 +84,7 @@ public struct Settings: Equatable, Sendable {
 
     public init(
         theme: ThemePref = .auto,
+        colorTheme: ColorTheme = .letters,
         fontSize: Int = LettersDefaults.fontSize,
         fontPreset: FontPreset = .sans,
         customFont: String = "",
@@ -81,6 +94,7 @@ public struct Settings: Equatable, Sendable {
         openMode: OpenMode = .view
     ) {
         self.theme = theme
+        self.colorTheme = colorTheme
         self.fontSize = Settings.clampFontSize(fontSize)
         self.fontPreset = fontPreset
         self.customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -102,6 +116,7 @@ public struct Settings: Equatable, Sendable {
 extension Settings: Codable {
     private enum CodingKeys: String, CodingKey {
         case theme
+        case color_theme
         case font_size
         case font_preset
         case custom_font
@@ -123,6 +138,7 @@ extension Settings: Codable {
         }
         self.init(
             theme: string(.theme).flatMap(ThemePref.init) ?? .auto,
+            colorTheme: string(.color_theme).flatMap(ColorTheme.init) ?? .letters,
             fontSize: size(.font_size) ?? LettersDefaults.fontSize,
             fontPreset: string(.font_preset).flatMap(FontPreset.init) ?? .sans,
             customFont: string(.custom_font) ?? "",
@@ -136,6 +152,7 @@ extension Settings: Codable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(theme, forKey: .theme)
+        try c.encode(colorTheme, forKey: .color_theme)
         try c.encode(fontSize, forKey: .font_size)
         try c.encode(fontPreset, forKey: .font_preset)
         try c.encode(customFont, forKey: .custom_font)
