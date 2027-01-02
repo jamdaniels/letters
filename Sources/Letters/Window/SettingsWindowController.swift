@@ -81,6 +81,18 @@ final class SettingsModel {
     }
 }
 
+/// Ends typing in the font field with a click anywhere else. AppKit would leave the field focused, as the other controls
+/// don't take the focus from it.
+private final class SettingsWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let field = (firstResponder as? NSTextView)?.delegate as? NSTextField,
+           !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+            makeFirstResponder(nil)
+        }
+        super.sendEvent(event)
+    }
+}
+
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     private static let frameAutosaveName = "LettersSettingsWindow"
     let model: SettingsModel
@@ -97,7 +109,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         let hostingController = NSHostingController(rootView: SettingsView(model: model))
         hostingController.sizingOptions = .preferredContentSize
 
-        let window = NSWindow(contentViewController: hostingController)
+        let window = SettingsWindow(contentViewController: hostingController)
         window.styleMask = [.titled, .closable]
         window.title = "Settings"
         window.titlebarSeparatorStyle = .none
@@ -301,6 +313,13 @@ private struct SettingsView: View {
                 }
                 .labelsHidden()
                 .accessibilityValue(label)
+                // Its own steps are too small to get past the rounding.
+                .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                    let step = Double(LettersDefaults.contentWidthStep)
+                    let value = sliderValue.wrappedValue + (press.key == .leftArrow ? -step : step)
+                    sliderValue.wrappedValue = min(max(value, Double(LettersDefaults.minContentWidth)), fullStop)
+                    return .handled
+                }
 
                 Button("Full") {
                     model.change { $0.contentWidth = nil }
@@ -328,6 +347,7 @@ private struct ThemePicker: View {
 
     @Binding var selection: ColorTheme
     @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 14) {
@@ -341,6 +361,11 @@ private struct ThemePicker: View {
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(Color.accentColor, lineWidth: 2)
                                         .padding(-4)
+                                    if isFocused {
+                                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+                                            .padding(-7)
+                                    }
                                 }
                             }
                         Text(theme.label)
@@ -355,14 +380,33 @@ private struct ThemePicker: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
                 .accessibilityLabel(theme.label)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         // Room for the ring.
         .padding(.horizontal, 4)
+        // One stop for Tab, like the segmented controls; the arrow keys choose.
+        .focusable(interactions: .activate)
+        .focused($isFocused)
+        // The chosen card shows the focus.
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: select(offset: -1)
+            case .right: select(offset: 1)
+            default: break
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Theme")
+    }
+
+    private func select(offset: Int) {
+        let themes = Array(ColorTheme.allCases)
+        guard let index = themes.firstIndex(of: selection), themes.indices.contains(index + offset) else { return }
+        selection = themes[index + offset]
     }
 
     private func card(_ colors: ThemeColors) -> some View {
