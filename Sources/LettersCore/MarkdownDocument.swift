@@ -36,8 +36,6 @@ public struct MarkdownSpan: Equatable, Sendable {
     public var imageHeight: Length?
     /// The span is a formula; `text` is its source.
     public var math: MarkdownMath?
-    /// The span is a plain line break in the source, at the end of this line, from 1.
-    var endedLine: Int?
 }
 
 public struct MarkdownTable: Equatable, Sendable {
@@ -79,8 +77,8 @@ public struct MarkdownBlock: Equatable, Sendable {
     /// Line in the source, from 1.
     public var line: Int
     public var alignment = Alignment.left
-    /// Empty lines in the source between the block before and this one.
-    public var blankLinesBefore = 0
+    /// The line above it in the source is empty.
+    public var followsEmptyLine = false
 }
 
 /// Blocks of a Markdown text (GitHub flavored), parsed by Foundation. Safe to call off the main thread.
@@ -94,7 +92,10 @@ public enum MarkdownDocument {
         let (metadata, markdown, skippedLines) = splitFrontMatter(source)
         let math = MarkdownMathReader(markdown, startingLine: skippedLines + 1)
         var blocks = math.restore(blocks(of: math.text, metadata: metadata, skippedLines: skippedLines))
-        MarkdownLineBreaks(source).apply(to: &blocks)
+        let lines = source.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+        for index in blocks.indices where lines.indices.contains(blocks[index].line - 2) {
+            blocks[index].followsEmptyLine = lines[blocks[index].line - 2].allSatisfy { " \t>".utf8.contains($0) }
+        }
         return blocks
     }
 
@@ -139,7 +140,7 @@ public enum MarkdownDocument {
                     }
                     table = (tableIntent.identity, MarkdownBlock(kind: .table(MarkdownTable(alignments: alignments, rows: [])), containers: containers, spans: [], line: line))
                 }
-                add(spans(of: content, lines: lines, skippedLines: skippedLines, reader: &reader), at: components, toTableIn: &table!.block)
+                add(spans(of: content, lines: lines, reader: &reader), at: components, toTableIn: &table!.block)
                 continue
             }
             if content.runs.first?.inlinePresentationIntent?.contains(.blockHTML) == true {
@@ -155,7 +156,7 @@ public enum MarkdownDocument {
             switch leaf {
             case .header(let level):
                 block.kind = .heading(level: level)
-                block.spans = spans(of: content, lines: lines, skippedLines: skippedLines, reader: &reader)
+                block.spans = spans(of: content, lines: lines, reader: &reader)
             case .codeBlock(let language):
                 var code = String(content.characters)
                 if code.hasSuffix("\n") { code.removeLast() }
@@ -164,7 +165,7 @@ public enum MarkdownDocument {
             case .thematicBreak:
                 block.kind = .rule
             default:
-                block.spans = spans(of: content, lines: lines, skippedLines: skippedLines, reader: &reader)
+                block.spans = spans(of: content, lines: lines, reader: &reader)
                 readTaskMarker(&block, isFirstInItem: block.containers.last != lastItem)
                 if let title = readAlertTitle(&block) { reader.add(title) }
             }
@@ -212,17 +213,21 @@ public enum MarkdownDocument {
         block.kind = .table(table)
     }
 
-    private static func spans(of content: AttributedSubstring, lines: LinkedImages, skippedLines: Int, reader: inout MarkdownHTMLReader) -> [MarkdownSpan] {
+    private static func spans(of content: AttributedSubstring, lines: LinkedImages, reader: inout MarkdownHTMLReader) -> [MarkdownSpan] {
         defer { reader.endInline() }
-        // Line breaks have no position of their own.
-        var line: Int?
+        var isAfterBreakTag = false
         return content.runs.compactMap { run in
             let intent = run.inlinePresentationIntent ?? []
-            line = run.markdownSourcePosition?.endLine ?? line
             let text = String(content[run.range].characters)
-            if intent.contains(.inlineHTML) { return reader.inlineTag(text) }
-            var span = MarkdownSpan(text: intent.contains(.lineBreak) ? "\u{2028}" : text, link: run.link, image: run.imageURL)
-            if intent.contains(.softBreak) { span.endedLine = line.map { $0 + skippedLines } }
+            if intent.contains(.inlineHTML) {
+                let span = reader.inlineTag(text)
+                isAfterBreakTag = span?.text == "\u{2028}"
+                return span
+            }
+            defer { isAfterBreakTag = false }
+            let isBreak = !intent.isDisjoint(with: [.lineBreak, .softBreak])
+            if isBreak, isAfterBreakTag { return nil }
+            var span = MarkdownSpan(text: isBreak ? "\u{2028}" : text, link: run.link, image: run.imageURL)
             if span.link != nil, span.image == nil, let position = run.markdownSourcePosition { span.image = lines.image(at: position) }
             if intent.contains(.stronglyEmphasized) { span.style.insert(.bold) }
             if intent.contains(.emphasized) { span.style.insert(.italic) }

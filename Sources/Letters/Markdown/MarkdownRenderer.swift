@@ -41,7 +41,6 @@ struct MarkdownRenderer {
     private let colorDeadline = ContinuousClock.now + .seconds(1)
     /// Deeper quotes and lists can't be read, and take long to lay out.
     private static let maxDepth = 30
-    private static let maxBlankLines = 20
     /// Larger tables are shown as text.
     private static let (maxColumns, maxCells) = (100, 30_000)
 
@@ -211,19 +210,17 @@ struct MarkdownRenderer {
 
     private func gap(after block: MarkdownBlock, before next: MarkdownBlock?) -> CGFloat {
         guard let next else { return 0 }
-        // The first empty line is the usual space. Each further one adds a line.
-        let more = (em * 1.6).rounded() * CGFloat(min(max(next.blankLinesBefore - 1, 0), Self.maxBlankLines))
-        if case .heading(let level) = next.kind { return max((em * (level <= 2 ? 2.2 : 1.7)).rounded(), em.rounded() + more) }
-        if case .heading(let level) = block.kind { return (em * (level == 1 ? 0.9 : 0.6)).rounded() + more }
+        if case .heading(let level) = next.kind { return (em * (level <= 2 ? 2.2 : 1.7)).rounded() }
+        if case .heading(let level) = block.kind { return (em * (level == 1 ? 0.9 : 0.6)).rounded() }
         // The title of an alert belongs to the text below it.
         if case .quote? = block.containers.last, block.containers == next.containers, block.spans.map(\.style) == [.bold] {
             return (em * 0.35).rounded()
         }
         // Also between lists of different kinds.
-        if next.blankLinesBefore == 0, isInList(block), isInList(next) {
+        if !next.followsEmptyLine, isInList(block), isInList(next) {
             return (em * (block.kind == .paragraph && next.kind == .paragraph ? 0.35 : 0.7)).rounded()
         }
-        return em.rounded() + more
+        return em.rounded()
     }
 
     private static func textAlignment(_ alignment: MarkdownBlock.Alignment) -> NSTextAlignment {

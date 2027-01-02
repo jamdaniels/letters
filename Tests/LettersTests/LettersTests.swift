@@ -722,22 +722,9 @@ func brokenTagsAreReadQuickly(html: String) {
     }
 }
 
-@Test func lineBreaksStayVisible() {
+@Test func lineBreaksAreShown() {
     func texts(_ source: String) -> [String] { MarkdownDocument.parse(source).map { $0.spans.map(\.text).joined() } }
-    #expect(texts("a\nb\n\n- c **d\ne**\n\n> f\n> g") == ["a\u{2028}b", "c d\u{2028}e", "f\u{2028}g"])
+    #expect(texts("a\nb\n\n\n- c **d\ne**\n\n> f\n> g") == ["a\u{2028}b", "c d\u{2028}e", "f\u{2028}g"])
     #expect(texts("a<br>\nb  \nc") == ["a\u{2028}b\u{2028}c"])
-    // Badges stay in a row.
-    #expect(texts("![a](a.png)\n![b](b.png)") == ["a b"])
-    // Files wrapped at a fixed width keep their paragraphs, apart from lines that are clearly shorter.
-    let words = Array(repeating: "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor", count: 6)
-    #expect(texts(words.joined(separator: "\n")) == [words.joined(separator: " ")])
-    #expect(texts(words.joined(separator: "\n") + "\n\nshort\nline").last == "short\u{2028}line")
-}
-
-@Test func emptyLinesAreCounted() {
-    func counts(_ source: String) -> [Int] { MarkdownDocument.parse(source).map(\.blankLinesBefore) }
-    #expect(counts("a\n\nb\n\n\n\nc") == [0, 1, 3])
-    #expect(counts("- a\n- b\n\n\n- c\n\n\n\n1. d\n- e") == [0, 0, 2, 3, 0])
-    #expect(counts("---\nt: 1\n---\n\na\r\n\r\n\r\n```\n\n\n```\n\nb\n\n\n$$\nx\n$$") == [0, 1, 2, 1, 2])
-    #expect(counts("> a\n>\n>\n> b\n\n\n| a |\n|---|\n\n\n# c") == [0, 2, 2, 2])
+    #expect(MarkdownDocument.parse("- a\n- b\n\n\n- c\n1. d\n\n> e\n>\n> f").map(\.followsEmptyLine) == [false, false, true, false, true, true])
 }
