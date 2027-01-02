@@ -238,26 +238,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return true
     }
 
-    /// Quitting keeps unsaved work in the sessions and never writes linked documents.
+    /// Quitting keeps unsaved work in the sessions. It only writes linked documents if Autosave is on.
     private(set) var isQuitting = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        var failures: [(controller: MainWindowController, error: any Error)] = []
-        for controller in controllers {
-            do { try controller.flushSession() } catch { failures.append((controller, error)) }
-        }
-        guard !failures.isEmpty else {
+        if !controllers.contains(where: \.hasChangesToAutosave), flushSessions().isEmpty {
             isQuitting = true
             return .terminateNow
         }
         Task {
-            for (controller, error) in failures where await !canQuit(without: controller, error: error) {
+            // What can't be saved stays in the session.
+            for controller in controllers { await controller.autosaveFiles(reportsFailures: false) }
+            for (controller, error) in flushSessions() where await !canQuit(without: controller, error: error) {
                 return NSApp.reply(toApplicationShouldTerminate: false)
             }
             isQuitting = true
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private func flushSessions() -> [(controller: MainWindowController, error: any Error)] {
+        controllers.compactMap { controller in
+            do { try controller.flushSession() } catch { return (controller, error) }
+            return nil
+        }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        for controller in controllers { Task { await controller.autosaveFiles() } }
     }
 
     private func canQuit(without controller: MainWindowController, error: any Error) async -> Bool {

@@ -30,7 +30,9 @@ That’s all you need. The rest of this page is for looking things up. Find it a
 
 ## Settings
 
-Press `⌘,` to change the colors, font, text size and line width, and whether files open in View or Edit mode. Changes apply right away.
+Press `⌘,` to change the colors, font, text size and line width, whether files open in View or Edit mode, and more. Changes apply right away.
+
+Turn on **Autosave** to save your edits to files by themselves, a moment after you stop typing. If another app changed the file, Letters asks which version to keep first. It is off by default, and notes in new tabs are never written to a file.
 
 The themes are Default, GitHub, One, Catppuccin and Gruvbox. Each has a light and a dark version, and **Mode** sets which one is used: Auto follows your Mac.
 

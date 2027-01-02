@@ -9,6 +9,8 @@ protocol DocumentControllerDelegate: AnyObject {
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>)
     /// Called when a file was opened to stay, not as a preview, or saved in a new place.
     func documentWasOpened(_ url: URL)
+    /// Only the tab's saved state changed.
+    func documentWasAutosaved(_ id: UUID)
 }
 
 /// Opening, saving, reloading and closing documents: file identity, external-change detection and close confirmation.
@@ -27,6 +29,15 @@ final class DocumentController {
     private var conflicts: Set<UUID> = []
     /// Tabs whose conflict is being asked about, until the answer is applied. The question closes before that.
     private var askingTabIDs: Set<UUID> = []
+    /// Saves the files of edited tabs by itself. Notes, missing files and files that another app changed wait for the user.
+    var autosaves = false {
+        didSet { if autosaves != oldValue { scheduleAutosave() } }
+    }
+    private var pendingAutosave: Task<Void, Never>?
+    private var runningAutosaves: [UUID: Task<Void, Never>] = [:]
+    /// Tabs whose failed autosave was reported, until a save succeeds.
+    private var reportedFailures: Set<UUID> = []
+    private var lastActiveTabID: UUID?
     /// Counts previews, so a slow read can't replace a file clicked later.
     private var previewRequest = 0
 
@@ -133,6 +144,12 @@ final class DocumentController {
     /// Follows the files of the current tabs and asks about the active one, if necessary.
     func tabsDidChange() {
         guard isWatching else { return }
+        if tabs.activeTabID != lastActiveTabID {
+            lastActiveTabID = tabs.activeTabID
+            Task { await autosaveAll() }
+        } else {
+            scheduleAutosave()
+        }
         let paths = Set(tabs.tabs.compactMap { $0.fileURL.map(FileIdentity.key(for:)) })
         if paths != watcher?.paths ?? [] {
             watcher = FileWatcher(paths: paths) { [weak self] in self?.refreshAll() }
@@ -141,6 +158,7 @@ final class DocumentController {
         }
         let ids = Set(tabs.tabs.map(\.id))
         conflicts.formIntersection(ids)
+        reportedFailures.formIntersection(ids)
         bookmarks = bookmarks.filter { ids.contains($0.key) }
         askAboutActiveConflict()
     }
@@ -149,6 +167,7 @@ final class DocumentController {
     private func forgetFile(of id: UUID) {
         bookmarks[id] = nil
         conflicts.remove(id)
+        reportedFailures.remove(id)
     }
 
     private func refreshAll() {
@@ -178,7 +197,7 @@ final class DocumentController {
             if !tab.dirty || tab.isMissingUnedited || (!tab.isImage && !document.isImage && tab.content.utf8.elementsEqual(document.text.utf8)) {
                 conflicts.remove(id)
                 apply(document, to: id)
-            } else if tab.diskVersion == nil || tab.diskVersion == document.version {
+            } else if tab.diskVersion == document.version {
                 // A restored draft, or a file that is back.
                 conflicts.remove(id)
                 tabs.updateDiskBaseline(id: id, from: document)
@@ -244,6 +263,7 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
+        await runningAutosaves[id]?.value
         guard let tab = tabs.tab(id: id), tab.canSave else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
@@ -306,8 +326,9 @@ final class DocumentController {
 
     /// Saves to another file. The tab `otherID`, which holds that file, closes without saving, but only once the file is written.
     func save(_ id: UUID, as url: URL, replacing otherID: UUID?) async -> Bool {
-        guard let tab = tabs.tab(id: id), savingTabIDs.isDisjoint(with: [id, otherID ?? id]) else { return false }
         let saving = Set([id, otherID].compactMap(\.self))
+        for id in saving { await runningAutosaves[id]?.value }
+        guard let tab = tabs.tab(id: id), savingTabIDs.isDisjoint(with: saving) else { return false }
         savingTabIDs.formUnion(saving)
         defer { savingTabIDs.subtract(saving) }
         guard await write(tab, to: url, overwrite: true) == true else { return false }
@@ -322,18 +343,31 @@ final class DocumentController {
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
     private func write(_ tab: TabRecord, to url: URL, overwrite: Bool) async -> Bool? {
         do {
-            guard let version = try await Self.write(tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite) else { return nil }
-            // The text is saved, but the tab may have been taken over by another file meanwhile.
-            if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
-            if tab.fileURL != url { forgetFile(of: tab.id) }
-            conflicts.remove(tab.id)
-            tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: tab.encoding, content: tab.content)
+            guard try await store(tab, to: url, overwrite: overwrite) else { return nil }
             notify()
             return true
         } catch {
-            await presentError(error, title: "Couldn’t save “\(url.lastPathComponent)”")
+            await presentSaveError(error, url: url)
             return false
         }
+    }
+
+    /// Returns false on a conflict.
+    private func store(_ tab: TabRecord, to url: URL, overwrite: Bool, recreates: Bool = true) async throws -> Bool {
+        guard let version = try await Self.write(
+            tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite, recreates: recreates
+        ) else { return false }
+        // The text is saved, but the tab may have been taken over by another file meanwhile.
+        if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
+        if tab.fileURL != url { forgetFile(of: tab.id) }
+        conflicts.remove(tab.id)
+        reportedFailures.remove(tab.id)
+        tabs.markTabSaved(id: tab.id, url: url, version: version, encoding: tab.encoding, content: tab.content)
+        return true
+    }
+
+    private func presentSaveError(_ error: any Error, url: URL) async {
+        await presentError(error, title: "Couldn’t save “\(url.lastPathComponent)”")
     }
 
     func isSaving(_ id: UUID) -> Bool {
@@ -360,6 +394,51 @@ final class DocumentController {
         }
     }
 
+    // MARK: - Autosave
+
+    /// Saves after a short pause in typing.
+    func scheduleAutosave() {
+        pendingAutosave?.cancel()
+        guard tabs.tabs.contains(where: canAutosave) else { return }
+        pendingAutosave = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(LettersDefaults.fileAutosaveDelaySeconds))
+            guard !Task.isCancelled else { return }
+            await self?.autosaveAll()
+        }
+    }
+
+    var hasChangesToAutosave: Bool { !runningAutosaves.isEmpty || tabs.tabs.contains(where: canAutosave) }
+
+    func autosaveAll(reportsFailures: Bool = true) async {
+        for id in tabs.tabs.map(\.id) { await autosave(id, reportsFailure: reportsFailures) }
+    }
+
+    /// Without a snapshot or a version, the file is missing or wasn't read yet.
+    private func canAutosave(_ tab: TabRecord) -> Bool {
+        autosaves && tab.dirty && tab.diskSnapshot != nil && tab.diskVersion != nil && !conflicts.contains(tab.id) && !askingTabIDs.contains(tab.id)
+    }
+
+    /// Returns once the tab's current text is saved, or can't be.
+    private func autosave(_ id: UUID, reportsFailure: Bool) async {
+        while let running = runningAutosaves[id] { await running.value }
+        guard let tab = tabs.tab(id: id), canAutosave(tab), let url = tab.fileURL, savingTabIDs.insert(id).inserted else { return }
+        let task = Task {
+            var isConflict = false
+            do {
+                isConflict = try await !store(tab, to: url, overwrite: false, recreates: false)
+                if !isConflict { delegate?.documentWasAutosaved(id) }
+            } catch where reportsFailure && reportedFailures.insert(id).inserted {
+                Task { await presentSaveError(error, url: url) }
+            } catch {}
+            savingTabIDs.remove(id)
+            runningAutosaves[id] = nil
+            // Another app changed, moved or deleted the file.
+            if isConflict { await refresh(id) }
+        }
+        runningAutosaves[id] = task
+        await task.value
+    }
+
     // MARK: - Renamed and trashed files
 
     func isSaving(in item: URL) -> Bool {
@@ -382,12 +461,13 @@ final class DocumentController {
 
     // MARK: - Close
 
-    /// Closes tabs per the close policy: unsaved files ask to save first, scratchpads with text go to the
+    /// Closes tabs per the close policy: unsaved files are autosaved or ask to save first, scratchpads with text go to the
     /// recently closed history. Cancelling or a failed save keeps every tab open.
     @discardableResult
     func close(_ ids: [UUID]) async -> Bool {
         var discarded: Set<UUID> = []
         for id in ids {
+            await autosave(id, reportsFailure: false)
             guard let tab = tabs.tab(id: id), tab.dirty else { continue }
             if tabs.selectTab(id: id) { notify() }
             switch await askToSave(title: tab.title) {
@@ -461,17 +541,19 @@ final class DocumentController {
     }
 
     /// Unless overwriting, an existing file whose version isn't `expected` is a conflict, reported as
-    /// nil. A missing file is recreated.
+    /// nil. A missing file is recreated, or else reported the same way.
     static func write(
         _ text: String,
         encoding: TextEncoding,
         to url: URL,
         expecting expected: FileVersion?,
-        overwrite: Bool
+        overwrite: Bool,
+        recreates: Bool = true
     ) async throws -> FileVersion? {
         try await Task.detached(priority: .userInitiated) {
-            if !overwrite, let current = DiskFileIO.currentVersion(of: url), current != expected {
-                return nil
+            if !overwrite {
+                let current = DiskFileIO.currentVersion(of: url)
+                guard current == expected || (current == nil && recreates) else { return nil }
             }
             return try DiskFileIO.writeDocument(text, encoding: encoding, to: url)
         }.value

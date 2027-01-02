@@ -117,6 +117,29 @@ final class LiveReloadWindowTests {
         #expect(await eventually { self.editor?.string == "theirs" })
     }
 
+    @Test func failedAutosavesAreReportedOnce() async throws {
+        try await open("a.txt", "one")
+        controller.toggleReading(nil)
+        controller.adopt(Settings(autosave: true))
+        let editor = try #require(editor)
+        func type(_ text: String) { editor.insertText(text, replacementRange: NSRange(location: 0, length: 0)) }
+        let file = folder.appending(path: "a.txt")
+        // Locked, like in Finder.
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path) }
+        type("mine ")
+        try await answer("OK")
+        type("still ")
+        try await Task.sleep(for: .seconds(2))
+        #expect(window?.attachedSheet == nil)
+        #expect(editor.string == "still mine one" && window?.isDocumentEdited == true)
+
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+        type("now ")
+        #expect(await eventually { self.window?.isDocumentEdited == false })
+        #expect(try String(contentsOf: file, encoding: .utf8) == "now still mine one")
+    }
+
     @Test func draftsAreSavedWhileTyping() async throws {
         try controller.flushSession()  // nothing from opening the window is left to save
         let editor = try #require(editor)

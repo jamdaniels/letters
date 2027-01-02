@@ -143,6 +143,7 @@ final class MainWindowController: NSWindowController,
         super.init(window: window)
         window.delegate = self
         documents.delegate = self
+        documents.autosaves = settings.autosave
         sidebar.delegate = self
 
         setupToolbar()
@@ -561,11 +562,25 @@ final class MainWindowController: NSWindowController,
             }
         }
         autosaver.schedule()
+        documents.scheduleAutosave()
+    }
+
+    var hasChangesToAutosave: Bool { documents.hasChangesToAutosave }
+
+    func autosaveFiles(reportsFailures: Bool = true) async {
+        await documents.autosaveAll(reportsFailures: reportsFailures)
     }
 
     // MARK: - DocumentControllerDelegate
 
     func documentWasOpened(_ url: URL) { host?.noteRecent(url) }
+
+    func documentWasAutosaved(_ id: UUID) {
+        guard let tab = tabManager.tab(id: id) else { return }
+        tabBarView.update(tab: TabPresentation(tab))
+        syncWindowDocumentState()
+        autosaver.schedule()
+    }
 
     func documentsDidChange(replaced: Set<UUID>, removed: Set<UUID>) {
         removed.forEach(discardPane(id:))
@@ -981,6 +996,7 @@ final class MainWindowController: NSWindowController,
             applyGlassSidebar()
         }
         sidebar.sort = settings.sidebarSort
+        documents.autosaves = settings.autosave
         editorFont = FontResolver.resolve(settings: settings).font
         activeEditorPane?.update(tab: tabManager.activeTab, style: editorStyle)
     }
@@ -1227,6 +1243,7 @@ final class MainWindowController: NSWindowController,
         windowState.isOpen = false
         if isMain {
             autosaver.schedule()
+            Task { await autosaveFiles() }
         } else if folderURL != nil, currentSession().hasDrafts {
             try? autosaver.flush()
         } else {

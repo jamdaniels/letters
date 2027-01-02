@@ -28,6 +28,7 @@ final class LiveReloadTests: DocumentControllerDelegate {
     }
 
     func documentWasOpened(_ url: URL) {}
+    func documentWasAutosaved(_ id: UUID) {}
 
     private func write(_ text: String, to name: String, atomically: Bool = false) throws {
         try Data(text.utf8).write(to: folder.appending(path: name), options: atomically ? .atomic : [])
@@ -119,6 +120,45 @@ final class LiveReloadTests: DocumentControllerDelegate {
         // Nothing is left to decide when both are the same.
         try write("mine", to: "a.txt")
         #expect(await eventually { tabs.tab(id: id)?.dirty == false })
+    }
+
+    @Test func autosaveWritesAfterAPause() async throws {
+        let file = folder.appending(path: "a.txt")
+        let id = try await open("a.txt", "one")
+        tabs.updateContent(id: id, content: "mine")
+        documents.scheduleAutosave()
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "one", "it is off by default")
+        documents.autosaves = true
+        #expect(await eventually { (try? String(contentsOf: file, encoding: .utf8)) == "mine" })
+        #expect(await eventually { tabs.tab(id: id)?.dirty == false })
+        // Closing saves the last edits without a question, which would block here.
+        tabs.updateContent(id: id, content: "mine, and more")
+        #expect(await documents.close([id]))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mine, and more")
+    }
+
+    /// Before the change is even reported.
+    @Test func autosaveNeverReplacesAnotherVersion() async throws {
+        let id = try await open("a.txt", "one")
+        documents.autosaves = true
+        tabs.updateContent(id: id, content: "mine")
+        try write("theirs", to: "a.txt")
+        await documents.autosaveAll()
+        tabs.updateContent(id: id, content: "mine, and more")
+        await documents.autosaveAll()
+        #expect(try String(contentsOf: folder.appending(path: "a.txt"), encoding: .utf8) == "theirs")
+        #expect(try tab(id).content == "mine, and more" && tab(id).dirty)
+    }
+
+    @Test func autosaveNeverBringsBackADeletedFile() async throws {
+        let id = try await open("a.txt", "one")
+        documents.autosaves = true
+        tabs.updateContent(id: id, content: "mine")
+        try FileManager.default.removeItem(at: folder.appending(path: "a.txt"))
+        await documents.autosaveAll()
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "a.txt").path))
+        #expect(try tab(id).content == "mine" && tab(id).dirty)
     }
 
     @Test func deletedFilesStayOpenAndCanComeBack() async throws {

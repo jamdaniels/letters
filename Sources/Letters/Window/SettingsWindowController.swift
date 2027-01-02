@@ -214,6 +214,8 @@ private struct SettingsView: View {
             Section("Editor") {
                 segmentedPicker("Open Files In", \.openMode, label: \.label, width: Self.compactControlWidth)
 
+                Toggle("Autosave", isOn: binding(\.autosave))
+
                 Toggle("Spellcheck", isOn: binding(\.spellcheck))
             }
 

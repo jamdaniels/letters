@@ -22,6 +22,8 @@ public enum LettersDefaults {
     public static let autosaveDebounceSeconds: TimeInterval = 0.45
     /// Longest time uninterrupted typing can postpone an autosave.
     public static let autosaveMaxDelaySeconds: TimeInterval = 5
+    /// The pause in typing after which files are saved, if `autosave` is on. The values above are for the session.
+    public static let fileAutosaveDelaySeconds: TimeInterval = 1
 }
 
 public enum ThemePref: String, CaseIterable, Codable, Sendable {
@@ -81,6 +83,8 @@ public struct Settings: Equatable, Sendable {
         didSet { customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     public var spellcheck: Bool
+    /// Saves edited files by itself. Notes stay in the session.
+    public var autosave: Bool
     /// Longest line in characters, within `minContentWidth...maxContentWidth`; nil uses the full window width.
     public var contentWidth: Int? {
         didSet { contentWidth = contentWidth.map(Settings.clampContentWidth) }
@@ -98,6 +102,7 @@ public struct Settings: Equatable, Sendable {
         fontPreset: FontPreset = .sans,
         customFont: String = "",
         spellcheck: Bool = true,
+        autosave: Bool = false,
         contentWidth: Int? = LettersDefaults.contentWidth,
         glassSidebar: Bool = true,
         openMode: OpenMode = .view,
@@ -109,6 +114,7 @@ public struct Settings: Equatable, Sendable {
         self.fontPreset = fontPreset
         self.customFont = customFont.trimmingCharacters(in: .whitespacesAndNewlines)
         self.spellcheck = spellcheck
+        self.autosave = autosave
         self.contentWidth = contentWidth.map(Settings.clampContentWidth)
         self.glassSidebar = glassSidebar
         self.openMode = openMode
@@ -132,6 +138,7 @@ extension Settings: Codable {
         case font_preset
         case custom_font
         case spellcheck
+        case autosave
         /// 0 is the full window width.
         case content_width
         case glass_sidebar
@@ -155,6 +162,7 @@ extension Settings: Codable {
             fontPreset: string(.font_preset).flatMap(FontPreset.init) ?? .sans,
             customFont: string(.custom_font) ?? "",
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
+            autosave: (try? c.decodeIfPresent(Bool.self, forKey: .autosave)) ?? false,
             contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth,
             glassSidebar: (try? c.decodeIfPresent(Bool.self, forKey: .glass_sidebar)) ?? true,
             openMode: string(.open_mode).flatMap(OpenMode.init) ?? .view,
@@ -170,6 +178,7 @@ extension Settings: Codable {
         try c.encode(fontPreset, forKey: .font_preset)
         try c.encode(customFont, forKey: .custom_font)
         try c.encode(spellcheck, forKey: .spellcheck)
+        try c.encode(autosave, forKey: .autosave)
         try c.encode(contentWidth ?? 0, forKey: .content_width)
         try c.encode(glassSidebar, forKey: .glass_sidebar)
         try c.encode(openMode, forKey: .open_mode)
