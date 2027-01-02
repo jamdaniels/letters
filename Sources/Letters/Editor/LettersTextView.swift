@@ -150,8 +150,9 @@ final class LettersTextView: DocumentTextView {
         insertText(lineBreak + indentation, replacementRange: selectedRange())
     }
 
-    /// In code, Tab indents like the rest of the file, or all selected lines.
+    /// In code, Tab indents like the rest of the file, or all selected lines. In Markdown, it moves list items.
     override func insertTab(_ sender: Any?) {
+        if moveListItem(deeper: true) { return }
         guard language != nil else { return super.insertTab(sender) }
         if (string as NSString).substring(with: selectedRange()).contains(where: \.isNewline) {
             replaceSelectedLines { $0.indented($1) }
@@ -161,6 +162,7 @@ final class LettersTextView: DocumentTextView {
     }
 
     override func insertBacktab(_ sender: Any?) {
+        if moveListItem(deeper: false) { return }
         guard language != nil else { return super.insertBacktab(sender) }
         replaceSelectedLines { $0.outdented($1) }
     }
@@ -209,6 +211,12 @@ final class LettersTextView: DocumentTextView {
         case #selector(toggleBold(_:)), #selector(toggleItalic(_:)), #selector(toggleLink(_:)): editsMarkdown && isEditable
         default: super.validateUserInterfaceItem(item)
         }
+    }
+
+    private func moveListItem(deeper: Bool) -> Bool {
+        guard editsMarkdown, let edit = MarkdownEditing.movingItem(deeper: deeper, in: string, selection: selectedRange()) else { return false }
+        if edit.range.length > 0 || !edit.replacement.isEmpty { apply(edit) }
+        return true
     }
 
     private func perform(_ command: (String, NSRange) -> MarkdownEditing.Edit?) {

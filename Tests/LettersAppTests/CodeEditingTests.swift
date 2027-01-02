@@ -37,8 +37,9 @@ struct CodeEditingTests {
             ({ view.insertText("- one", replacementRange: view.selectedRange()) }, "- one"),
             ({ view.toggleBold(nil) }, "- **one**"),
             ({ view.setSelectedRange(NSRange(location: 9, length: 0)); view.insertNewline(nil) }, "- **one**\n- "),
-            ({ view.insertText("two", replacementRange: view.selectedRange()) }, "- **one**\n- two"),
-            ({ view.toggleLink(nil) }, "- **one**\n- [two]()"),
+            ({ view.insertTab(nil) }, "- **one**\n  - "),
+            ({ view.insertText("two", replacementRange: view.selectedRange()) }, "- **one**\n  - two"),
+            ({ view.toggleLink(nil) }, "- **one**\n  - [two]()"),
         ]
         for (step, text) in steps {
             undo.beginUndoGrouping()

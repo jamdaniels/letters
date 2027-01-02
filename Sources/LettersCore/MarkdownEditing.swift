@@ -152,6 +152,96 @@ public enum MarkdownEditing {
         return Edit(range: selection, replacement: next, selection: NSRange(location: selection.location + next.utf16.count, length: 0))
     }
 
+    /// What Tab and Shift-Tab do in a list: moves the item, with everything below it, one level in or out. An item can only
+    /// be one level deeper than the one above it, otherwise nothing changes. Nil outside a list.
+    public static func movingItem(deeper: Bool, in string: String, selection: NSRange) -> Edit? {
+        let text = string as NSString
+        guard let item = ListItem(at: selection.location, in: text) else { return nil }
+        let unchanged = Edit(range: NSRange(location: selection.location, length: 0), replacement: "", selection: selection)
+
+        // From the nearest item above up to the one that decides where this one goes.
+        var deeperItems: [ListItem] = []
+        var target: ListItem?
+        var location = item.line.location
+        while location > 0, target == nil {
+            let line = contentRange(ofLineAt: location - 1, in: text)
+            location = line.location
+            if let other = ListItem(at: line.location, in: text) {
+                guard other.quote == item.quote else { break }
+                if other.column < item.column || (deeper && other.column == item.column) { target = other } else { deeperItems.append(other) }
+            } else if text.rangeOfCharacter(from: visible, range: line).location == line.location {
+                // Text without indentation ends the list.
+                break
+            }
+        }
+
+        let indentation: String
+        let sibling: ListItem?
+        if deeper {
+            guard let target, item.column < target.contentColumn else { return unchanged }
+            // The items already below the one above, or else a new list there.
+            let first = deeperItems.last { $0.column >= target.contentColumn }
+            sibling = first.flatMap { first in deeperItems.first { $0.column == first.column } }
+            let usesTabs = CodeIndentation(of: string, fallback: " ").unit == "\t"
+            indentation = sibling?.indentation ?? target.indentation + (usesTabs ? "\t" : String(repeating: " ", count: target.contentColumn - target.column))
+        } else {
+            guard item.column > 0 else { return unchanged }
+            sibling = target
+            indentation = target?.indentation ?? ""
+        }
+        let marker = sibling?.nextMarker ?? item.firstMarker
+
+        var changes = [
+            Change(range: item.indentationRange, insertion: indentation),
+            Change(range: item.markerRange, insertion: marker),
+        ]
+        // What belongs to the item has to stay below its text.
+        let widened = String(repeating: " ", count: max(0, marker.utf16.count - item.markerRange.length))
+        var next = NSMaxRange(text.lineRange(for: item.line))
+        while next < text.length {
+            let line = contentRange(ofLineAt: next, in: text)
+            next = NSMaxRange(text.lineRange(for: line))
+            guard trimmed(line, in: text).length > 0 else { continue }
+            guard let match = itemPattern.firstMatch(in: string, range: line), ListItem.quote(text.substring(with: match.range(at: 1))) == item.quote else { break }
+            let old = match.range(at: 2)
+            let isSelected = line.location < NSMaxRange(selection)
+            guard isSelected || ListItem.column(text.substring(with: old)) > item.column else { break }
+            guard old.length >= item.indentationRange.length else { continue }
+            changes.append(Change(range: NSRange(location: old.location, length: item.indentationRange.length), insertion: indentation + (isSelected ? "" : widened)))
+        }
+        return edit(changes, in: text, selection: selection)
+    }
+
+    private struct ListItem {
+        let line: NSRange
+        let quote: String
+        let indentation: String
+        let indentationRange: NSRange
+        let markerRange: NSRange
+        private let marker: String
+
+        init?(at location: Int, in text: NSString) {
+            line = contentRange(ofLineAt: location, in: text)
+            guard rulePattern.firstMatch(in: text as String, range: line) == nil,
+                  let match = itemPattern.firstMatch(in: text as String, range: line), match.range(at: 6).location != NSNotFound
+            else { return nil }
+            quote = Self.quote(text.substring(with: match.range(at: 1)))
+            indentationRange = match.range(at: 2)
+            indentation = text.substring(with: indentationRange)
+            markerRange = NSRange(location: NSMaxRange(indentationRange), length: match.range(at: 6).location - NSMaxRange(indentationRange))
+            marker = text.substring(with: markerRange)
+        }
+
+        var column: Int { Self.column(indentation) }
+        /// Where the text starts, which is where nested items do.
+        var contentColumn: Int { column + marker.utf16.count + 1 }
+        var nextMarker: String { Int(marker.dropLast()).map { "\($0 + 1)\(marker.suffix(1))" } ?? marker }
+        var firstMarker: String { Int(marker.dropLast()) == nil ? marker : "1\(marker.suffix(1))" }
+
+        static func quote(_ marks: String) -> String { marks.filter { $0 == ">" } }
+        static func column(_ indentation: String) -> Int { indentation.reduce(0) { $1 == "\t" ? $0 + 4 - $0 % 4 : $0 + 1 } }
+    }
+
     /// Quote marks, indentation, bullet or number with its delimiter, space, and task box.
     private static let itemPattern = regex(#"^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?)?"#)
     private static let rulePattern = regex(#"^[ \t]*([-*])(?:[ \t]*\1){2,}[ \t]*$"#)

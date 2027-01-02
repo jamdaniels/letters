@@ -98,6 +98,36 @@ func returnContinuesLists(before: String, after: String) {
     #expect(newline(before) == after)
 }
 
+/// Tab, and Shift-Tab back.
+@Test(arguments: [
+    ("- a\n- |", "- a\n  - |"),
+    ("- a\n  - b\n  - 👍🏽|", "- a\n  - b\n    - 👍🏽|"),
+    ("- a\n  - b\n- |c", "- a\n  - b\n  - |c"),
+    ("1. a\n2. b|", "1. a\n   1. b|"),
+    ("1. a\n   1. b\n2. c|", "1. a\n   1. b\n   2. c|"),
+    ("- [ ] a\n- [ ] |", "- [ ] a\n  - [ ] |"),
+    ("> - a\n> - |", "> - a\n>   - |"),
+    ("- a\n\t- b\n- |", "- a\n\t- b\n\t- |"),
+    ("- a\n\t- b\n\t- |", "- a\n\t- b\n\t\t- |"),
+    // What is below an item and all selected items move along.
+    ("- a\n- b|\n  - c\n\n  text\n- d", "- a\n  - b|\n    - c\n\n    text\n- d"),
+    ("- a\n- |b\n- c|\n- d", "- a\n  - |b\n  - c|\n- d"),
+])
+func tabMovesListItems(before: String, after: String) {
+    #expect(run(before) { MarkdownEditing.movingItem(deeper: true, in: $0, selection: $1) } == after)
+    #expect(run(after) { MarkdownEditing.movingItem(deeper: false, in: $0, selection: $1) } == before)
+}
+
+@Test func listItemsStayNested() {
+    func tab(_ text: String, deeper: Bool = true) -> String? { run(text) { MarkdownEditing.movingItem(deeper: deeper, in: $0, selection: $1) } }
+    // Only one level below the item above.
+    for text in ["- |a", "- a\n  - |b", "text\n- |a", "- a\n\ntext\n\n- |b"] { #expect(tab(text) == text) }
+    #expect(tab("- |a", deeper: false) == "- |a")
+    // The item joins the list it moves to.
+    #expect(tab("1. a\n   - b|\n     - c", deeper: false) == "1. a\n2. b|\n   - c")
+    #expect(tab("te|xt") == nil && tab("te|xt", deeper: false) == nil)
+}
+
 @Test(arguments: ["text|", "|- one", "-| one", "- - -|", "-one|", "", "1.5|", "**bold**|"])
 func returnIsPlainElsewhere(text: String) {
     #expect(newline(text) == nil)
