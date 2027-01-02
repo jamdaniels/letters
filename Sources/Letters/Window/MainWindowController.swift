@@ -747,9 +747,7 @@ final class MainWindowController: NSWindowController,
 
     @objc func copyAll(_ sender: Any?) {
         let content = tabManager.activeTab.content
-        guard !content.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        guard NSPasteboard.general.setString(content, forType: .string) else { return }
+        guard !content.isEmpty, NSPasteboard.general.replaceContents(with: content) else { return }
         noticeView.show("Copied")
     }
 

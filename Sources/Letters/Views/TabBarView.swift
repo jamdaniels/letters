@@ -243,9 +243,7 @@ private final class TabItemView: NSView {
     @objc private func menuSave() { delegate?.tabBarDidRequestSaveTab(id: tab.id) }
     @objc private func menuReveal() { delegate?.tabBarDidRequestRevealInFinder(id: tab.id) }
     @objc private func menuCopyPath() {
-        guard let path = tab.filePath else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(path, forType: .string)
+        if let path = tab.filePath { NSPasteboard.general.replaceContents(with: path) }
     }
     @objc private func menuCloseOthers() { delegate?.tabBarDidRequestCloseOtherTabs(keepingID: tab.id) }
 

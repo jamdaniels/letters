@@ -174,11 +174,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     /// Files don't move while someone types, uses the mouse or has selected several.
     private func sortWhenCalm() {
-        guard sort == .lastEdited, pendingSort == nil else { return }
+        guard sort == .lastEdited, pendingSort == nil, root?.hasNewDates == true else { return }
         pendingSort = Task { [weak self] in
             var idle: TimeInterval = 0
             while true {
-                try? await Task.sleep(for: .seconds(max(1, 3 - idle)))
+                try? await Task.sleep(for: .seconds(idle < 3 ? max(1, 3 - idle) : 3))
                 guard let self else { return }
                 idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
                 guard idle >= 3, outlineView.numberOfSelectedRows < 2 else { continue }
@@ -297,8 +297,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     @objc private func copyPaths(_ sender: NSMenuItem) {
         guard let nodes = sender.representedObject as? [FileNode] else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(nodes.map(\.url.path).joined(separator: "\n"), forType: .string)
+        NSPasteboard.general.replaceContents(with: nodes.map(\.url.path).joined(separator: "\n"))
     }
 
     // MARK: - Outline view

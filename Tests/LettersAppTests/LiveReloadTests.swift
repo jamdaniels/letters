@@ -89,9 +89,9 @@ final class LiveReloadTests: DocumentControllerDelegate {
         try write("one", to: "a.txt")
         let version = try #require(DiskFileIO.currentVersion(of: file))
         try write("theirs", to: "a.txt")
-        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, overwrite: false) == nil)
+        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, .ifUnchangedOrMissing) == nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == "theirs")
-        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, overwrite: true) != nil)
+        #expect(try await DocumentController.write("mine", encoding: .utf8, to: file, expecting: version, .always) != nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == "mine")
     }
 

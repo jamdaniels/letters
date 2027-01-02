@@ -380,8 +380,7 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         guard let storage = textStorage, var range = codeBlocks.first(where: { $0.block === hoveredCode })?.range else { return false }
         if NSMaxRange(range) < storage.length { range.length -= 1 }  // the line break before the next block
         let code = (storage.string as NSString).substring(with: range)
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(code, forType: .string)
+        return NSPasteboard.general.replaceContents(with: code)
     }
 
     /// Formulas and diagrams are copied as their source.

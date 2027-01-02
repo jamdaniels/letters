@@ -50,6 +50,15 @@ extension NSBox {
     }
 }
 
+extension NSPasteboard {
+    /// Copies the text in place of what was there.
+    @discardableResult
+    func replaceContents(with text: String) -> Bool {
+        clearContents()
+        return setString(text, forType: .string)
+    }
+}
+
 extension NSScrollView {
     /// Scrolls the clip view to these bounds, or as close as the content allows.
     func scroll(toConstrained bounds: NSRect) {

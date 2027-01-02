@@ -131,10 +131,8 @@ public enum MarkdownEditing {
         let text = string as NSString
         let starts = LineIndex.starts(in: string)
         guard starts.indices.contains(line - 1) else { return nil }
-        guard let match = itemPattern.firstMatch(in: string, range: contentRange(ofLineAt: starts[line - 1], in: text)),
-              match.range(at: 3).location != NSNotFound, match.range(at: 7).location != NSNotFound
-        else { return nil }
-        let mark = NSRange(location: match.range(at: 7).location + 1, length: 1)
+        guard let match = taskPattern.firstMatch(in: string, range: contentRange(ofLineAt: starts[line - 1], in: text)) else { return nil }
+        let mark = match.range(at: 1)
         return text.replacingCharacters(in: mark, with: text.substring(with: mark) == " " ? "x" : " ")
     }
 
@@ -151,8 +149,8 @@ public enum MarkdownEditing {
             let range = match.range(at: group)
             return range.location == NSNotFound ? "" : text.substring(with: range)
         }
-        let (quote, indentation, bullet, number, space, box) = (part(1), part(2), part(3), part(4), part(6), part(7))
-        let isItem = !bullet.isEmpty || !number.isEmpty
+        let (quote, indentation, marker, space, box) = (part(1), part(2), part(3), part(4), part(5))
+        let isItem = !marker.isEmpty
         guard isItem || !quote.isEmpty else { return nil }
 
         let rest = NSRange(location: NSMaxRange(match.range), length: NSMaxRange(line) - NSMaxRange(match.range))
@@ -161,8 +159,7 @@ public enum MarkdownEditing {
             let kept = isItem ? quote : ""
             return Edit(range: line, replacement: kept, selection: NSRange(location: line.location + kept.utf16.count, length: 0))
         }
-        let marker = Int(number).map { "\($0 + 1)" + part(5) } ?? bullet
-        let next = lineBreak + quote + indentation + marker + space + (box.isEmpty ? "" : "[ ] ")
+        let next = lineBreak + quote + indentation + ListItem.marker(after: marker) + space + (box.isEmpty ? "" : "[ ] ")
         return Edit(range: selection, replacement: next, selection: NSRange(location: selection.location + next.utf16.count, length: 0))
     }
 
@@ -172,6 +169,7 @@ public enum MarkdownEditing {
         let text = string as NSString
         guard let item = ListItem(at: selection.location, in: text) else { return nil }
         let unchanged = Edit(range: NSRange(location: selection.location, length: 0), replacement: "", selection: selection)
+        guard deeper || item.column > 0 else { return unchanged }
 
         // From the nearest item above up to the one that decides where this one goes.
         var deeperItems: [ListItem] = []
@@ -196,10 +194,9 @@ public enum MarkdownEditing {
             // The items already below the one above, or else a new list there.
             let first = deeperItems.last { $0.column >= target.contentColumn }
             sibling = first.flatMap { first in deeperItems.first { $0.column == first.column } }
-            let usesTabs = CodeIndentation(of: string, fallback: " ").unit == "\t"
-            indentation = sibling?.indentation ?? target.indentation + (usesTabs ? "\t" : String(repeating: " ", count: target.contentColumn - target.column))
+            func usesTabs() -> Bool { CodeIndentation(of: string, fallback: " ").unit == "\t" }
+            indentation = sibling?.indentation ?? target.indentation + (usesTabs() ? "\t" : String(repeating: " ", count: target.contentColumn - target.column))
         } else {
-            guard item.column > 0 else { return unchanged }
             sibling = target
             indentation = target?.indentation ?? ""
         }
@@ -237,27 +234,30 @@ public enum MarkdownEditing {
         init?(at location: Int, in text: NSString) {
             line = contentRange(ofLineAt: location, in: text)
             guard rulePattern.firstMatch(in: text as String, range: line) == nil,
-                  let match = itemPattern.firstMatch(in: text as String, range: line), match.range(at: 6).location != NSNotFound
+                  let match = itemPattern.firstMatch(in: text as String, range: line), match.range(at: 3).location != NSNotFound
             else { return nil }
             quote = Self.quote(text.substring(with: match.range(at: 1)))
             indentationRange = match.range(at: 2)
             indentation = text.substring(with: indentationRange)
-            markerRange = NSRange(location: NSMaxRange(indentationRange), length: match.range(at: 6).location - NSMaxRange(indentationRange))
+            markerRange = match.range(at: 3)
             marker = text.substring(with: markerRange)
         }
 
         var column: Int { Self.column(indentation) }
         /// Where the text starts, which is where nested items do.
         var contentColumn: Int { column + marker.utf16.count + 1 }
-        var nextMarker: String { Int(marker.dropLast()).map { "\($0 + 1)\(marker.suffix(1))" } ?? marker }
+        var nextMarker: String { Self.marker(after: marker) }
         var firstMarker: String { Int(marker.dropLast()) == nil ? marker : "1\(marker.suffix(1))" }
 
+        static func marker(after marker: String) -> String { Int(marker.dropLast()).map { "\($0 + 1)\(marker.suffix(1))" } ?? marker }
         static func quote(_ marks: String) -> String { marks.filter { $0 == ">" } }
         static func column(_ indentation: String) -> Int { indentation.reduce(0) { $1 == "\t" ? $0 + 4 - $0 % 4 : $0 + 1 } }
     }
 
     /// Quote marks, indentation, bullet or number with its delimiter, space, and task box.
-    private static let itemPattern = regex(#"^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?)?"#)
+    private static let itemPattern = regex(#"^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?)?"#)
+    /// The mark in the first box of a line, behind any quotes and list markers.
+    private static let taskPattern = regex(#"^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*\[([ xX])\][ \t]"#)
     private static let rulePattern = regex(#"^[ \t]*([-*])(?:[ \t]*\1){2,}[ \t]*$"#)
     private static let headingPattern = regex(#"^#{1,6}[ \t]+"#)
 
@@ -314,9 +314,10 @@ public enum MarkdownEditing {
         func isEmpty(_ line: NSRange) -> Bool { text.rangeOfCharacter(from: visible, range: line).location == NSNotFound }
         func isItem(_ line: NSRange) -> Bool {
             guard let match = itemPattern.firstMatch(in: text as String, range: line) else { return false }
-            return match.range(at: 6).location != NSNotFound
+            return match.range(at: 3).location != NSNotFound
         }
         var range = text.lineRange(for: range)
+        if isEmpty(range) { return range }
         var first = text.lineRange(for: NSRange(location: range.location, length: 0))
         while first.location > 0, !isItem(first) {
             first = text.lineRange(for: NSRange(location: first.location - 1, length: 0))
@@ -433,8 +434,6 @@ private struct InlineSpan: Hashable {
                     openers.removeSubrange((openers[match].count == 0 ? match : match + 1)...)
                 }
                 if canOpen, index < end { openers.append(Opener(mark: character, location: index, count: end - index, total: total, canClose: canClose)) }
-            case 0x0A where end - index > 1 || characters[end...].first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }) == 0x0A:
-                openers = []
             default: break
             }
             index = end

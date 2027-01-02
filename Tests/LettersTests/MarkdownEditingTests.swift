@@ -48,6 +48,8 @@ func boldAndBack(plain: String, styled: String) {
     // The caret's style covers more than the word, also over several lines.
     #expect(bold("**one tw|o\nthree**") == "one tw|o\nthree")
     #expect(bold("|**one**|") == "|one|")
+    // Styles end at an empty line.
+    #expect(bold("**a\n|\nb**") == "**a\n**|**\nb**")
     // Styled parts become one, and only what isn't styled yet changes.
     #expect(bold("|a **b** c|") == "**|a b c|**")
     #expect(bold("**one** t|wo") == "**one** **t|wo**")
@@ -103,6 +105,10 @@ func returnContinuesLists(before: String, after: String) {
     #expect(MarkdownEditing.togglingTask(onLine: 1, in: text) == text.replacing("[ ] a", with: "[x] a"))
     #expect(MarkdownEditing.togglingTask(onLine: 2, in: text) == text.replacing("[x]", with: "[ ]"))
     #expect(MarkdownEditing.togglingTask(onLine: 3, in: text) == text.replacing("[X]", with: "[ ]"))
+    // Below other markers, which have a box too.
+    for text in ["- - [ ] a", "1. - [ ] a", "- > * [ ] a"] {
+        #expect(MarkdownEditing.togglingTask(onLine: 1, in: text) == text.replacing("[ ]", with: "[x]"))
+    }
     for line in [0, 4, 5, 9] { #expect(MarkdownEditing.togglingTask(onLine: line, in: text) == nil) }
 }
 

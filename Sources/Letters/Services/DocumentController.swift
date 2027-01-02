@@ -263,15 +263,15 @@ final class DocumentController {
     /// Saves to the linked file (Save As for scratchpads). Returns false if cancelled or failed.
     @discardableResult
     func save(_ id: UUID) async -> Bool {
-        await runningAutosaves[id]?.value
+        await waitForAutosaves(of: [id])
         guard let tab = tabs.tab(id: id), tab.canSave else { return false }
         guard let url = tab.fileURL else { return await saveAs(id) }
         guard savingTabIDs.insert(id).inserted else { return false }
         defer { savingTabIDs.remove(id) }
 
-        var overwrite = false
+        var mode = WriteMode.ifUnchangedOrMissing
         while let tab = tabs.tab(id: id) {
-            if let saved = await write(tab, to: url, overwrite: overwrite) {
+            if let saved = await write(tab, to: url, mode) {
                 if !saved { refreshAfterSaving(id) }
                 return saved
             }
@@ -285,7 +285,7 @@ final class DocumentController {
                 await reloadFromDisk(id)
                 return false
             case .alertThirdButtonReturn:
-                overwrite = true
+                mode = .always
             default:
                 if tabs.tab(id: id)?.dirty == false { refreshAfterSaving(id) }
                 return false
@@ -327,11 +327,11 @@ final class DocumentController {
     /// Saves to another file. The tab `otherID`, which holds that file, closes without saving, but only once the file is written.
     func save(_ id: UUID, as url: URL, replacing otherID: UUID?) async -> Bool {
         let saving = Set([id, otherID].compactMap(\.self))
-        for id in saving { await runningAutosaves[id]?.value }
+        await waitForAutosaves(of: saving)
         guard let tab = tabs.tab(id: id), savingTabIDs.isDisjoint(with: saving) else { return false }
         savingTabIDs.formUnion(saving)
         defer { savingTabIDs.subtract(saving) }
-        guard await write(tab, to: url, overwrite: true) == true else { return false }
+        guard await write(tab, to: url, .always) == true else { return false }
         if let otherID {
             tabs.closeTabs(ids: [otherID])
             notify(removed: [otherID])
@@ -340,10 +340,15 @@ final class DocumentController {
         return true
     }
 
+    /// When to write a file, compared with the version the tab knows. Anything else is a conflict.
+    enum WriteMode {
+        case ifUnchanged, ifUnchangedOrMissing, always
+    }
+
     /// Writes the tab's current text and records the save. Returns nil on a conflict, false if the write failed.
-    private func write(_ tab: TabRecord, to url: URL, overwrite: Bool) async -> Bool? {
+    private func write(_ tab: TabRecord, to url: URL, _ mode: WriteMode) async -> Bool? {
         do {
-            guard try await store(tab, to: url, overwrite: overwrite) else { return nil }
+            guard try await store(tab, to: url, mode) else { return nil }
             notify()
             return true
         } catch {
@@ -353,10 +358,8 @@ final class DocumentController {
     }
 
     /// Returns false on a conflict.
-    private func store(_ tab: TabRecord, to url: URL, overwrite: Bool, recreates: Bool = true) async throws -> Bool {
-        guard let version = try await Self.write(
-            tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, overwrite: overwrite, recreates: recreates
-        ) else { return false }
+    private func store(_ tab: TabRecord, to url: URL, _ mode: WriteMode) async throws -> Bool {
+        guard let version = try await Self.write(tab.content, encoding: tab.encoding, to: url, expecting: tab.diskVersion, mode) else { return false }
         // The text is saved, but the tab may have been taken over by another file meanwhile.
         if let current = tabs.tab(id: tab.id), current.fileURL != tab.fileURL { return true }
         if tab.fileURL != url { forgetFile(of: tab.id) }
@@ -418,14 +421,19 @@ final class DocumentController {
         autosaves && tab.dirty && tab.diskSnapshot != nil && tab.diskVersion != nil && !conflicts.contains(tab.id) && !askingTabIDs.contains(tab.id)
     }
 
+    /// Returns once none of the tabs is being autosaved. Another autosave may start while this waits for the first.
+    private func waitForAutosaves(of ids: Set<UUID>) async {
+        while let running = ids.lazy.compactMap({ self.runningAutosaves[$0] }).first { await running.value }
+    }
+
     /// Returns once the tab's current text is saved, or can't be.
     private func autosave(_ id: UUID, reportsFailure: Bool) async {
-        while let running = runningAutosaves[id] { await running.value }
+        await waitForAutosaves(of: [id])
         guard let tab = tabs.tab(id: id), canAutosave(tab), let url = tab.fileURL, savingTabIDs.insert(id).inserted else { return }
         let task = Task {
             var isConflict = false
             do {
-                isConflict = try await !store(tab, to: url, overwrite: false, recreates: false)
+                isConflict = try await !store(tab, to: url, .ifUnchanged)
                 if !isConflict { delegate?.documentWasAutosaved(id) }
             } catch where reportsFailure && reportedFailures.insert(id).inserted {
                 Task { await presentSaveError(error, url: url) }
@@ -540,20 +548,18 @@ final class DocumentController {
         try await Task.detached(priority: .userInitiated) { try DiskFileIO.readDocument(at: url) }.value
     }
 
-    /// Unless overwriting, an existing file whose version isn't `expected` is a conflict, reported as
-    /// nil. A missing file is recreated, or else reported the same way.
+    /// Returns nil on a conflict.
     static func write(
         _ text: String,
         encoding: TextEncoding,
         to url: URL,
         expecting expected: FileVersion?,
-        overwrite: Bool,
-        recreates: Bool = true
+        _ mode: WriteMode
     ) async throws -> FileVersion? {
         try await Task.detached(priority: .userInitiated) {
-            if !overwrite {
+            if mode != .always {
                 let current = DiskFileIO.currentVersion(of: url)
-                guard current == expected || (current == nil && recreates) else { return nil }
+                guard current == expected || (current == nil && mode == .ifUnchangedOrMissing) else { return nil }
             }
             return try DiskFileIO.writeDocument(text, encoding: encoding, to: url)
         }.value

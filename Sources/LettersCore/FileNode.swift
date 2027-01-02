@@ -36,6 +36,11 @@ public final class FileNode {
         return replace(old, with: readChildren(reusing: old)) { $0.refresh() }
     }
 
+    /// Whether a loaded file was edited since the last sorting.
+    public var hasNewDates: Bool {
+        loadedChildren?.contains { $0.isDirectory ? $0.hasNewDates : $0.lastEdited != $0.sortedDate } ?? false
+    }
+
     /// Sorts everything loaded so far by the dates of the last refresh. Returns the same as `refresh`.
     public func sort(by sort: SidebarSort) -> [FileNode] {
         self.sort = sort
@@ -55,7 +60,10 @@ public final class FileNode {
         let path = target.path
         if url.path == path { return self }
         guard path.hasPrefix(url.path == "/" ? "/" : url.path + "/") else { return nil }
-        return loadedChildren?.lazy.compactMap { $0.loadedNode(for: target) }.first
+        for child in loadedChildren ?? [] {
+            if let node = child.loadedNode(for: target) { return node }
+        }
+        return nil
     }
 
     private func readChildren(reusing old: [FileNode]) -> [FileNode] {

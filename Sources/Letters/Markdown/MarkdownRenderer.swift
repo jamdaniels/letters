@@ -350,9 +350,8 @@ struct MarkdownRenderer {
             let label = done ? "Done" : "To do"
             let symbol = NSImage.symbol(done ? "checkmark.square.fill" : "square", pointSize: em * 0.95, label: label)
             let image = symbol?.withSymbolConfiguration(.init(paletteColors: done ? [Palette.bg, Palette.textMuted] : [Palette.textMuted]).applying(symbol!.symbolConfiguration))
-            let attachment = NSTextAttachment()
-            attachment.attachmentCell = TaskBox(image, label: label, offset: (font.descender * 0.75).rounded())
-            let result = NSMutableAttributedString(attachment: attachment)
+            let box = TaskBox(image, label: label, offset: (font.descender * 0.75).rounded())
+            let result = NSMutableAttributedString(attributedString: attachment(box, font: font))
             if hasClickableTasks { result.addAttribute(.cursor, value: NSCursor.pointingHand, range: result.fullRange) }
             result.append(NSAttributedString(string: "\t"))
             result.addAttributes(attributes, range: result.fullRange)

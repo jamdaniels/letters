@@ -283,12 +283,12 @@ private struct SettingsView: View {
     private var maxLineWidthControl: some View {
         let isFull = model.settings.contentWidth == nil
         let label = model.settings.contentWidth.map { "\($0) ch" } ?? "Full"
-        let fullStop = Double(LettersDefaults.maxContentWidth + LettersDefaults.contentWidthStep)
+        let step = Double(LettersDefaults.contentWidthStep)
+        let fullStop = Double(LettersDefaults.maxContentWidth) + step
         let sliderValue = Binding<Double>(
             get: { model.settings.contentWidth.map(Double.init) ?? fullStop },
             set: { newValue in
                 // Rounded here, because a slider with a step draws tick marks.
-                let step = Double(LettersDefaults.contentWidthStep)
                 let value = Int((newValue / step).rounded() * step)
                 model.change { $0.contentWidth = value > LettersDefaults.maxContentWidth ? nil : value }
             }
@@ -317,9 +317,7 @@ private struct SettingsView: View {
                 .accessibilityValue(label)
                 // Its own steps are too small to get past the rounding.
                 .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                    let step = Double(LettersDefaults.contentWidthStep)
-                    let value = sliderValue.wrappedValue + (press.key == .leftArrow ? -step : step)
-                    sliderValue.wrappedValue = min(max(value, Double(LettersDefaults.minContentWidth)), fullStop)
+                    sliderValue.wrappedValue += press.key == .leftArrow ? -step : step
                     return .handled
                 }
 
