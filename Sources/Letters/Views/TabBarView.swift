@@ -224,13 +224,16 @@ private final class TabItemView: NSView {
         return true
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
+    func showMenu(for event: NSEvent) {
+        NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
+    }
 
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.add("Save", #selector(menuSave), target: self).isEnabled = tab.canSave
         menu.add("Show in Finder", #selector(menuReveal), target: self).isEnabled = tab.filePath != nil
+        menu.add("Copy Path", #selector(menuCopyPath), target: self).isEnabled = tab.filePath != nil
         menu.addItem(.separator())
         menu.add("Close Tab", #selector(closeClicked), target: self)
         menu.add("Close Other Tabs", #selector(menuCloseOthers), target: self).isEnabled = tabs.count > 1
@@ -239,6 +242,11 @@ private final class TabItemView: NSView {
 
     @objc private func menuSave() { delegate?.tabBarDidRequestSaveTab(id: tab.id) }
     @objc private func menuReveal() { delegate?.tabBarDidRequestRevealInFinder(id: tab.id) }
+    @objc private func menuCopyPath() {
+        guard let path = tab.filePath else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+    }
     @objc private func menuCloseOthers() { delegate?.tabBarDidRequestCloseOtherTabs(keepingID: tab.id) }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -323,6 +331,31 @@ final class TabBarView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    // MARK: Right clicks
+
+    private var clickMonitor: Any?
+
+    /// AppKit gives right clicks in a toolbar to the toolbar, never to the views in it. In full screen, the toolbar is
+    /// in a window of its own.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        clickMonitor.map(NSEvent.removeMonitor)
+        clickMonitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+            guard event.type == .rightMouseDown || event.modifierFlags.contains(.control), let tab = self?.tab(under: event) else { return event }
+            tab.showMenu(for: event)
+            return nil
+        }
+    }
+
+    isolated deinit {
+        clickMonitor.map(NSEvent.removeMonitor)
+    }
+
+    private func tab(under event: NSEvent) -> TabItemView? {
+        guard let window, event.window === window, window.attachedSheet == nil else { return nil }
+        return tabViews.values.first { $0.visibleRect.contains($0.convert(event.locationInWindow, from: nil)) }
+    }
 
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false

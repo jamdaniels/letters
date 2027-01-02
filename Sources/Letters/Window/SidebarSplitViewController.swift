@@ -96,19 +96,33 @@ final class SidebarDividerView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         splitView?.mouseDown(with: event)
+        // The split view tracks the drag itself, and the mouse may have left the strip meanwhile.
+        updateHover()
+    }
+
+    /// The strip moved, maybe away from the mouse, which doesn't always count as leaving it.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if isHovered { updateHover() }
     }
 
     override func resetCursorRects() {
         addCursorRect(dragRect, cursor: .columnResize)
     }
 
-    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
-    override func mouseMoved(with event: NSEvent) { updateCursor(event) }
-    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
+    override func cursorUpdate(with event: NSEvent) { updateCursor() }
+    override func mouseMoved(with event: NSEvent) { updateCursor() }
+    override func mouseEntered(with event: NSEvent) { updateCursor() }
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
-    private func updateCursor(_ event: NSEvent) {
-        isHovered = dragRect.contains(convert(event.locationInWindow, from: nil))
+    /// Asks for the mouse's current place: events from during a drag arrive after it, when the strip is somewhere else.
+    private func updateHover() {
+        guard let window else { return isHovered = false }
+        isHovered = dragRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    private func updateCursor() {
+        updateHover()
         if isHovered { NSCursor.columnResize.set() }
     }
 

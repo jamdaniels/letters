@@ -180,6 +180,8 @@ final class MainWindowController: NSWindowController,
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
+        // Or right clicks would show a menu for icons and labels.
+        toolbar.allowsDisplayModeCustomization = false
         toolbar.centeredItemIdentifiers = [.tabs, .newTab]
         window.toolbarStyle = .unified
         window.toolbar = toolbar
