@@ -72,6 +72,9 @@ final class SidebarDividerView: NSView {
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
+    private var isDragging = false {
+        didSet { needsDisplay = true }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -95,39 +98,35 @@ final class SidebarDividerView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
+        isDragging = true
         splitView?.mouseDown(with: event)
-        // The split view tracks the drag itself, and the mouse may have left the strip meanwhile.
-        updateHover()
-    }
-
-    /// The strip moved, maybe away from the mouse, which doesn't always count as leaving it.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if isHovered { updateHover() }
+        isDragging = false
     }
 
     override func resetCursorRects() {
         addCursorRect(dragRect, cursor: .columnResize)
     }
 
-    override func cursorUpdate(with event: NSEvent) { updateCursor() }
-    override func mouseMoved(with event: NSEvent) { updateCursor() }
-    override func mouseEntered(with event: NSEvent) { updateCursor() }
+    /// Doesn't count as hovering: after a drag by the strip's very edge, it can come after `mouseExited`, and nothing would
+    /// end the highlight.
+    override func cursorUpdate(with event: NSEvent) {
+        if isInDragRect(event) { NSCursor.columnResize.set() }
+    }
+    override func mouseMoved(with event: NSEvent) { updateCursor(event) }
+    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
-    /// Asks for the mouse's current place: events from during a drag arrive after it, when the strip is somewhere else.
-    private func updateHover() {
-        guard let window else { return isHovered = false }
-        isHovered = dragRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-    }
-
-    private func updateCursor() {
-        updateHover()
+    private func updateCursor(_ event: NSEvent) {
+        isHovered = isInDragRect(event)
         if isHovered { NSCursor.columnResize.set() }
     }
 
+    private func isInDragRect(_ event: NSEvent) -> Bool {
+        dragRect.contains(convert(event.locationInWindow, from: nil))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        (isHovered ? Palette.hairlineHover : Palette.hairline).setFill()
+        (isHovered || isDragging ? Palette.hairlineHover : Palette.hairline).setFill()
         NSRect(x: Self.lineX, y: 0, width: 1, height: bounds.height).fill()
     }
 }
