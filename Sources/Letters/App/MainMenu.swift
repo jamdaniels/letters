@@ -52,8 +52,13 @@ enum MainMenu {
         edit.add("Find Next", #selector(MainWindowController.findNextMatch(_:)), "g")
         edit.add("Find Previous", #selector(MainWindowController.findPreviousMatch(_:)), "g", [.command, .shift])
 
+        let format = main.addSubmenu("Format")
+        format.add("Bold", #selector(LettersTextView.toggleBold(_:)), "b")
+        format.add("Italic", #selector(LettersTextView.toggleItalic(_:)), "i")
+        format.add("Link", #selector(LettersTextView.toggleLink(_:)), "k")
+
         let view = main.addSubmenu("View")
-        view.add("Show Sidebar", #selector(MainWindowController.toggleFileSidebar(_:)), "b")
+        view.add("Show Sidebar", #selector(MainWindowController.toggleFileSidebar(_:)), "b", [.command, .shift])
         view.add("Edit File", #selector(MainWindowController.toggleReading(_:)), "e")
         view.addItem(.separator())
         view.add("Increase Font Size", #selector(MainWindowController.increaseTextSize(_:)), "+")

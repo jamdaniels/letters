@@ -24,6 +24,34 @@ struct CodeEditingTests {
         #expect(prose.string == "  a\n")
     }
 
+    /// Each command is one step in Undo, apart from typing.
+    @Test func markdownCommandsAreUndoneOneByOne() throws {
+        let style = EditorStyle(font: .systemFont(ofSize: 15), spellcheck: false)
+        let pane = EditorPane(tab: TabRecord(content: ""), style: style, openFolder: nil, mode: .edit)
+        let view = try #require(pane.textView as? LettersTextView)
+        let window = NSWindow()
+        window.contentView = view
+        let undo = try #require(view.undoManager)
+        undo.groupsByEvent = false
+        let steps: [(() -> Void, String)] = [
+            ({ view.insertText("- one", replacementRange: view.selectedRange()) }, "- one"),
+            ({ view.toggleBold(nil) }, "- **one**"),
+            ({ view.setSelectedRange(NSRange(location: 9, length: 0)); view.insertNewline(nil) }, "- **one**\n- "),
+            ({ view.insertText("two", replacementRange: view.selectedRange()) }, "- **one**\n- two"),
+            ({ view.toggleLink(nil) }, "- **one**\n- [two]()"),
+        ]
+        for (step, text) in steps {
+            undo.beginUndoGrouping()
+            step()
+            undo.endUndoGrouping()
+            #expect(view.string == text)
+        }
+        for text in steps.dropLast().reversed().map(\.1) + [""] {
+            undo.undo()
+            #expect(view.string == text)
+        }
+    }
+
     /// View mode must not change the text, also not through Undo.
     @Test func viewModeIsReadOnly() throws {
         let tab = TabRecord(content: "let a = 1", filePath: "/tmp/a.swift", diskSnapshot: "let a = 1")

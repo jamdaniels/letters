@@ -24,6 +24,9 @@ final class LettersTextView: DocumentTextView {
         }
     }
 
+    /// Whether the Format menu works and Return continues lists.
+    var editsMarkdown = false
+
     private static func paragraphStyle(font: NSFont? = nil) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineHeightMultiple = 1.4
@@ -132,14 +135,19 @@ final class LettersTextView: DocumentTextView {
 
     // MARK: - Line breaks and indentation
 
-    /// Keeps the file's kind of line break and, in code, the indentation.
+    /// Keeps the file's kind of line break and, in code, the indentation. In Markdown, lists and quotes continue.
     override func insertNewline(_ sender: Any?) {
+        let string = string
         let text = string as NSString
         let firstBreak = text.rangeOfCharacter(from: .newlines).location
         let isCRLF = firstBreak != NSNotFound && firstBreak + 1 < text.length && text.substring(with: NSRange(location: firstBreak, length: 2)) == "\r\n"
+        let lineBreak = isCRLF ? "\r\n" : "\n"
+        if editsMarkdown, let edit = MarkdownEditing.insertingNewline(lineBreak, in: string, selection: selectedRange()) {
+            return apply(edit)
+        }
         let indentation = language == nil ? "" : lineBeforeSelection.prefix { $0 == " " || $0 == "\t" }
         guard isCRLF || !indentation.isEmpty else { return super.insertNewline(sender) }
-        insertText((isCRLF ? "\r\n" : "\n") + indentation, replacementRange: selectedRange())
+        insertText(lineBreak + indentation, replacementRange: selectedRange())
     }
 
     /// In code, Tab indents like the rest of the file, or all selected lines.
@@ -180,6 +188,42 @@ final class LettersTextView: DocumentTextView {
         setSelectedRange(selection.length > 0
             ? NSRange(location: range.location, length: length)
             : NSRange(location: max(range.location, selection.location + length - range.length), length: 0))
+    }
+
+    // MARK: - Markdown
+
+    @objc func toggleBold(_ sender: Any?) {
+        perform { MarkdownEditing.toggling(.bold, in: $0, selection: $1) }
+    }
+
+    @objc func toggleItalic(_ sender: Any?) {
+        perform { MarkdownEditing.toggling(.italic, in: $0, selection: $1) }
+    }
+
+    @objc func toggleLink(_ sender: Any?) {
+        perform { MarkdownEditing.togglingLink(in: $0, selection: $1) }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(toggleBold(_:)), #selector(toggleItalic(_:)), #selector(toggleLink(_:)): editsMarkdown && isEditable
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
+    private func perform(_ command: (String, NSRange) -> MarkdownEditing.Edit?) {
+        guard editsMarkdown, isEditable, !hasMarkedText() else { return }
+        guard let edit = command(string, selectedRange()) else { return NSSound.beep() }
+        apply(edit)
+    }
+
+    /// One step in Undo, apart from what is typed before and after it.
+    private func apply(_ edit: MarkdownEditing.Edit) {
+        breakUndoCoalescing()
+        insertText(edit.replacement, replacementRange: edit.range)
+        breakUndoCoalescing()
+        setSelectedRange(edit.selection)
+        scrollRangeToVisible(edit.selection)
     }
 
     // MARK: - Line numbers

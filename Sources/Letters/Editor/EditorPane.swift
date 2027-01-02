@@ -119,6 +119,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         let language = kind.codeLanguage
         editor.showsLineNumbers = !isReading && language != nil
         editor.language = language
+        // Notes have no file type, but often have lists, and can be saved as Markdown.
+        editor.editsMarkdown = isMarkdown || file == nil
         editor.apply(spellcheck: language == nil && style.spellcheck && !isReading)
         editor.maxColumnWidth = language == nil ? columnWidth : nil  // wrapped code is hard to read
     }

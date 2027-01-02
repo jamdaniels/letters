@@ -205,7 +205,7 @@ final class MainWindowController: NSWindowController,
         switch itemIdentifier {
         case .sidebar:
             let button = FlatButton(
-                symbolName: "sidebar.left", pointSize: 12, tooltip: "Sidebar (⌘B)", diameter: TabBarView.height, target: self, action: #selector(toggleFileSidebar(_:))
+                symbolName: "sidebar.left", pointSize: 12, tooltip: "Sidebar (⇧⌘B)", diameter: TabBarView.height, target: self, action: #selector(toggleFileSidebar(_:))
             )
             button.style = .plain
             return makeButtonItem(itemIdentifier, label: "Sidebar", button: button, leading: 2)

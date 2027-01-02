@@ -17,7 +17,8 @@ That’s all you need. The rest of this page is for looking things up. Find it a
 | Edit or view the file | `⌘E` |
 | Save | `⌘S` |
 | Find in the text | `⌘F` |
-| Show or hide the sidebar | `⌘B` |
+| Bold, italic or link in Markdown | `⌘B`, `⌘I` or `⌘K` |
+| Show or hide the sidebar | `⇧⌘B` |
 | Select several files in the sidebar | `⌘`-click or `⇧`-click |
 | New tab | `⌘T` |
 | Close tab | `⌘W` |
@@ -56,6 +57,8 @@ Any other text file opens as plain text. In Finder, press Space on a Markdown or
 ## Markdown
 
 Letters shows GitHub-style Markdown: tables, task lists, images, code blocks and more.
+
+While you edit, the **Format** menu makes the selection or the word at the cursor bold, italic or a link. Choose the same again to undo it. Return continues lists and quotes, and Return on an empty item ends them. This works in Markdown files and in notes.
 
 Write formulas between dollar signs. `$e^{i\pi} + 1 = 0$` becomes $e^{i\pi} + 1 = 0$.
 
