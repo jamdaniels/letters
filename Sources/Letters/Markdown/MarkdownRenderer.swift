@@ -8,6 +8,22 @@ extension NSAttributedString.Key {
     static let markdownSource = NSAttributedString.Key("letters.markdownSource")
 }
 
+/// The box of a task. A cell, because those report clicks.
+final class TaskBox: NSTextAttachmentCell {
+    private nonisolated let offset: CGFloat
+
+    init(_ image: NSImage?, label: String, offset: CGFloat) {
+        self.offset = offset
+        super.init(imageCell: image)
+        setAccessibilityLabel(label)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    override nonisolated func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: offset) }
+}
+
 /// Turns parsed Markdown into styled text. Type sizes, weight and space carry the structure; measures are in ems of
 /// the reading font.
 @MainActor
@@ -19,6 +35,8 @@ struct MarkdownRenderer {
     var webImages: [URL: WebImages.State] = [:]
     /// Images on this Mac by their file. Others are shown as links.
     var localImages: [URL: NSImage] = [:]
+    /// Whether tasks can be checked off.
+    var hasClickableTasks = false
     /// When code stops getting colors, so that text made to be slow can't hold up the app.
     private let colorDeadline = ContinuousClock.now + .seconds(1)
     /// Deeper quotes and lists can't be read, and take long to lay out.
@@ -329,11 +347,13 @@ struct MarkdownRenderer {
         case .number(let number):
             return NSAttributedString(string: "\(number).\t", attributes: attributes)
         case .task(let done):
+            let label = done ? "Done" : "To do"
+            let symbol = NSImage.symbol(done ? "checkmark.square.fill" : "square", pointSize: em * 0.95, label: label)
+            let image = symbol?.withSymbolConfiguration(.init(paletteColors: done ? [Palette.bg, Palette.textMuted] : [Palette.textMuted]).applying(symbol!.symbolConfiguration))
             let attachment = NSTextAttachment()
-            let symbol = NSImage.symbol(done ? "checkmark.square.fill" : "square", pointSize: em * 0.95, label: done ? "Done" : "To do")
-            attachment.image = symbol?.withSymbolConfiguration(.init(paletteColors: done ? [Palette.bg, Palette.textMuted] : [Palette.textMuted]).applying(symbol!.symbolConfiguration))
-            attachment.bounds = NSRect(origin: NSPoint(x: 0, y: (font.descender * 0.75).rounded()), size: attachment.image?.size ?? .zero)
+            attachment.attachmentCell = TaskBox(image, label: label, offset: (font.descender * 0.75).rounded())
             let result = NSMutableAttributedString(attachment: attachment)
+            if hasClickableTasks { result.addAttribute(.cursor, value: NSCursor.pointingHand, range: result.fullRange) }
             result.append(NSAttributedString(string: "\t"))
             result.addAttributes(attributes, range: result.fullRange)
             return result

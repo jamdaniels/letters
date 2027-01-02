@@ -124,6 +124,20 @@ public enum MarkdownEditing {
     private static let linkPattern = regex(#"(?<![!\\])\[([^\[\]]*)\]\((?:[^()\n]|\([^()\n]*\))*\)"#)
     private static let addressDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
+    // MARK: - Tasks
+
+    /// Checks or unchecks the task on a line, from 1, and leaves everything else as it is. Nil if there is none.
+    public static func togglingTask(onLine line: Int, in string: String) -> String? {
+        let text = string as NSString
+        let starts = LineIndex.starts(in: string)
+        guard starts.indices.contains(line - 1) else { return nil }
+        guard let match = itemPattern.firstMatch(in: string, range: contentRange(ofLineAt: starts[line - 1], in: text)),
+              match.range(at: 3).location != NSNotFound, match.range(at: 7).location != NSNotFound
+        else { return nil }
+        let mark = NSRange(location: match.range(at: 7).location + 1, length: 1)
+        return text.replacingCharacters(in: mark, with: text.substring(with: mark) == " " ? "x" : " ")
+    }
+
     // MARK: - Lists
 
     /// What Return does in a list or quote: starts the next item, or ends the list if the item is empty. Nil elsewhere.

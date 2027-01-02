@@ -98,6 +98,14 @@ func returnContinuesLists(before: String, after: String) {
     #expect(newline(before) == after)
 }
 
+@Test func tasksAreCheckedInTheirLine() {
+    let text = "- [ ] a\r\n  * [x] 👍🏽 b\r\n> - [X] c\r\n- d [ ]\r\n"
+    #expect(MarkdownEditing.togglingTask(onLine: 1, in: text) == text.replacing("[ ] a", with: "[x] a"))
+    #expect(MarkdownEditing.togglingTask(onLine: 2, in: text) == text.replacing("[x]", with: "[ ]"))
+    #expect(MarkdownEditing.togglingTask(onLine: 3, in: text) == text.replacing("[X]", with: "[ ]"))
+    for line in [0, 4, 5, 9] { #expect(MarkdownEditing.togglingTask(onLine: line, in: text) == nil) }
+}
+
 /// Tab, and Shift-Tab back.
 @Test(arguments: [
     ("- a\n- |", "- a\n  - |"),

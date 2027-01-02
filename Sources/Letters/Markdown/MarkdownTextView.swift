@@ -48,6 +48,8 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
 
     /// Opens a linked file.
     var onOpenFile: ((URL) -> Void)?
+    /// Checks or unchecks the task on a line of the source. Without it, tasks can't be clicked.
+    var onToggleTask: ((Int) -> Void)?
 
     private var source: String?
     private var folder: URL?
@@ -247,7 +249,8 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         isPreparing = false
         let line = pendingLine ?? (keepingPosition ? firstVisibleLine : nil)
         pendingLine = nil
-        let rendered = MarkdownRenderer(font: font, folder: folder, webImages: webImages, localImages: localImages).render(blocks)
+        let rendered = MarkdownRenderer(font: font, folder: folder, webImages: webImages, localImages: localImages, hasClickableTasks: onToggleTask != nil)
+            .render(blocks)
         anchors = rendered.anchors
         hideCopyButton()
         replaceContent(with: rendered.text.string) { storage, _ in storage.setAttributedString(rendered.text) }
@@ -399,6 +402,19 @@ final class MarkdownTextView: DocumentTextView, NSTextViewDelegate {
         guard hasSource else { return super.writeSelection(to: pasteboard, type: type) }
         if type == .string { return pasteboard.setString(result.string, forType: type) }
         return pasteboard.setData(result.rtf(from: result.fullRange), forType: type)
+    }
+
+    // MARK: - Tasks
+
+    func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
+        // Otherwise the text on screen is about to change.
+        guard !isPreparing, cell is TaskBox, let line = textStorage?.attribute(.sourceLine, at: charIndex, effectiveRange: nil) as? Int else { return }
+        onToggleTask?(line)
+    }
+
+    /// The second of two quick clicks.
+    func textView(_ textView: NSTextView, doubleClickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
+        self.textView(textView, clickedOn: cell, in: cellFrame, at: charIndex)
     }
 
     // MARK: - Links

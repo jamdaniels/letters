@@ -92,6 +92,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         readerIfLoaded = reader
         reader.onFileURLsDropped = { [weak self] urls in self?.onFileURLsDropped?(urls) }
         reader.onOpenFile = { [weak self] url in self?.onOpenLinkedFile?(url) }
+        if !isReadOnly { reader.onToggleTask = { [weak self] line in self?.toggleTask(onLine: line) } }
         applyStyle(to: reader)
         reader.onRendered = { [weak self] in self?.onRendered?() }
         return reader
@@ -155,6 +156,15 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         undoManager.removeAllActions()
         editorIfLoaded?.replaceText(text)
         if isReading { refresh() }
+    }
+
+    /// Counts as an edit. The text keeps its length, so Undo in Edit mode still fits.
+    private func toggleTask(onLine line: Int) {
+        guard let changed = MarkdownEditing.togglingTask(onLine: line, in: text) else { return }
+        source = changed
+        editorIfLoaded?.replaceText(changed)
+        refresh()
+        onTextChanged?()
     }
 
     // MARK: - Reading and editing

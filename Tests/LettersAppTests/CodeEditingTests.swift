@@ -53,6 +53,38 @@ struct CodeEditingTests {
         }
     }
 
+    /// Every box on screen belongs to its task in the file, also after what makes lines hard to count.
+    @Test func clickedTasksChangeInTheFile() throws {
+        let text = "---\na: b\n---\n\n$$\nx\n$$\n\n<p>\nhtml\n</p>\n\n- [ ] one\n  - [ ] two\n\n> - [ ] $y$ three\n\n- [ ] `four`\n"
+        let style = EditorStyle(font: .systemFont(ofSize: 15), spellcheck: false)
+        func pane(readOnly: Bool = false) -> EditorPane {
+            EditorPane(tab: TabRecord(content: text, filePath: "/tmp/a.md", diskSnapshot: text, isReadOnly: readOnly), style: style, openFolder: nil, mode: .view)
+        }
+        func click(_ number: Int, in pane: EditorPane) throws {
+            let view = try #require(pane.textView as? MarkdownTextView)
+            let storage = try #require(view.textStorage)
+            var boxes: [(TaskBox, Int)] = []
+            storage.enumerateAttribute(.attachment, in: storage.fullRange) { value, range, _ in
+                if let box = (value as? NSTextAttachment)?.attachmentCell as? TaskBox { boxes.append((box, range.location)) }
+            }
+            #expect(boxes.count == 4)
+            view.textView(view, clickedOn: boxes[number].0, in: .zero, at: boxes[number].1)
+        }
+        for (number, task) in ["one", "two", "$y$ three", "`four`"].enumerated() {
+            let pane = pane()
+            pane.update(tab: TabRecord(content: text, filePath: "/tmp/a.md", diskSnapshot: text), style: style)
+            var changes = 0
+            pane.onTextChanged = { changes += 1 }
+            try click(number, in: pane)
+            #expect(pane.text == text.replacing("[ ] " + task, with: "[x] " + task) && changes == 1)
+            try click(number, in: pane)
+            #expect(pane.text == text && changes == 2)
+        }
+        let documentation = pane(readOnly: true)
+        try click(0, in: documentation)
+        #expect(documentation.text == text)
+    }
+
     /// View mode must not change the text, also not through Undo.
     @Test func viewModeIsReadOnly() throws {
         let tab = TabRecord(content: "let a = 1", filePath: "/tmp/a.swift", diskSnapshot: "let a = 1")
