@@ -14,7 +14,7 @@ struct MarkdownHTMLReader {
         var headingLevel: Int?
         var container: MarkdownBlock.Container?
         /// Number of the next item, for lists.
-        var list: (id: Int, isOrdered: Bool, next: Int)?
+        var list: (isOrdered: Bool, next: Int)?
     }
 
     private struct Table {
@@ -152,7 +152,7 @@ struct MarkdownHTMLReader {
     private mutating func inline(_ tag: MarkdownHTMLScanner.Tag) -> MarkdownSpan? {
         let style: MarkdownSpan.Style
         switch tag.name {
-        case "br": return MarkdownSpan(text: "\u{2028}")
+        case "br": return MarkdownSpan(text: MarkdownSpan.lineBreak)
         case "img":
             guard let url = tag["src"].flatMap(Self.url) else { return nil }
             var span = styled(MarkdownSpan(text: tag["alt"].map(MarkdownHTMLScanner.unescape) ?? "", image: url))
@@ -200,13 +200,13 @@ struct MarkdownHTMLReader {
             if tag.isClosing {
                 close(tag.name)
             } else {
-                open(tag, list: (newID(), tag.name == "ol", tag["start"].flatMap { Int32($0) }.map(Int.init) ?? 1))
+                open(tag, list: (tag.name == "ol", tag["start"].flatMap { Int32($0) }.map(Int.init) ?? 1))
             }
         case "li":
             close("li", within: ["ul", "ol"])
             guard !tag.isClosing, let index = frames.lastIndex(where: { $0.list != nil }), let list = frames[index].list else { return flush() }
             frames[index].list!.next += 1
-            open(tag, container: .item(id: newID(), listID: list.id, marker: list.isOrdered ? .number(list.next) : .bullet))
+            open(tag, container: .item(id: newID(), marker: list.isOrdered ? .number(list.next) : .bullet))
         case "hr":
             flush()
             guard table == nil else { return }
@@ -252,7 +252,7 @@ struct MarkdownHTMLReader {
     }
 
     private mutating func open(
-        _ tag: MarkdownHTMLScanner.Tag, headingLevel: Int? = nil, container: MarkdownBlock.Container? = nil, list: (id: Int, isOrdered: Bool, next: Int)? = nil
+        _ tag: MarkdownHTMLScanner.Tag, headingLevel: Int? = nil, container: MarkdownBlock.Container? = nil, list: (isOrdered: Bool, next: Int)? = nil
     ) {
         flush()
         if frames.last?.name == "p" { frames.removeLast() }

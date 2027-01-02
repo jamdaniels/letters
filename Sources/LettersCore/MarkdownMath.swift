@@ -75,7 +75,7 @@ struct MarkdownMathReader {
             var current = span
             if current.text.contains(Self.lineKeeper) {
                 if current.text.first == Self.lineKeeper,
-                   let last = result.last, last.image == nil, last.math == nil, last.text == " " {
+                   let last = result.last, last.image == nil, last.math == nil, last.text == MarkdownSpan.lineBreak {
                     result.removeLast()
                 }
                 current.text.removeAll { $0 == Self.lineKeeper }

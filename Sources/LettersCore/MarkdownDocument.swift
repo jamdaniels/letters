@@ -27,6 +27,9 @@ public struct MarkdownSpan: Equatable, Sendable {
         }
     }
 
+    /// A line break within a block.
+    static let lineBreak = "\u{2028}"
+
     public var text: String
     public var style: Style = []
     public var link: URL?
@@ -65,7 +68,7 @@ public struct MarkdownBlock: Equatable, Sendable {
 
     public enum Container: Equatable, Sendable {
         case quote(id: Int)
-        case item(id: Int, listID: Int, marker: Marker)
+        case item(id: Int, marker: Marker)
     }
 
     public enum Alignment: Sendable { case left, center, right }
@@ -93,8 +96,12 @@ public enum MarkdownDocument {
         let math = MarkdownMathReader(markdown, startingLine: skippedLines + 1)
         var blocks = math.restore(blocks(of: math.text, metadata: metadata, skippedLines: skippedLines))
         let lines = source.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+        // Many blocks can be on one line, so the line above is read only once.
+        var above: (index: Int, isEmpty: Bool)?
         for index in blocks.indices where lines.indices.contains(blocks[index].line - 2) {
-            blocks[index].followsEmptyLine = lines[blocks[index].line - 2].allSatisfy { " \t>".utf8.contains($0) }
+            let line = blocks[index].line - 2
+            if above?.index != line { above = (line, lines[line].allSatisfy { " \t>".utf8.contains($0) }) }
+            blocks[index].followsEmptyLine = above?.isEmpty == true
         }
         return blocks
     }
@@ -181,15 +188,15 @@ public enum MarkdownDocument {
     private static func split(_ components: [PresentationIntent.IntentType]) -> ([MarkdownBlock.Container], PresentationIntent.Kind?) {
         var containers: [MarkdownBlock.Container] = []
         var leaf: PresentationIntent.Kind?
-        var list: (id: Int, isOrdered: Bool)?
+        var isOrdered: Bool?
         for component in components.reversed() {
             switch component.kind {
             case .blockQuote: containers.append(.quote(id: component.identity))
-            case .orderedList: list = (component.identity, true)
-            case .unorderedList: list = (component.identity, false)
+            case .orderedList: isOrdered = true
+            case .unorderedList: isOrdered = false
             case .listItem(let ordinal):
-                guard let list else { continue }
-                containers.append(.item(id: component.identity, listID: list.id, marker: list.isOrdered ? .number(ordinal) : .bullet))
+                guard let isOrdered else { continue }
+                containers.append(.item(id: component.identity, marker: isOrdered ? .number(ordinal) : .bullet))
             default: leaf = component.kind
             }
         }
@@ -215,26 +222,26 @@ public enum MarkdownDocument {
 
     private static func spans(of content: AttributedSubstring, lines: LinkedImages, reader: inout MarkdownHTMLReader) -> [MarkdownSpan] {
         defer { reader.endInline() }
-        var isAfterBreakTag = false
-        return content.runs.compactMap { run in
+        var spans: [MarkdownSpan] = []
+        for run in content.runs {
             let intent = run.inlinePresentationIntent ?? []
             let text = String(content[run.range].characters)
             if intent.contains(.inlineHTML) {
-                let span = reader.inlineTag(text)
-                isAfterBreakTag = span?.text == "\u{2028}"
-                return span
+                if let span = reader.inlineTag(text) { spans.append(span) }
+                continue
             }
-            defer { isAfterBreakTag = false }
             let isBreak = !intent.isDisjoint(with: [.lineBreak, .softBreak])
-            if isBreak, isAfterBreakTag { return nil }
-            var span = MarkdownSpan(text: isBreak ? "\u{2028}" : text, link: run.link, image: run.imageURL)
+            // The source often goes on in a new line after "<br>".
+            if isBreak, spans.last?.text == MarkdownSpan.lineBreak { continue }
+            var span = MarkdownSpan(text: isBreak ? MarkdownSpan.lineBreak : text, link: run.link, image: run.imageURL)
             if span.link != nil, span.image == nil, let position = run.markdownSourcePosition { span.image = lines.image(at: position) }
             if intent.contains(.stronglyEmphasized) { span.style.insert(.bold) }
             if intent.contains(.emphasized) { span.style.insert(.italic) }
             if intent.contains(.code) { span.style.insert(.code) }
             if intent.contains(.strikethrough) { span.style.insert(.strikethrough) }
-            return reader.styled(span)
+            spans.append(reader.styled(span))
         }
+        return spans
     }
 
     /// Foundation reports an image inside a link only as the link, so its address is read from the source.
@@ -266,10 +273,10 @@ public enum MarkdownDocument {
 
     /// Foundation doesn't know task lists: "[ ] " or "[x] " at the start of a list item.
     private static func readTaskMarker(_ block: inout MarkdownBlock, isFirstInItem: Bool) {
-        guard isFirstInItem, case .item(let id, let listID, .bullet)? = block.containers.last, let first = block.spans.first, first.style.isEmpty,
+        guard isFirstInItem, case .item(let id, .bullet)? = block.containers.last, let first = block.spans.first, first.style.isEmpty,
               let match = first.text.prefixMatch(of: /\[([ xX])\]\s+/) else { return }
         block.spans[0].text.removeSubrange(match.range)
-        block.containers[block.containers.count - 1] = .item(id: id, listID: listID, marker: .task(done: match.1 != " "))
+        block.containers[block.containers.count - 1] = .item(id: id, marker: .task(done: match.1 != " "))
     }
 
     private static func splitFrontMatter(_ source: String) -> (metadata: String?, body: String, skippedLines: Int) {

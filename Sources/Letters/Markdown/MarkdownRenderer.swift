@@ -63,6 +63,8 @@ struct MarkdownRenderer {
             let endingQuote = quoteIDs(block).first { id in next.map { !quoteIDs($0).contains(id) } ?? true }
             let spacing = endingQuote == nil ? gap : 0
 
+            /// Where the block itself starts, after a line of markers.
+            var start = result.length
             var textBlocks: [NSTextBlock] = []
             var indent: CGFloat = 0
             /// Of the items that start with this block, and where their text starts. Several share a line, like "1. - a".
@@ -84,7 +86,6 @@ struct MarkdownRenderer {
             /// For blocks that can't have them on their own first line.
             func flushMarkerLine() {
                 guard !markers.isEmpty else { return }
-                let lineStart = result.length
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = lineSpacing
                 style.paragraphSpacing = (em * 0.2).rounded()
@@ -92,7 +93,8 @@ struct MarkdownRenderer {
                 style.headIndent = indent
                 appendMarkers(to: style)
                 result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
-                result.addAttributes([.paragraphStyle: style, .sourceLine: block.line], range: NSRange(location: lineStart, length: result.length - lineStart))
+                result.addAttributes([.paragraphStyle: style, .sourceLine: block.line], range: NSRange(location: start, length: result.length - start))
+                start = result.length
             }
 
             var numberedLevel = 0
@@ -106,7 +108,7 @@ struct MarkdownRenderer {
                     textBlocks.append(quote)
                     indent = 0
                     numberedLevel = 0
-                case .item(let id, _, let marker):
+                case .item(let id, let marker):
                     indent += listIndent
                     if markedItems.insert(id).inserted {
                         markers.append((markerText(marker, level: numberedLevel), indent))
@@ -116,7 +118,6 @@ struct MarkdownRenderer {
                 }
             }
 
-            var start = result.length
             let style = NSMutableParagraphStyle()
             style.lineSpacing = lineSpacing
             style.paragraphSpacing = spacing
@@ -129,7 +130,6 @@ struct MarkdownRenderer {
 
             func appendCode(language: String?) {
                 flushMarkerLine()
-                start = result.length
                 style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
                 setPlain(style)
                 result.append(code(block.spans.first?.text ?? "", language: language))
@@ -169,19 +169,16 @@ struct MarkdownRenderer {
                 result.append(NSAttributedString(string: block.spans.first?.text ?? "", attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.textMuted]))
             case .rule:
                 flushMarkerLine()
-                start = result.length
                 style.textBlocks = textBlocks + [RuleBlock(indent: indent, spacing: spacing)]
                 setPlain(style)
                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
             case .table(let table) where table.alignments.count > Self.maxColumns || table.rows.count * table.alignments.count > Self.maxCells:
                 flushMarkerLine()
-                start = result.length
                 setPlain(style)
                 let rows = table.rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: " | ") }
                 result.append(NSAttributedString(string: rows.joined(separator: "\u{2028}"), attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text]))
             case .table(let table):
                 flushMarkerLine()
-                start = result.length
                 append(table, to: result, in: textBlocks, indent: indent, spacing: spacing)
                 result.addAttribute(.sourceLine, value: block.line, range: NSRange(location: start, length: result.length - start))
                 continue
@@ -375,13 +372,7 @@ struct MarkdownRenderer {
             }
             return letters
         case 2 where (1..<4000).contains(number):
-            let numerals = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
-            var (rest, roman) = (number, "")
-            for (value, numeral) in numerals {
-                roman += String(repeating: numeral, count: rest / value)
-                rest %= value
-            }
-            return roman
+            return NSTextList(markerFormat: .lowercaseRoman, options: 0).marker(forItemNumber: number)
         default:
             return "\(number)"
         }
