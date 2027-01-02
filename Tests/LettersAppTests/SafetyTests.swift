@@ -103,7 +103,7 @@ final class SafetyTests {
         #expect(listRendered.contains("1.\t\ncode"))
         #expect(listRendered.contains("•\t\na\n1"))
         #expect(listRendered.contains("•\t\nquote"))
-        #expect(listRendered.contains("•\t\n•\tnested"))
+        #expect(listRendered.contains("•\t•\tnested"))
     }
 
     /// Images and diagrams from strangers are read in a process that can't do anything else.

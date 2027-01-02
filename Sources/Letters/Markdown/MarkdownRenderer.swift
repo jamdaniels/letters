@@ -41,6 +41,7 @@ struct MarkdownRenderer {
     private let colorDeadline = ContinuousClock.now + .seconds(1)
     /// Deeper quotes and lists can't be read, and take long to lay out.
     private static let maxDepth = 30
+    private static let maxBlankLines = 20
     /// Larger tables are shown as text.
     private static let (maxColumns, maxCells) = (100, 30_000)
 
@@ -63,42 +64,56 @@ struct MarkdownRenderer {
             let endingQuote = quoteIDs(block).first { id in next.map { !quoteIDs($0).contains(id) } ?? true }
             let spacing = endingQuote == nil ? gap : 0
 
-            func appendMarkerLine(_ marker: MarkdownBlock.Marker, in outer: [NSTextBlock], indent: CGFloat) {
-                let lineStart = result.length
-                let markerStyle = NSMutableParagraphStyle()
-                markerStyle.lineSpacing = lineSpacing
-                markerStyle.paragraphSpacing = (em * 0.2).rounded()
-                markerStyle.textBlocks = outer
-                markerStyle.headIndent = indent
-                markerStyle.firstLineHeadIndent = max(0, indent - listIndent)
-                markerStyle.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
-                result.append(markerText(marker))
-                result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
-                result.addAttributes([.paragraphStyle: markerStyle, .sourceLine: block.line], range: NSRange(location: lineStart, length: result.length - lineStart))
-            }
-
             var textBlocks: [NSTextBlock] = []
             var indent: CGFloat = 0
-            var marker: MarkdownBlock.Marker?
+            /// Of the items that start with this block, and where their text starts. Several share a line, like "1. - a".
+            var markers: [(text: NSAttributedString, indent: CGFloat)] = []
+            var isDone = false
+
+            func appendMarkers(to style: NSMutableParagraphStyle) {
+                guard let first = markers.first else { return }
+                // Long ones, like "viii.", start further left, so that the text stays in line.
+                let room = first.text.length > 3 ? max(listIndent, (first.text.size().width + em * 0.4).rounded(.up)) : listIndent
+                style.firstLineHeadIndent = max(0, first.indent - room)
+                style.tabStops = markers.map { NSTextTab(textAlignment: .left, location: $0.indent) }
+                for marker in markers {
+                    result.append(marker.text)
+                    result.append(NSAttributedString(string: "\t", attributes: [.font: font]))
+                }
+                markers = []
+            }
+            /// For blocks that can't have them on their own first line.
+            func flushMarkerLine() {
+                guard !markers.isEmpty else { return }
+                let lineStart = result.length
+                let style = NSMutableParagraphStyle()
+                style.lineSpacing = lineSpacing
+                style.paragraphSpacing = (em * 0.2).rounded()
+                style.textBlocks = textBlocks
+                style.headIndent = indent
+                appendMarkers(to: style)
+                result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                result.addAttributes([.paragraphStyle: style, .sourceLine: block.line], range: NSRange(location: lineStart, length: result.length - lineStart))
+            }
+
+            var numberedLevel = 0
             for container in block.containers.prefix(Self.maxDepth) {
                 switch container {
                 case .quote(let id):
-                    if let outerMarker = marker {
-                        appendMarkerLine(outerMarker, in: textBlocks, indent: indent)
-                        marker = nil
-                    }
+                    flushMarkerLine()
                     let quote = quotes[id] ?? QuoteBlock(indent: indent, padding: em)
                     quotes[id] = quote
                     if id == endingQuote { quote.set(gap, .margin, .maxY) }
                     textBlocks.append(quote)
                     indent = 0
-                case .item(let id, _, let itemMarker):
-                    if let outerMarker = marker {
-                        appendMarkerLine(outerMarker, in: textBlocks, indent: indent)
-                        marker = nil
-                    }
+                    numberedLevel = 0
+                case .item(let id, _, let marker):
                     indent += listIndent
-                    marker = markedItems.insert(id).inserted ? itemMarker : nil
+                    if markedItems.insert(id).inserted {
+                        markers.append((markerText(marker, level: numberedLevel), indent))
+                        isDone = marker == .task(done: true)
+                    }
+                    if case .number = marker { numberedLevel += 1 }
                 }
             }
 
@@ -113,20 +128,9 @@ struct MarkdownRenderer {
             style.lineBreakStrategy = .standard
             style.alignment = Self.textAlignment(block.alignment)
 
-            func appendMarker() {
-                guard let marker else { return }
-                style.firstLineHeadIndent = max(0, indent - listIndent)
-                style.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
-                result.append(markerText(marker))
-            }
-            func flushMarkerLine() {
-                guard let pending = marker else { return }
-                appendMarkerLine(pending, in: textBlocks, indent: indent)
-                marker = nil
-                start = result.length
-            }
             func appendCode(language: String?) {
                 flushMarkerLine()
+                start = result.length
                 style.textBlocks = textBlocks + [CodeBlock(indent: indent, padding: em, spacing: spacing)]
                 setPlain(style)
                 result.append(code(block.spans.first?.text ?? "", language: language))
@@ -134,11 +138,10 @@ struct MarkdownRenderer {
 
             switch block.kind {
             case .paragraph:
-                appendMarker()
-                let isDone = marker == .task(done: true)
+                appendMarkers(to: style)
                 result.append(inline(block.spans, font: font, color: isDone || !textBlocks.isEmpty ? Palette.textSecondary : Palette.text))
             case .heading(let level):
-                appendMarker()
+                appendMarkers(to: style)
                 let headingFont = headingFont(level)
                 style.lineSpacing = (headingFont.pointSize * 0.15).rounded()
                 result.append(inline(block.spans, font: headingFont, color: level > 4 ? Palette.textSecondary : Palette.text))
@@ -146,7 +149,7 @@ struct MarkdownRenderer {
             case .code(let language):
                 if let source = Self.diagramSource(block), let diagram = DiagramStore.shared.diagram(for: source) {
                     if indent == 0 { style.alignment = .center }
-                    appendMarker()
+                    appendMarkers(to: style)
                     result.append(attachment(DiagramCell(diagram, fontSize: em), font: font, source: "```mermaid\n\(source)\n```"))
                     break
                 }
@@ -157,7 +160,7 @@ struct MarkdownRenderer {
                     break
                 }
                 if indent == 0 { style.alignment = .center }
-                appendMarker()
+                appendMarkers(to: style)
                 result.append(formula)
             case .metadata:
                 setPlain(style)
@@ -167,16 +170,19 @@ struct MarkdownRenderer {
                 result.append(NSAttributedString(string: block.spans.first?.text ?? "", attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.textMuted]))
             case .rule:
                 flushMarkerLine()
+                start = result.length
                 style.textBlocks = textBlocks + [RuleBlock(indent: indent, spacing: spacing)]
                 setPlain(style)
                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
             case .table(let table) where table.alignments.count > Self.maxColumns || table.rows.count * table.alignments.count > Self.maxCells:
                 flushMarkerLine()
+                start = result.length
                 setPlain(style)
                 let rows = table.rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: " | ") }
                 result.append(NSAttributedString(string: rows.joined(separator: "\u{2028}"), attributes: [.font: Self.codeFont(for: font), .foregroundColor: Palette.text]))
             case .table(let table):
                 flushMarkerLine()
+                start = result.length
                 append(table, to: result, in: textBlocks, indent: indent, spacing: spacing)
                 result.addAttribute(.sourceLine, value: block.line, range: NSRange(location: start, length: result.length - start))
                 continue
@@ -205,16 +211,19 @@ struct MarkdownRenderer {
 
     private func gap(after block: MarkdownBlock, before next: MarkdownBlock?) -> CGFloat {
         guard let next else { return 0 }
-        if case .heading(let level) = next.kind { return (em * (level <= 2 ? 2.2 : 1.7)).rounded() }
-        if case .heading(let level) = block.kind { return (em * (level == 1 ? 0.9 : 0.6)).rounded() }
+        // The first empty line is the usual space. Each further one adds a line.
+        let more = (em * 1.6).rounded() * CGFloat(min(max(next.blankLinesBefore - 1, 0), Self.maxBlankLines))
+        if case .heading(let level) = next.kind { return max((em * (level <= 2 ? 2.2 : 1.7)).rounded(), em.rounded() + more) }
+        if case .heading(let level) = block.kind { return (em * (level == 1 ? 0.9 : 0.6)).rounded() + more }
         // The title of an alert belongs to the text below it.
         if case .quote? = block.containers.last, block.containers == next.containers, block.spans.map(\.style) == [.bold] {
             return (em * 0.35).rounded()
         }
-        if let list = outerListID(block), list == outerListID(next) {
+        // Also between lists of different kinds.
+        if next.blankLinesBefore == 0, isInList(block), isInList(next) {
             return (em * (block.kind == .paragraph && next.kind == .paragraph ? 0.35 : 0.7)).rounded()
         }
-        return (em * 1.0).rounded()
+        return em.rounded() + more
     }
 
     private static func textAlignment(_ alignment: MarkdownBlock.Alignment) -> NSTextAlignment {
@@ -225,9 +234,8 @@ struct MarkdownRenderer {
         }
     }
 
-    private func outerListID(_ block: MarkdownBlock) -> Int? {
-        for case .item(_, let listID, _) in block.containers { return listID }
-        return nil
+    private func isInList(_ block: MarkdownBlock) -> Bool {
+        block.containers.contains { if case .item = $0 { true } else { false } }
     }
 
     private func quoteIDs(_ block: MarkdownBlock) -> [Int] {
@@ -339,13 +347,14 @@ struct MarkdownRenderer {
         return ImageCell(image: image, label: span.text, width: span.imageWidth, height: span.imageHeight)
     }
 
-    private func markerText(_ marker: MarkdownBlock.Marker) -> NSAttributedString {
+    /// `level`: how many numbered items are around it.
+    private func markerText(_ marker: MarkdownBlock.Marker, level: Int) -> NSAttributedString {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.textMuted]
         switch marker {
         case .bullet:
-            return NSAttributedString(string: "•\t", attributes: attributes)
+            return NSAttributedString(string: "•", attributes: attributes)
         case .number(let number):
-            return NSAttributedString(string: "\(number).\t", attributes: attributes)
+            return NSAttributedString(string: Self.number(number, level: level) + ".", attributes: attributes)
         case .task(let done):
             let label = done ? "Done" : "To do"
             let symbol = NSImage.symbol(done ? "checkmark.square.fill" : "square", pointSize: em * 0.95, label: label)
@@ -353,9 +362,31 @@ struct MarkdownRenderer {
             let box = TaskBox(image, label: label, offset: (font.descender * 0.75).rounded())
             let result = NSMutableAttributedString(attributedString: attachment(box, font: font))
             if hasClickableTasks { result.addAttribute(.cursor, value: NSCursor.pointingHand, range: result.fullRange) }
-            result.append(NSAttributedString(string: "\t"))
             result.addAttributes(attributes, range: result.fullRange)
             return result
+        }
+    }
+
+    /// 1, a, i, and the same again for deeper levels.
+    private static func number(_ number: Int, level: Int) -> String {
+        switch level % 3 {
+        case 1 where number > 0:
+            var (rest, letters) = (number, "")
+            while rest > 0 {
+                letters = String(UnicodeScalar(UInt8(ascii: "a") + UInt8((rest - 1) % 26))) + letters
+                rest = (rest - 1) / 26
+            }
+            return letters
+        case 2 where (1..<4000).contains(number):
+            let numerals = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+            var (rest, roman) = (number, "")
+            for (value, numeral) in numerals {
+                roman += String(repeating: numeral, count: rest / value)
+                rest %= value
+            }
+            return roman
+        default:
+            return "\(number)"
         }
     }
 
