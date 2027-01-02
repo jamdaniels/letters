@@ -69,7 +69,7 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
 @Test func settingsRoundTripAndTolerateInvalidValues() throws {
     try withTempDir { dir in
         let url = dir.appending(path: "settings.json")
-        let original = Settings(theme: .dark, colorTheme: .gruvbox, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit)
+        let original = Settings(theme: .dark, colorTheme: .gruvbox, fontSize: 19, fontPreset: .mono, customFont: "Menlo", spellcheck: false, contentWidth: nil, glassSidebar: false, openMode: .edit, sidebarSort: .lastEdited)
         try SettingsStore.save(original, to: url)
         #expect(SettingsStore.load(from: url) == original)
 

@@ -18,6 +18,7 @@ That’s all you need. The rest of this page is for looking things up. Find it a
 | Save | `⌘S` |
 | Find in the text | `⌘F` |
 | Show or hide the sidebar | `⌘B` |
+| Select several files in the sidebar | `⌘`-click or `⇧`-click |
 | New tab | `⌘T` |
 | Close tab | `⌘W` |
 | Reopen closed tab | `⇧⌘T` |

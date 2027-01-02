@@ -31,7 +31,8 @@ protocol MainWindowHost: AnyObject {
     /// Files can be open in any window, so these reach all of them.
     func hasUnsavedChanges(in item: URL) -> Bool
     func rename(_ item: URL, to name: String) throws
-    func moveToTrash(_ item: URL) throws
+    /// Goes on with the others if one can't be moved, and returns what went wrong.
+    func moveToTrash(_ items: [URL]) -> [any Error]
     var isQuitting: Bool { get }
 }
 
@@ -120,7 +121,7 @@ final class MainWindowController: NSWindowController,
             self.windowState.folderBookmark = try? folder.bookmarkData()
         }
         self.editorFont = FontResolver.resolve(settings: settings).font
-        self.sidebar = SidebarViewController(folder: folder)
+        self.sidebar = SidebarViewController(folder: folder, sort: settings.sidebarSort)
         self.quickOpenView = QuickOpenView(folder: folder)
         self.sidebarItem = NSSplitViewItem(viewController: sidebar)
         self.tabManager = TabManager(tabs: loaded.session.tabs.map { $0.toTabRecord() }, activeIndex: loaded.session.activeTab)
@@ -650,20 +651,28 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func sidebarDidRequestMoveToTrash(_ url: URL) {
+    func sidebarDidSelectSort(_ sort: SidebarSort) {
+        change { $0.sidebarSort = sort }
+    }
+
+    func sidebarDidRequestMoveToTrash(_ urls: [URL]) {
+        func name(_ count: Int) -> String {
+            urls.count == 1 ? "“\(urls[0].lastPathComponent)”" : count == urls.count ? "\(count) items" : "\(count) of \(urls.count) items"
+        }
         Task {
-            let hasUnsavedChanges = host?.hasUnsavedChanges(in: url) == true
+            guard let host else { return }
             let alert = NSAlert(
-                "Move “\(url.lastPathComponent)” to the Trash?", hasUnsavedChanges ? "Unsaved changes stay open in their tabs." : "",
+                "Move \(name(urls.count)) to the Trash?",
+                urls.contains(where: host.hasUnsavedChanges(in:)) ? "Unsaved changes stay open in their tabs." : "",
                 buttons: ["Move to Trash", "Cancel"]
             )
             alert.buttons[0].hasDestructiveAction = true
             guard await alert.present(for: window) == .alertFirstButtonReturn else { return }
-            do {
-                try host?.moveToTrash(url)
-            } catch {
-                await documents.presentError(error, title: "Couldn’t move “\(url.lastPathComponent)” to the Trash")
-            }
+            let errors = host.moveToTrash(urls)
+            guard !errors.isEmpty else { return }
+            // One line for each, but the alert has to fit on the screen.
+            let reasons = errors.prefix(5).map(\.localizedDescription).joined(separator: "\n")
+            _ = await NSAlert("Couldn’t move \(name(errors.count)) to the Trash", reasons).present(for: window)
         }
     }
 
@@ -676,8 +685,8 @@ final class MainWindowController: NSWindowController,
         autosaver.schedule()
     }
 
-    func itemWasTrashed(_ item: URL) {
-        documents.itemWasTrashed(item)
+    func itemsWereTrashed(_ items: [URL]) {
+        documents.itemsWereTrashed(items)
         sidebar.refresh()
     }
 
@@ -949,8 +958,12 @@ final class MainWindowController: NSWindowController,
     }
 
     private func updateFontSize(_ newSize: Int) {
+        change { $0.fontSize = newSize }
+    }
+
+    private func change(_ edit: (inout Settings) -> Void) {
         var next = settings
-        next.fontSize = newSize
+        edit(&next)
         adopt(next)
         host?.settingsDidChange(next)
     }
@@ -967,6 +980,7 @@ final class MainWindowController: NSWindowController,
         if settings.glassSidebar != old.glassSidebar {
             applyGlassSidebar()
         }
+        sidebar.sort = settings.sidebarSort
         editorFont = FontResolver.resolve(settings: settings).font
         activeEditorPane?.update(tab: tabManager.activeTab, style: editorStyle)
     }

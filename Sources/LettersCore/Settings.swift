@@ -60,6 +60,14 @@ public enum OpenMode: String, CaseIterable, Codable, Sendable {
     public var label: String { rawValue.capitalized }
 }
 
+/// The order of the files in the sidebar.
+public enum SidebarSort: String, CaseIterable, Codable, Sendable {
+    case name
+    case lastEdited = "last_edited"
+
+    public var label: String { self == .name ? "Name" : "Last Edited" }
+}
+
 public struct Settings: Equatable, Sendable {
     public var theme: ThemePref
     public var colorTheme: ColorTheme
@@ -81,6 +89,7 @@ public struct Settings: Equatable, Sendable {
     /// Liquid Glass behind the sidebar instead of the plain background.
     public var glassSidebar: Bool
     public var openMode: OpenMode
+    public var sidebarSort: SidebarSort
 
     public init(
         theme: ThemePref = .auto,
@@ -91,7 +100,8 @@ public struct Settings: Equatable, Sendable {
         spellcheck: Bool = true,
         contentWidth: Int? = LettersDefaults.contentWidth,
         glassSidebar: Bool = true,
-        openMode: OpenMode = .view
+        openMode: OpenMode = .view,
+        sidebarSort: SidebarSort = .name
     ) {
         self.theme = theme
         self.colorTheme = colorTheme
@@ -102,6 +112,7 @@ public struct Settings: Equatable, Sendable {
         self.contentWidth = contentWidth.map(Settings.clampContentWidth)
         self.glassSidebar = glassSidebar
         self.openMode = openMode
+        self.sidebarSort = sidebarSort
     }
 
     public static func clampContentWidth(_ width: Int) -> Int {
@@ -125,6 +136,7 @@ extension Settings: Codable {
         case content_width
         case glass_sidebar
         case open_mode
+        case sidebar_sort
     }
 
     public init(from decoder: any Decoder) throws {
@@ -145,7 +157,8 @@ extension Settings: Codable {
             spellcheck: (try? c.decodeIfPresent(Bool.self, forKey: .spellcheck)) ?? true,
             contentWidth: size(.content_width).map { $0 == 0 ? nil : $0 } ?? LettersDefaults.contentWidth,
             glassSidebar: (try? c.decodeIfPresent(Bool.self, forKey: .glass_sidebar)) ?? true,
-            openMode: string(.open_mode).flatMap(OpenMode.init) ?? .view
+            openMode: string(.open_mode).flatMap(OpenMode.init) ?? .view,
+            sidebarSort: string(.sidebar_sort).flatMap(SidebarSort.init) ?? .name
         )
     }
 
@@ -160,5 +173,6 @@ extension Settings: Codable {
         try c.encode(contentWidth ?? 0, forKey: .content_width)
         try c.encode(glassSidebar, forKey: .glass_sidebar)
         try c.encode(openMode, forKey: .open_mode)
+        try c.encode(sidebarSort, forKey: .sidebar_sort)
     }
 }

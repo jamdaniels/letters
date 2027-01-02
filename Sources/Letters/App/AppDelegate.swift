@@ -170,10 +170,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         controllers.forEach { $0.itemWasRenamed(item, to: name) }
     }
 
-    func moveToTrash(_ item: URL) throws {
-        try checkNotInUse(item)
-        try FileManager.default.trashItem(at: item, resultingItemURL: nil)
-        controllers.forEach { $0.itemWasTrashed(item) }
+    func moveToTrash(_ items: [URL]) -> [any Error] {
+        var trashed: [URL] = []
+        var errors: [any Error] = []
+        for item in items {
+            do {
+                try checkNotInUse(item)
+                try FileManager.default.trashItem(at: item, resultingItemURL: nil)
+                trashed.append(item)
+            } catch {
+                errors.append(error)
+            }
+        }
+        controllers.forEach { $0.itemsWereTrashed(trashed) }
+        return errors
     }
 
     /// A window can't follow its own folder, and a save in progress would write to the old place.

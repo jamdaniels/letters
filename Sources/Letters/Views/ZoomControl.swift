@@ -48,7 +48,7 @@ extension Zoomable {
 }
 
 /// A slider between − and + on glass that zooms an image.
-final class ZoomControl: NSGlassEffectView {
+final class ZoomControl: GlassPill {
     /// The image on screen. The control hides without one.
     weak var target: (any Zoomable)? {
         didSet {
@@ -63,27 +63,16 @@ final class ZoomControl: NSGlassEffectView {
     private lazy var outButton = makeButton("minus", tooltip: "Zoom Out (⌘−)", action: #selector(zoomOut))
     private lazy var inButton = makeButton("plus", tooltip: "Zoom In (⌘+)", action: #selector(zoomIn))
 
-    init() {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
+    override init() {
+        super.init()
         isHidden = true
-        cornerRadius = GlassButton.height / 2
         slider.controlSize = .small
         slider.target = self
         slider.action = #selector(slide)
         slider.setAccessibilityLabel("Zoom")
-        let stack = NSStackView(views: [outButton, slider, inButton])
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-        contentView = stack
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: GlassButton.height),
-            slider.widthAnchor.constraint(equalToConstant: 100),
-        ])
+        slider.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        setViews([outButton, slider, inButton], spacing: 2, inset: 4)
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
 
     private func makeButton(_ symbolName: String, tooltip: String, action: Selector) -> NSButton {
         let button = NSButton(frame: .zero)
@@ -121,11 +110,6 @@ final class ZoomControl: NSGlassEffectView {
     @objc private func zoomOut() { target?.zoomOut() }
 
     // MARK: - Mouse
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    /// Otherwise the one of the image or page below would stay.
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     // Gestures over the control reach the image, like anywhere else on it.
     override func scrollWheel(with event: NSEvent) { target?.scrollWheel(with: event) }

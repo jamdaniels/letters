@@ -8,24 +8,34 @@ protocol SidebarDelegate: AnyObject {
     func sidebarDidRequestOpenFolder()
     func sidebarDidRequestSettings()
     func sidebarDidRequestRename(_ url: URL, isDirectory: Bool)
-    func sidebarDidRequestMoveToTrash(_ url: URL)
+    func sidebarDidRequestMoveToTrash(_ urls: [URL])
+    func sidebarDidSelectSort(_ sort: SidebarSort)
 }
 
 /// The folder of the window as a tree: the folder's name, then its contents, all collapsed at first.
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     weak var delegate: SidebarDelegate?
 
+    /// Space between the glass and the buttons on it.
+    private static let buttonInset: CGFloat = 2
+
     private let root: FileNode?
     private var watcher: FileWatcher?
     private let outlineView = FileOutlineView()
     private let scrollView = EditorScrollView()
-    /// Floats over the end of the tree.
-    private lazy var settingsButton = GlassButton(symbolName: "gearshape", tooltip: "Settings (⌘,)", target: self, action: #selector(openSettings))
+    private lazy var settingsButton = makeButton("gearshape", tooltip: "Settings (⌘,)", action: #selector(openSettings))
+    private lazy var sortButton = makeButton("arrow.up.arrow.down", tooltip: "Sort Files", action: #selector(showSortMenu))
     /// File of the active tab, selected while it is visible in the tree.
     private var activeFile: URL?
+    var sort: SidebarSort {
+        didSet { if sort != oldValue { sortFiles() } }
+    }
+    /// Waits for a calm moment to sort the files by their new dates.
+    private var pendingSort: Task<Void, Never>?
 
-    init(folder: URL?) {
-        root = folder.map { FileNode(url: $0) }
+    init(folder: URL?, sort: SidebarSort) {
+        self.sort = sort
+        root = folder.map { FileNode(url: $0, sort: sort) }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -36,15 +46,42 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         view = SidebarView(outlineView: outlineView)
         if let root {
             setupTree()
-            watcher = FileWatcher(paths: [FileIdentity.key(for: root.url)]) { [weak self] in self?.refresh() }
+            watcher = FileWatcher(paths: [FileIdentity.key(for: root.url)]) { [weak self] in
+                self?.refresh()
+                self?.sortWhenCalm()
+            }
         } else {
             setupEmptyState()
         }
-        view.addSubview(settingsButton)
+        setupButtons()
+    }
+
+    /// On glass over the end of the tree. Without a folder there is nothing to sort.
+    private func setupButtons() {
+        var views: [NSView] = [settingsButton]
+        if root != nil {
+            let divider = NSBox(fill: Palette.hairline)
+            views += [divider, sortButton]
+            NSLayoutConstraint.activate([
+                divider.widthAnchor.constraint(equalToConstant: 1),
+                divider.heightAnchor.constraint(equalToConstant: 16),
+            ])
+        }
+        let glass = GlassPill()
+        glass.setViews(views, spacing: 3, inset: Self.buttonInset)
+        view.addSubview(glass)
         NSLayoutConstraint.activate([
-            settingsButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: GlassButton.margin),
-            settingsButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -GlassButton.margin),
+            glass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: GlassButton.margin),
+            glass.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -GlassButton.margin),
         ])
+    }
+
+    private func makeButton(_ symbolName: String, tooltip: String, action: Selector) -> FlatButton {
+        let diameter = GlassButton.height - Self.buttonInset * 2
+        let button = FlatButton(symbolName: symbolName, pointSize: 13, tooltip: tooltip, diameter: diameter, target: self, action: action)
+        button.style = .ghost
+        button.contentTintColor = Palette.text
+        return button
     }
 
     private func setupEmptyState() {
@@ -64,6 +101,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         delegate?.sidebarDidRequestSettings()
     }
 
+    @objc private func showSortMenu() {
+        let menu = NSMenu()
+        menu.addItem(.sectionHeader(title: "Sort By"))
+        for sort in SidebarSort.allCases {
+            let item = menu.add(sort.label, #selector(selectSort(_:)), target: self)
+            item.representedObject = sort
+            item.state = sort == self.sort ? .on : .off
+        }
+        // Above the button, which is flipped.
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -menu.size.height - 6), in: sortButton)
+    }
+
+    @objc private func selectSort(_ sender: NSMenuItem) {
+        guard let sort = sender.representedObject as? SidebarSort else { return }
+        delegate?.sidebarDidSelectSort(sort)
+    }
+
     private func setupTree() {
         let column = NSTableColumn(identifier: .init("name"))
         column.resizingMask = .autoresizingMask
@@ -77,6 +131,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.autoresizesOutlineColumn = false
         outlineView.indentationPerLevel = 16
         outlineView.focusRingType = .none
+        outlineView.allowsMultipleSelection = true
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
@@ -84,7 +139,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.doubleAction = #selector(rowDoubleClicked)
         outlineView.onOpen = { [weak self] in self?.openSelectedRow() }
         outlineView.setAccessibilityLabel("Files")
-        outlineView.menuForRow = { [weak self] row in self?.menu(forRow: row) }
+        outlineView.menuForRows = { [weak self] rows in self?.menu(forRows: rows) }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsets.bottom = GlassButton.clearance
@@ -96,16 +151,41 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     // MARK: - Content
 
+    /// Files stay in their places when they are edited, until they are sorted again.
     func refresh() {
         guard let root else { return }
-        let changed = root.refresh()
-        guard !changed.isEmpty else { return }
-        let selected = node(atRow: outlineView.selectedRow)
+        reload(root.refresh())
+    }
+
+    private func sortFiles() {
+        guard let root else { return }
+        reload(root.sort(by: sort))
+    }
+
+    private func reload(_ changed: [FileNode]) {
+        guard isViewLoaded, !changed.isEmpty else { return }
+        let selected = selectedNodes
         for node in changed {
             if node === root { outlineView.reloadData() } else { outlineView.reloadItem(node, reloadChildren: true) }
         }
-        let row = selected.map(outlineView.row(forItem:)) ?? -1
-        if row >= 0 { outlineView.selectRowIndexes([row], byExtendingSelection: false) } else { selectActiveFile() }
+        let rows = IndexSet(selected.map(outlineView.row(forItem:)).filter { $0 >= 0 })
+        if rows.isEmpty { selectActiveFile() } else { outlineView.selectRowIndexes(rows, byExtendingSelection: false) }
+    }
+
+    /// Files don't move while someone types, uses the mouse or has selected several.
+    private func sortWhenCalm() {
+        guard sort == .lastEdited, pendingSort == nil else { return }
+        pendingSort = Task { [weak self] in
+            var idle: TimeInterval = 0
+            while true {
+                try? await Task.sleep(for: .seconds(max(1, 3 - idle)))
+                guard let self else { return }
+                idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+                guard idle >= 3, outlineView.numberOfSelectedRows < 2 else { continue }
+                pendingSort = nil
+                return sortFiles()
+            }
+        }
     }
 
     /// A renamed folder is a new one to the tree, so what was open in it is opened again.
@@ -130,11 +210,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func selectActiveFile() {
         guard let root, isViewLoaded else { return }
         let row = activeFile.flatMap(root.loadedNode(for:)).map(outlineView.row(forItem:)) ?? -1
-        if row < 0 {
-            outlineView.deselectAll(nil)
-        } else if row != outlineView.selectedRow {
-            outlineView.selectRowIndexes([row], byExtendingSelection: false)
-        }
+        // Not `deselectAll`, which `selectionShouldChange` stops during a click.
+        outlineView.selectRowIndexes(row < 0 ? [] : [row], byExtendingSelection: false)
     }
 
     // MARK: - Actions
@@ -143,22 +220,28 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         row < 0 ? nil : outlineView.item(atRow: row) as? FileNode
     }
 
+    private var selectedNodes: [FileNode] { outlineView.selectedRowIndexes.compactMap(node(atRow:)) }
+
     @objc private func rowClicked() {
-        guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
-        open(node, preview: true)
-        // The keyboard may have left the selection on another row.
-        if node.isDirectory { selectActiveFile() }
+        guard !outlineView.isSelectingClick, let node = node(atRow: outlineView.clickedRow) else { return }
+        if node !== root { open(node, preview: true) }
+        // The keyboard may have left the selection on another row, or several are selected.
+        if node.isDirectory || !node.isOpenable {
+            selectActiveFile()
+        } else {
+            outlineView.selectRowIndexes([outlineView.clickedRow], byExtendingSelection: false)
+        }
     }
 
     @objc private func rowDoubleClicked() {
-        guard let node = node(atRow: outlineView.clickedRow), node !== root else { return }
+        guard !outlineView.isSelectingClick, let node = node(atRow: outlineView.clickedRow), node !== root else { return }
         // Two quick clicks open a folder and close it again.
         guard !node.isDirectory else { return rowClicked() }
         if node.isOpenable { open(node, preview: false) } else { NSWorkspace.shared.open(node.url) }
     }
 
     private func openSelectedRow() {
-        guard let node = node(atRow: outlineView.selectedRow) else { return }
+        guard outlineView.numberOfSelectedRows == 1, let node = node(atRow: outlineView.selectedRow) else { return }
         open(node, preview: false)
     }
 
@@ -174,42 +257,48 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
-    private func menu(forRow row: Int) -> NSMenu? {
-        guard let node = node(atRow: row) else { return nil }
+    private func menu(forRows rows: IndexSet) -> NSMenu {
+        let nodes = rows.compactMap(node(atRow:))
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector) {
-            menu.add(title, action, target: self).representedObject = node
+            menu.add(title, action, target: self).representedObject = nodes
         }
         add("Show in Finder", #selector(showInFinder(_:)))
-        add("Copy Path", #selector(copyPath(_:)))
+        add(nodes.count == 1 ? "Copy Path" : "Copy Paths", #selector(copyPaths(_:)))
         // The window can't follow its own folder.
-        if node !== root {
+        if nodes.first !== root {
             menu.addItem(.separator())
-            add("Rename…", #selector(rename(_:)))
+            if nodes.count == 1 { add("Rename…", #selector(rename(_:))) }
             add("Move to Trash", #selector(moveToTrash(_:)))
         }
         return menu
     }
 
     @objc private func rename(_ sender: NSMenuItem) {
-        guard let node = sender.representedObject as? FileNode else { return }
+        guard let node = (sender.representedObject as? [FileNode])?.first else { return }
         delegate?.sidebarDidRequestRename(node.url, isDirectory: node.isDirectory)
     }
 
     @objc private func moveToTrash(_ sender: NSMenuItem) {
-        guard let node = sender.representedObject as? FileNode else { return }
-        delegate?.sidebarDidRequestMoveToTrash(node.url)
+        guard let nodes = sender.representedObject as? [FileNode] else { return }
+        // What is in a selected folder goes with it.
+        let selected = Set(nodes.map(ObjectIdentifier.init))
+        let items = nodes.filter { node in
+            let parents = sequence(first: node) { self.outlineView.parent(forItem: $0) as? FileNode }.dropFirst()
+            return !parents.contains { selected.contains(ObjectIdentifier($0)) }
+        }
+        delegate?.sidebarDidRequestMoveToTrash(items.map(\.url))
     }
 
     @objc private func showInFinder(_ sender: NSMenuItem) {
-        guard let url = (sender.representedObject as? FileNode)?.url else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let nodes = sender.representedObject as? [FileNode] else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(nodes.map(\.url))
     }
 
-    @objc private func copyPath(_ sender: NSMenuItem) {
-        guard let url = (sender.representedObject as? FileNode)?.url else { return }
+    @objc private func copyPaths(_ sender: NSMenuItem) {
+        guard let nodes = sender.representedObject as? [FileNode] else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.path, forType: .string)
+        NSPasteboard.general.setString(nodes.map(\.url.path).joined(separator: "\n"), forType: .string)
     }
 
     // MARK: - Outline view
@@ -247,11 +336,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     /// The open file stays selected, whatever else is clicked: only a click that opens another file moves the selection.
-    /// The keyboard reaches every row.
+    /// Clicks with ⌘ or ⇧ and the keyboard reach every row.
     func selectionShouldChange(in outlineView: NSOutlineView) -> Bool {
-        guard self.outlineView.isHandlingClick, let event = NSApp.currentEvent else { return true }
-        let row = self.outlineView.row(at: event)
-        guard let node = node(atRow: row), row != outlineView.selectedRow else { return false }
+        guard let click = self.outlineView.click, !self.outlineView.isSelectingClick else { return true }
+        guard let node = node(atRow: self.outlineView.row(at: click)) else { return false }
         return !node.isDirectory && node.isOpenable
     }
 
@@ -322,10 +410,13 @@ private final class FileOutlineView: NSOutlineView {
     private static let chevronGap: CGFloat = 6
 
     var onOpen: (() -> Void)?
-    var menuForRow: ((Int) -> NSMenu?)?
-    /// From the press of the mouse to its release.
-    private(set) var isHandlingClick = false
-    private weak var menuRowView: FileRowView?
+    /// For the whole selection if the clicked row belongs to it, otherwise for that row alone.
+    var menuForRows: ((IndexSet) -> NSMenu?)?
+    /// The press of the mouse, until its release.
+    private(set) var click: NSEvent?
+    /// With ⌘ or ⇧, which select rows without opening them.
+    var isSelectingClick: Bool { click.map { !$0.modifierFlags.isDisjoint(with: [.command, .shift]) } ?? false }
+    private var menuRowViews: [FileRowView] = []
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         super.frameOfOutlineCell(atRow: row).offsetBy(dx: Self.leading, dy: 0)
@@ -347,8 +438,8 @@ private final class FileOutlineView: NSOutlineView {
     /// Of several quick clicks on a folder, AppKit drops the third. Here each one counts, so a folder opens and closes as
     /// fast as it is clicked.
     override func mouseDown(with event: NSEvent) {
-        isHandlingClick = true
-        defer { isHandlingClick = false }
+        click = event
+        defer { click = nil }
         let row = row(at: event)
         guard event.clickCount > 2, row >= 0, isExpandable(item(atRow: row)), let click = event.asSingleClick else { return super.mouseDown(with: event) }
         super.mouseDown(with: click)
@@ -357,20 +448,22 @@ private final class FileOutlineView: NSOutlineView {
     /// Not the table's own menu: its outline around the row is square and as wide as the sidebar.
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = row(at: event)
-        guard row >= 0, let menu = menuForRow?(row) else { return nil }
-        menuRowView = rowView(atRow: row, makeIfNecessary: false) as? FileRowView
+        guard row >= 0 else { return nil }
+        let rows = isRowSelected(row) ? selectedRowIndexes : [row]
+        guard let menu = menuForRows?(rows) else { return nil }
+        menuRowViews = rows.compactMap { rowView(atRow: $0, makeIfNecessary: false) as? FileRowView }
         return menu
     }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
-        menuRowView?.isMenuOpen = true
+        menuRowViews.forEach { $0.isMenuOpen = true }
     }
 
     override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
         super.didCloseMenu(menu, with: event)
-        menuRowView?.isMenuOpen = false
-        menuRowView = nil
+        menuRowViews.forEach { $0.isMenuOpen = false }
+        menuRowViews = []
     }
 
     override func keyDown(with event: NSEvent) {

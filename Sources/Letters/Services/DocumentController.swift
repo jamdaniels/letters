@@ -372,8 +372,8 @@ final class DocumentController {
     }
 
     /// Closes the tabs of files that are now in the Trash. Unsaved edits stay open: their tab is the only copy.
-    func itemWasTrashed(_ item: URL) {
-        let affected = tabs.tabs(in: item)
+    func itemsWereTrashed(_ items: [URL]) {
+        let affected = items.flatMap(tabs.tabs(in:))
         guard !affected.isEmpty else { return }
         for tab in affected where tab.dirty { tabs.markDiskFileMissing(id: tab.id) }
         let removed = tabs.closeTabs(ids: Set(affected.filter { !$0.dirty }.map(\.id)))
