@@ -12,7 +12,7 @@ cd "$SCRIPT_DIR"
 
 MIN_MACOS="26.0"
 # Raise it for every release. Sparkle compares it with the version in the update feed.
-VERSION="0.4.0"
+VERSION="0.4.1"
 BUNDLE_ID="com.jamdaniels.letters"
 APP_NAME="Letters"
 CONFIG="release"
