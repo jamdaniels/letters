@@ -43,6 +43,8 @@ All settings are also in a file named `settings.json`, which you can edit in any
 ~/Library/Application Support/Letters/settings.json
 ```
 
+If the file has a typo, Letters ignores it until it is fixed. If you change a setting in Letters before that, a copy of your version is kept in the same folder. Its name starts with `settings.damaged`.
+
 ## Supported files
 
 | Type | Extensions |

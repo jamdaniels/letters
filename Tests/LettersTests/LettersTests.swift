@@ -82,6 +82,23 @@ private func withTempDir(_ body: (URL) throws -> Void) throws {
     }
 }
 
+@Test func savingSettingsKeepsACopyOfAnInvalidFile() throws {
+    try withTempDir { dir in
+        let url = dir.appending(path: "settings.json")
+        let typo = Data(#"{ "font_size": 21 "theme": "dark" }"#.utf8)
+        try typo.write(to: url)
+
+        try SettingsStore.save(Settings(fontSize: 16), to: url)
+        try SettingsStore.save(Settings(fontSize: 17), to: url)
+
+        #expect(SettingsStore.load(from: url) == Settings(fontSize: 17))
+        let copies = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("settings.damaged-") }
+        #expect(copies.count == 1)
+        #expect(try copies.first.map { try Data(contentsOf: $0) } == typo)
+    }
+}
+
 // MARK: - Session recovery
 
 @Test func partiallyCorruptSessionKeepsValidDrafts() throws {

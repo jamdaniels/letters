@@ -190,7 +190,8 @@ public enum SessionStore {
         try JSONDecoder().decode(SessionData.self, from: data)
     }
 
-    private static func preserveDamaged(_ url: URL) throws -> URL {
+    /// Copies a file that can't be read to a new name next to it.
+    static func preserveDamaged(_ url: URL) throws -> URL {
         let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
         var copy = sibling(of: url, suffix: "damaged-\(stamp)")
         var attempt = 1

@@ -16,7 +16,11 @@ public enum SettingsStore {
         try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: url))
     }
 
+    /// If the file isn't valid JSON, a copy of it is kept. Without the copy, the file stays as it is.
     public static func save(_ settings: Settings, to url: URL) throws {
+        if FileManager.default.fileExists(atPath: url.path), load(from: url) == nil {
+            _ = try SessionStore.preserveDamaged(url)
+        }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
